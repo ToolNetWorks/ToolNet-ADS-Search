@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -81,10 +81,16 @@ class Settings(BaseSettings):
     # Media Processing
     media_workers: int = Field(default=1, ge=1)
     max_image_size_mb: int = Field(default=10, ge=1)
-    max_video_size_mb: int = Field(default=100, ge=1)
-    max_video_duration: int = Field(default=300, ge=1)
-    video_max_keyframes: int = Field(default=12, ge=1)
-    ffmpeg_threads: int = Field(default=1, ge=1)
+    video_max_bytes: int = Field(default=104_857_600, ge=1, le=104_857_600)
+    video_max_duration: float = Field(default=180, gt=0, le=180, allow_inf_nan=False)
+    video_candidate_frames: int = Field(default=12, ge=1, le=12)
+    video_selected_frames: int = Field(default=4, ge=1, le=4)
+    video_frame_max_dimension: int = Field(default=1280, ge=16, le=1280)
+    video_process_timeout: float = Field(default=60, gt=0, le=300, allow_inf_nan=False)
+    video_max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
+    video_ffmpeg_threads: int = Field(default=2, ge=1, le=8)
+    ffmpeg_path: str = Field(default="ffmpeg", min_length=1, max_length=4096)
+    ffprobe_path: str = Field(default="ffprobe", min_length=1, max_length=4096)
 
     # Cloudflare R2
     r2_account_id: str = ""
@@ -114,6 +120,21 @@ class Settings(BaseSettings):
     ] = "INFO"
 
     log_format: Literal["json", "console"] = "console"
+
+    @field_validator("ffmpeg_path", "ffprobe_path")
+    @classmethod
+    def validate_media_executable(cls, value: str) -> str:
+        if not value.strip() or any(character in value for character in "\x00\r\n"):
+            raise ValueError("Media executable must be a nonempty executable path")
+        return value
+
+    @model_validator(mode="after")
+    def validate_video_frame_counts(self) -> "Settings":
+        if self.video_selected_frames > self.video_candidate_frames:
+            raise ValueError(
+                "VIDEO_SELECTED_FRAMES must not exceed VIDEO_CANDIDATE_FRAMES"
+            )
+        return self
 
     @property
     def project_root(self) -> Path:
