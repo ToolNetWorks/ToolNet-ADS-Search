@@ -1,6 +1,6 @@
 # ToolNet ADS Search — MASTER PLAN
 
-Updated: 2026-12-02 (UTC+7) | Roadmap v0.2
+Updated: 2026-12-02 (UTC+7) | Roadmap v0.3
 Repository: ToolNetWorks/ToolNet-ADS-Search
 
 ## Mục tiêu
@@ -14,6 +14,7 @@ Nền tảng ADS Intelligence cho khách hàng thuê theo tháng: tìm quảng c
 - Neon riêng cho ADS Search ở TASK 06; không dùng chung DB nghiệp vụ với gateway.
 - Dự kiến Vercel cho website, VPS cho collector/worker; chọn hạ tầng backend khi kiểm chứng tài nguyên. Không mặc định thêm Turso, Cloudflare hay dịch vụ trả phí. R2 chỉ cân nhắc khi có quyền lưu media và nhu cầu thực tế.
 - Thu thập theo nhu cầu trước, tích lũy dần dữ liệu được phép lưu, không quét hàng loạt mặc định. Tôn trọng điều khoản nguồn, quota và rate limit; các key chung subscription dùng chung quota.
+- Local-first: ưu tiên Neon Database của ADS Search qua Search Engine hiện tại; ADS API Gateway chỉ bổ sung dữ liệu khi cần, được phép và còn cả hạn mức khách hàng lẫn quota nhà cung cấp. Keyword thông thường không cần AI; không mặc định triển khai Elasticsearch/OpenSearch.
 
 ## Roadmap 19 task
 
@@ -41,6 +42,173 @@ Nền tảng ADS Intelligence cho khách hàng thuê theo tháng: tìm quảng c
 
 Tiến độ: **3/19** (hoàn thành theo báo cáo offline). TASK 04 đang thực hiện: **04.1 hoàn thành offline**, **04.2/04.3 chưa thực hiện**. TASK 04.2 sẽ tích hợp nhận diện từ frame với Vision; URL/Reels adapter chỉ triển khai với nguồn được phép và hợp đồng đã xác minh. Chưa đánh dấu TASK 04 tổng thể DONE.
 
+## Yêu cầu bổ sung v0.3 — Keyword Search & ADS Discovery
+
+Tất cả yêu cầu bổ sung dưới đây có trạng thái **CHƯA NGHIỆM THU**. Giữ nguyên 19 TASK, số thứ tự, trạng thái và bằng chứng đã xác nhận trong bảng roadmap. TASK 02 DONE và TASK 03 DONE (offline) chỉ phản ánh phạm vi đã nghiệm thu trước đây; không có nghĩa các phần mở rộng, tích hợp database hoặc giao diện mới đã hoàn thành. Các mục dưới đây thuộc TASK hiện có, không tạo TASK cấp cao thứ 20.
+
+### Ba phương thức tìm kiếm độc lập
+
+| Phương thức | Yêu cầu nghiệp vụ | TASK phụ trách và phụ thuộc |
+|---|---|---|
+| Keyword | Tìm theo tên sản phẩm, từ khóa quảng cáo, tên thương hiệu, tên Fanpage, nội dung bài quảng cáo; hỗ trợ tìm chính xác và tiếng Việt có dấu/không dấu. Ví dụ: “Dép”, “Dép nam”, “Thịt trâu gác bếp” hoặc tên Fanpage. Không bắt buộc AI cho tìm kiếm từ khóa thông thường. | TASK 02; TASK 06 cho tìm kiếm local; TASK 08 cho liên kết Fanpage. |
+| Image | Upload ảnh sản phẩm → AI nhận diện → đề xuất từ khóa → tìm quảng cáo có sản phẩm tương đồng bằng Search Engine hiện tại và Product Matching. | Tái sử dụng TASK 03; phụ thuộc TASK 02, 05, 06; upload/UI ở TASK 17, auth/hạn mức ở TASK 15–16. |
+| Video / URL | Upload video quảng cáo hoặc nhập URL Facebook Reels, TikTok hay nguồn được hỗ trợ hợp lệ → phân tích sản phẩm từ video → tìm quảng cáo liên quan bằng Search Engine hiện tại. | TASK 04.1 → 04.2 → 04.3/adapter URL theo roadmap; kết quả dùng TASK 02, 05, 06; UI ở TASK 17. |
+
+- Keyword hoạt động độc lập với dịch vụ AI; lỗi/cấu hình thiếu của Image hoặc Video không chặn Keyword. Image và Video cũng không bắt buộc chạy qua phương thức còn lại. Upload ảnh và upload video không bắt buộc có URL; URL chỉ nhận qua adapter có quyền truy cập và contract đã xác minh, bảo vệ SSRF, không vượt hạn chế nguồn.
+- Cả ba phương thức dùng chung contract truy vấn, filter, phân trang, provenance, quyền truy cập và Search Engine; không tạo engine riêng cho từng phương thức. Nhận diện chỉ tạo gợi ý/SearchQuery, không tự chạy hàng loạt keyword hoặc provider.
+- **Nghiệm thu:** kiểm thử riêng từng đường vào và khả năng dùng chung engine; Keyword không phát sinh AI request; URL không được hỗ trợ bị từ chối rõ ràng, không ngầm tải từ nguồn khác. Chưa coi mock/offline là xác nhận hỗ trợ nguồn hoặc model thật.
+
+### Contract chung — bộ lọc nâng cao và sắp xếp
+
+Yêu cầu contract thuộc TASK 02; lưu trữ/index/điều phối ở TASK 06; tín hiệu được bổ sung tại TASK 07–11; UI ở TASK 17; quyền sử dụng ở TASK 16 và cấu hình ở TASK 18. Phạm vi lọc nội bộ chỉ bao gồm dữ liệu được phép truy cập và đã tích lũy, không đại diện toàn bộ Meta Ads Library.
+
+| Bộ lọc cần hỗ trợ | Nguồn dữ liệu / xử lý nội bộ | Khả năng gửi upstream |
+|---|---|---|
+| Quốc gia | Metadata có nguồn/phạm vi rõ; TASK 06. | Profile ToolzerHub hiện đã xác nhận country; nguồn khác phải xác minh. |
+| Ngôn ngữ | Ngôn ngữ được cung cấp hoặc suy luận có nhãn; TASK 06. | Chưa xác minh, không tự gửi hoặc coi là được hỗ trợ. |
+| Danh mục sản phẩm | Danh mục và nguồn phân loại; TASK 05–06. | Chưa xác minh. |
+| Nền tảng Facebook, Instagram, Messenger, Threads | Metadata platforms; TASK 06; thiếu dữ liệu giữ Unknown. | Có field response chưa đồng nghĩa có filter request; cần xác minh. |
+| Loại quảng cáo ảnh / video | Media chuẩn hóa; TASK 06. | Profile ToolzerHub hiện đã xác nhận image/video. |
+| Active / Paused / Unknown | Contract trạng thái chuẩn hóa, giữ trạng thái nguồn; TASK 06, 09. | Profile hiện có active/inactive/all; không đồng nhất inactive với Paused nếu chưa đủ căn cứ, Unknown không bị ép sang inactive. |
+| Ngày bắt đầu chạy | Start date từ nguồn có căn cứ; TASK 06, 09. | Chưa xác minh khả năng lọc khoảng ngày. |
+| Ngày kết thúc | End date từ nguồn; TASK 06, 09; chưa biết giữ null. | Chưa xác minh. |
+| Số ngày chạy | Dẫn xuất từ thời gian chạy có căn cứ và mốc tính rõ; TASK 09. | Chưa xác minh. |
+| Fanpage | Page ID/tên đã chuẩn hóa; TASK 08. | Thao tác PageAdsQuery đã có, chưa đồng nghĩa kết hợp được mọi filter của keyword search. |
+| Domain | Registrable domain của landing page hợp lệ; TASK 08. | Chưa xác minh. |
+| Số creative trùng hoặc tương đồng | Số đếm quan sát và phương pháp nhóm; TASK 07. | Tính/lọc nội bộ; không giả định upstream hỗ trợ. |
+| Chi tiêu ước tính | Giá trị/khoảng, đơn vị, phương pháp, nguồn; TASK 11. | Tính/lọc nội bộ; chỉ gửi upstream nếu contract được xác minh sau này. |
+| Lượt tiếp cận ước tính | Giá trị/khoảng và căn cứ; TASK 11. | Tính/lọc nội bộ; không giả định upstream hỗ trợ. |
+| Impressions nếu nguồn cung cấp | Dữ liệu gốc/khoảng do nguồn cung cấp; TASK 06, 11. | Field response đã có; khả năng lọc upstream chưa xác minh. |
+| Burst Index | Chỉ số có version và cửa sổ quan sát; TASK 09–10. | Tính/lọc nội bộ. |
+| Scaling Score | Điểm có version và đủ lịch sử; TASK 09–10. | Tính/lọc nội bộ. |
+
+- Hỗ trợ kết hợp nhiều filter cùng lúc theo điều kiện giao nhau. Capability phải xác định theo provider và operation; tách rõ filter upstream, filter chỉ áp dụng trên database, và filter chưa thể thực hiện. Các giá trị/profile hiện đã xác minh chỉ là bằng chứng offline theo TASK 02.
+- Không âm thầm bỏ filter, đổi giá trị hoặc thay provider để có kết quả. Filter nội bộ chỉ được áp dụng khi có dữ liệu/trường tương ứng; trường hợp chưa hỗ trợ phải báo lỗi/giới hạn rõ. Nếu bổ sung từ upstream rồi lọc local, phải nêu phạm vi trang đã thu thập; không quét thêm trang ngầm để bù kết quả.
+- Với trường còn thiếu, không dùng số 0 giả để lọc. Quy định rõ điều kiện lọc loại bỏ dữ liệu chưa xác định hay người dùng chủ động chọn nhóm Unknown; không suy luận Paused từ việc quảng cáo biến mất khỏi một lần quét.
+- **Các tiêu chí sắp xếp:** mới xuất bản nhất; cũ nhất; liên quan nhất; thời gian chạy dài nhất; nhiều creative tương đồng nhất; chi tiêu ước tính cao nhất; lượt tiếp cận ước tính cao nhất; tăng trưởng nhanh nhất; Scaling Score cao nhất. Cho phép tăng dần/giảm dần cho từng trường; mới nhất/cũ nhất là hai preset của ngày xuất bản đã biết.
+- Ngày xuất bản, ngày bắt đầu chạy và first seen là các mốc khác nhau; thiếu ngày xuất bản không tự thay bằng first seen. Sort tăng trưởng phải công bố chỉ số/cửa sổ; sort metric dạng khoảng phải công bố khóa so sánh và đơn vị, không tự chọn giá trị có lợi.
+- Dữ liệu chưa xác định tách nhóm ở cuối cho cả hai chiều sort và hiển thị “Chưa đủ dữ liệu”; thêm khóa phụ ổn định để phân trang. Relevance chỉ có khi có truy vấn; tab thư viện trống query không tự gán relevance. Không tuyên bố xếp hạng toàn kho từ một trang upstream.
+- **Nghiệm thu:** kết hợp filter upstream và local; filter không tương thích bị báo rõ trước lời gọi không hợp lệ; kiểm tra Active/Paused/Unknown, null, khoảng metric và cả hai chiều sort. Phân trang giữ đúng query/filter/sort/phạm vi, không lặp hoặc bỏ kết quả vì thứ tự không ổn định trên cùng snapshot; mở rộng capability phải có bằng chứng contract.
+
+### TASK 02 — Keyword Search: phần mở rộng chưa nghiệm thu
+
+- **Yêu cầu:** mở rộng tìm kiếm vào tên sản phẩm, keyword quảng cáo, thương hiệu, tên Fanpage và nội dung quảng cáo trên dữ liệu nội bộ; giữ Unicode gốc để hiển thị, chuẩn hóa truy vấn tiếng Việt có dấu/không dấu, khoảng trắng và chữ hoa/thường. Exact match giữ thứ tự và ranh giới từ, không nối các field để tạo khớp giả.
+- **Yêu cầu:** chỉ submit mới thực hiện tìm kiếm; gõ từng ký tự không gọi upstream. Tái sử dụng SearchQuery/SearchService, relevance và cursor hiện tại; mở rộng contract filter/sort ở trên và trả metadata nguồn, phạm vi, độ mới, giới hạn coverage.
+- **Nghiệm thu:** “Dép”/“dep”, “Dép nam”/“dep nam”, “Thịt trâu gác bếp”/“thit trau gac bep”, thương hiệu và tên Fanpage trả đúng dữ liệu mẫu liên quan; exact không khớp sai ranh giới/thứ tự. Keyword vẫn chạy khi AI tắt; truy vấn chưa submit không phát sinh request tìm kiếm.
+- **Phụ thuộc:** giữ baseline TASK 01–02 đã nghiệm thu; tìm kiếm toàn tập local và index cần TASK 06; Fanpage/domain cần TASK 08; filter/sort theo creative, lịch sử và metric cần TASK 07–11; kiểm soát truy cập/hạn mức ở TASK 15–16. Đây là phần tích hợp theo các TASK sau, không đổi TASK 02 DONE thành xác nhận hoàn thành yêu cầu mới và không chen trước TASK 04.2.
+
+### TASK 05 — Product Matching
+
+- **Yêu cầu:** kết hợp tín hiệu sản phẩm từ văn bản, ảnh và frame video; kết quả Image/Video có thể tìm quảng cáo chứa sản phẩm tương đồng qua Search Engine hiện tại. Phân biệt cùng sản phẩm, tương đồng và chưa xác định; danh mục sản phẩm có nguồn, mức tin cậy/giới hạn rõ, không tự xác nhận brand/model thiếu bằng chứng.
+- **Nghiệm thu:** cùng sản phẩm và sản phẩm khác nhau có thứ hạng giải thích được; thông tin thiếu trả chưa xác định; không tự sinh vòng gọi nhiều keyword/provider hoặc AI cho mỗi card. Matching sản phẩm không bị coi là creative trùng hay bằng chứng cùng campaign.
+- **Phụ thuộc:** TASK 02–04 cho truy vấn/nhận diện; TASK 06 cho lưu/index khi đến giai đoạn DB; phối hợp TASK 07 cho nhóm creative, TASK 12 cho khám phá. Có thể nghiệm thu service bằng fixture trước DB, không tuyên bố tích hợp production đã xong.
+
+### TASK 06 — Local-first Search, ADS Database & Collector
+
+Luồng bắt buộc cho Keyword; truy vấn từ Image/Video cũng dùng chung đường tìm kiếm sau nhận diện:
+
+```text
+Keyword
+→ Normalize Query
+→ Search Local Database
+→ Relevance Ranking
+→ Kiểm tra độ mới và độ đầy đủ dữ liệu
+→ ADS API Gateway nếu thực sự cần thiết và còn quota
+→ Normalize
+→ Upsert Database
+→ Deduplicate
+→ Return Results
+```
+
+- **Yêu cầu:** ưu tiên Neon Database riêng của ADS Search; đánh giá PostgreSQL Full Text Search, `pg_trgm` và `unaccent` cho tiếng Việt, exact, tên Fanpage/brand và truy vấn ngắn. Ghi phương án index, khả năng extension, chất lượng relevance và bằng chứng truy vấn/hiệu năng trước khi chọn; xây dựng index tìm kiếm tiếng Việt theo phương án được chọn, không mặc định thêm Elasticsearch/OpenSearch.
+- **Yêu cầu:** chính sách freshness/completeness phải cấu hình được, có lý do gọi upstream theo query/filter/phạm vi; không chỉ vì khách vừa mở website hoặc dữ liệu có ít item. Local đủ mới/đủ dữ liệu trả ngay. Chỉ bổ sung qua gateway khi chính sách cho phép, còn entitlement/hạn mức khách hàng và quota thực của provider; không bypass gateway hoặc tự đổi provider.
+- **Yêu cầu:** chuẩn hóa, upsert idempotent, khóa nhận dạng và dedupe trước trả kết quả; xếp hạng/lọc lại tập kết quả hợp lệ sau bổ sung. Chống request trùng đang chạy bằng fingerprint gồm truy vấn chuẩn hóa, filter, sort, cursor và phạm vi quyền truy cập; không trộn dữ liệu giữa tenant, không tính phí/lượt nhiều lần cho cùng thao tác idempotent.
+- **Yêu cầu:** collector theo nhu cầu và budget; chỉ lấy trang tiếp khi người dùng/quy trình được phép thực sự yêu cầu. Không gọi upstream theo từng ký tự, không tự quét toàn bộ Fanpage khi mở một ADS; mở detail không kéo theo quét related/Fanpage hàng loạt.
+- **Yêu cầu:** tích lũy dữ liệu được phép lưu phục vụ lần tìm sau; provenance gồm provider/nguồn, phạm vi truy vấn, thời điểm thu thập/cập nhật, mốc ngày từ nguồn và observation. Có retention/quyền sử dụng và giới hạn lưu media; không coi quyền xem URL là quyền sao chép media vĩnh viễn.
+- **Thư viện mặc định:** khách truy cập thấy ngay quảng cáo mới nhất từ database nội bộ trong phạm vi được phép, không cần keyword. Dùng ngày xuất bản có căn cứ; nếu chỉ có thời điểm cập nhật/quan sát thì ghi rõ và tách nhóm thiếu ngày xuất bản. Có phân trang, ảnh/video lazy loading, không tự phát video hàng loạt; mở website/đổi trang thư viện local không tự gọi API upstream.
+- **Thư viện mặc định:** production không dùng dữ liệu DEMO/fixture hoặc chuyển sang demo khi upstream lỗi. Database rỗng hiển thị trạng thái trống phù hợp; local cũ hoặc provider hết quota trả dữ liệu local hợp lệ cùng thông báo độ mới/giới hạn, không tạo dữ liệu để lấp chỗ trống.
+- **Minh bạch:** trả và hiển thị nguồn, phạm vi, thời điểm cập nhật, trạng thái thiếu/cũ; không tuyên bố kho nội bộ bao phủ toàn bộ Meta Ads Library. Tách độ đầy đủ của phạm vi đang biết khỏi tuyên bố bao phủ toàn nguồn.
+- **Nghiệm thu:** kiểm thử Keyword local đủ dữ liệu có 0 gateway/AI call; local thiếu/cũ chỉ gọi gateway khi đủ điều kiện; hết hạn mức/quota/lỗi provider không gọi lặp. Hai submit đồng thời tương đương không tạo request/upsert trùng; trang tiếp chỉ tải theo yêu cầu; DB rỗng không tự gọi upstream khi mở thư viện mặc định. Kiểm tra quyền truy cập, retention, provenance và thư viện production không lẫn fixture; đánh giá index có dữ liệu thử hợp lệ và kết quả đo khi triển khai TASK 06.
+- **Phụ thuộc:** TASK 01–02 cho gateway/engine; TASK 05 cho metadata sản phẩm khi có; dedupe định danh cơ bản tại TASK 06, nhóm creative nâng cao mở rộng ở TASK 07, history ở TASK 09. TASK 15–16 bổ sung auth/tenant/usage trước khi public; UI thư viện ở TASK 17. Chỉ thiết kế trong lần cập nhật tài liệu này, chưa tạo database/migration hoặc collector chạy thật.
+
+### TASK 07 — Duplicate Detection
+
+- **Yêu cầu:** tách ad trùng Library ID, creative trùng và creative tương đồng; cập nhật nhóm và số đếm đã quan sát để dùng cho filter, sort, card, related ads và tín hiệu tăng trưởng. Lưu phương pháp/version/ngưỡng và phạm vi đếm; không đếm lại cùng ad qua nhiều lần upsert thành creative mới.
+- **Nghiệm thu:** kiểm thử trùng trong/giữa trang và nhiều lần thu thập; phân biệt creative khác với cùng sản phẩm; thiếu fingerprint không tự gán nhóm tương đồng. Card công bố số đã quan sát, không gọi đó là số Ad Set/campaign thực hoặc toàn bộ creative trên Meta.
+- **Phụ thuộc:** TASK 05–06; cung cấp dữ liệu cho TASK 08–12 và TASK 17, không chặn dedupe định danh cơ bản của TASK 06.
+
+### TASK 08 — Domain & Fanpage Analyzer
+
+- **Yêu cầu:** tìm/lọc theo Fanpage và domain; chuẩn hóa Page ID, tên/link/avatar nếu nguồn cung cấp, registrable domain và landing URL hợp lệ. Nhóm quảng cáo cùng Fanpage/domain và liên kết phân tích đối thủ; loại domain nền tảng/tracking không đại diện landing page sản phẩm.
+- **Nghiệm thu:** tên Fanpage có/không dấu và domain chuẩn hóa dùng được với filter kết hợp; related chỉ hiển thị quảng cáo trong quyền/phạm vi đã quan sát. Mở ADS Detail hoặc Fanpage link không tự quét toàn bộ page; yêu cầu thu thập thêm phải rõ ràng và qua hạn mức/gateway.
+- **Phụ thuộc:** TASK 02, 06–07; entitlement phân tích đối thủ ở TASK 16; UI và liên kết ngoài ở TASK 17.
+
+### TASK 09 — Growth History
+
+- **Yêu cầu:** lưu first seen, last seen, snapshot trạng thái/nhóm creative, thời điểm cập nhật, start/end do nguồn công bố và độ tin cậy. Tính số ngày chạy từ mốc có căn cứ, công bố ngày chốt và cách xử lý end/Unknown; không thay ngày bắt đầu bằng ngày quét đầu tiên.
+- **Yêu cầu:** cửa sổ 5 ngày dùng để xác định ADS mới lên; lịch sử 7 ngày phục vụ bứt phá tuần. Phân biệt quảng cáo mới chạy với quảng cáo mới được hệ thống nhìn thấy; không suy ra dừng/Paused chỉ vì mất khỏi một lần thu thập.
+- **Nghiệm thu:** snapshot và biểu đồ chỉ chứa dữ liệu đã quan sát; phân biệt start date/first seen và khoảng trống dữ liệu. Trường hợp chưa đủ mốc hoặc trạng thái không rõ trả null/chưa đủ dữ liệu; không nội suy thành lịch sử thật hoặc bịa tăng trưởng trước thời điểm quan sát.
+- **Phụ thuộc:** TASK 06–08; là đầu vào bắt buộc cho TASK 10, các tab tăng trưởng ở TASK 12 và biểu đồ TASK 17.
+
+### TASK 10 — Burst Index & Scaling Score
+
+- **Yêu cầu:** tính Burst Index và Scaling Score theo công thức có version, cửa sổ thời gian, mẫu số và ngưỡng đủ dữ liệu rõ. Sử dụng số creative tương đồng, thay đổi qua lịch sử quan sát, thời gian chạy và trạng thái hoạt động; nêu giới hạn của từng tín hiệu và chất lượng dữ liệu.
+- **Yêu cầu:** phục vụ filter/sort, tín hiệu trên ADS Card, tab Sẵn sàng Scale và ADS bứt phá tuần. Score chỉ là tín hiệu quan sát, không phải bằng chứng chắc chắn nhà quảng cáo tăng ngân sách, không phải ROAS hoặc cam kết hiệu quả.
+- **Nghiệm thu:** có thể tính lại cùng kết quả từ snapshot và version; đủ lịch sử mới xếp hạng. Thiếu mốc, mẫu số hoặc căn cứ trả null/chưa đủ dữ liệu; không tự tạo Scaling Score hay lịch sử tăng trưởng, không thay Unknown bằng 0 để xếp hạng.
+- **Phụ thuộc:** TASK 06–09; đầu ra cho TASK 12 và TASK 17; không triển khai chỉ số thật trước khi có lịch sử phù hợp.
+
+### TASK 11 — Spend & Reach Estimation
+
+- **Yêu cầu:** bổ sung filter/sort và hiển thị estimated spend/reach khi đủ căn cứ; giữ tách biệt số liệu gốc, khoảng do nguồn công bố và kết quả mô hình. Mỗi ước tính có phương pháp/version, đầu vào, khoảng, tiền tệ/đơn vị, nguồn, thời gian và giả định; impressions chỉ dùng nếu nguồn cung cấp.
+- **Nghiệm thu:** đầu vào thiếu hoặc không đủ căn cứ trả null và “Chưa đủ dữ liệu”; không suy diễn impressions/reach/spend từ số creative một cách tùy ý. So sánh/sắp xếp metric phải có quy tắc cho khoảng và đơn vị tương thích, không dùng 0 giả; ADS Card và Detail truy được căn cứ ước tính.
+- **Phụ thuộc:** TASK 06, 09 và dữ liệu nguồn hợp lệ; TASK 02/06 dùng cho filter/sort, TASK 12/17 dùng để hiển thị khi có dữ liệu. Không bắt buộc phải có ước tính để một quảng cáo được xuất hiện trong thư viện.
+
+### TASK 12 — ADS Discovery & Winning Product
+
+| Tab khám phá | Điều kiện và hành vi bắt buộc |
+|---|---|
+| Tất cả ADS | Toàn bộ quảng cáo phù hợp với quyền truy cập, query và filter trong kho nội bộ; không ngụ ý toàn bộ Meta. Là tab mặc định khi chưa nhập từ khóa. |
+| ADS mới lên | Chỉ quảng cáo có ngày bắt đầu chạy đã xác minh nằm trong 5 ngày gần nhất; hiển thị mốc tính/múi giờ. Quảng cáo chỉ mới first seen không tự được đưa vào tab này. |
+| Sẵn sàng Scale | Tín hiệu từ số creative tương đồng đã quan sát, lịch sử, thời gian chạy và trạng thái hoạt động; giải thích điều kiện xếp hạng và độ đầy đủ dữ liệu. Không coi là xác nhận tăng ngân sách. |
+| ADS bứt phá tuần | Quảng cáo hoặc nhóm sản phẩm có tín hiệu tăng trưởng nổi bật trong cửa sổ 7 ngày; định nghĩa metric, baseline, ngưỡng lịch sử và phạm vi so sánh trước khi xếp hạng. |
+
+- **Yêu cầu:** cả bốn tab dùng query/filter/sort và phân trang chung; Winning Product nhóm/xếp hạng từ tín hiệu quan sát, không khẳng định sản phẩm chắc chắn có lãi. Tab tăng trưởng chỉ dùng lịch sử đủ điều kiện, không điền điểm hoặc snapshot giả khi kho mới.
+- **Nghiệm thu:** dữ liệu kiểm thử có đủ/thiếu lịch sử, ngày bắt đầu không rõ và nhóm sản phẩm; kết quả tuân thủ cửa sổ 5/7 ngày, không dùng first seen thay start date. Thiếu dữ liệu hiển thị trống/chưa đủ dữ liệu để xếp hạng; mọi lý do xếp hạng truy được nguồn/công thức. Khi không nhập keyword vẫn khám phá được dữ liệu local, không phát sinh upstream vì đổi tab.
+- **Phụ thuộc:** TASK 02, 05–10; TASK 11 chỉ cho metric ước tính khi đủ căn cứ, không là điều kiện để hiện thư viện. TASK 17 trình bày UI của bốn tab; TASK 15–16 kiểm soát quyền tính năng/dữ liệu.
+
+### TASK 16 — Subscription & Usage Limits
+
+- **Yêu cầu:** chuẩn bị gói Free, Basic, Pro và Unlimited với chính sách sử dụng hợp lý. Giá bán, hạn mức và chính sách gói là dữ liệu cấu hình, không hardcode giá hoặc số lượt ở giai đoạn này; tên Unlimited không đồng nghĩa quota upstream vô hạn.
+- **Yêu cầu:** entitlement/hạn mức riêng cho lượt search mỗi ngày, nhận diện ảnh, nhận diện video, làm mới upstream, quyền filter nâng cao, phân tích đối thủ và Campaign Builder. Quy định rõ thao tác nào tính lượt, cửa sổ ngày/múi giờ, xử lý cache/lỗi/hủy và idempotency; không thu nhiều lượt vì cùng request bị lặp.
+- **Yêu cầu:** tách sổ usage khách hàng khỏi quota/credit thực của gateway/provider và quota AI. Chỉ thực hiện tác vụ trả phí khi đồng thời được entitlement, còn hạn mức khách hàng, còn quota thực và budget cho phép; thay key cùng subscription không tạo quota mới. Unlimited vẫn chịu fair use, rate limit, concurrency và quota nhà cung cấp.
+- **Nghiệm thu:** cấu hình được bốn gói không sửa source; backend kiểm tra quyền trước tác vụ; submit đồng thời không vượt hạn mức/đếm trùng. Hết hạn mức search, ảnh, video hoặc refresh được báo đúng loại, không lẫn với hết quota provider; kiểm thử khóa tính năng nâng cao và hết hạn/gia hạn, giữ yêu cầu webhook xác minh/idempotency của roadmap.
+- **Phụ thuộc:** TASK 15 cho tài khoản/tenant; hook search/refresh tại TASK 02, 06 và nhận diện TASK 03–04; TASK 18 quản trị cấu hình, TASK 17 hiển thị phần còn lại/nâng cấp. Contract có thể chuẩn bị trước UI quản trị, không tạo vòng phụ thuộc triển khai.
+
+### TASK 17 — Customer Dashboard & ADS Card
+
+- **Customer Dashboard:** thanh tìm kiếm lớn, chuyển Keyword/Image/Video (Video có upload và URL được hỗ trợ), bộ lọc nâng cao thu gọn, bốn tab khám phá, lưới ADS Card responsive, bộ chọn sort/chiều sort và phân trang. Có ADS Detail, quảng cáo liên quan, lịch sử/yêu thích, hạn mức còn lại và nút nâng cấp gói; quyền tính năng phải đồng bộ backend.
+- **Thư viện khi mở website:** lấy dữ liệu local mới nhất đúng nhãn mốc ngày, có trạng thái loading/rỗng/lỗi và thông tin nguồn/phạm vi/thời điểm cập nhật. Lazy loading media, video phát khi người dùng chủ động, không autoplay hàng loạt; không gọi upstream chỉ để mở website/tab hoặc gõ query, không dùng DEMO trong production.
+- **ADS Card — creative:** ảnh hoặc thumbnail video; loại quảng cáo; trạng thái hoạt động; tên và avatar Fanpage nếu có; tiêu đề; nội dung rút gọn; danh mục sản phẩm. Thiếu avatar/media/nội dung dùng placeholder trung tính, không thay bằng quảng cáo mẫu hoặc dữ liệu giả.
+- **ADS Card — số liệu:** chi tiêu ước tính và lượt tiếp cận ước tính nếu đủ căn cứ; số creative tương đồng đã quan sát; số ngày chạy có mốc tính; tín hiệu tăng trưởng có nguồn/cửa sổ. Null hiển thị chưa đủ dữ liệu; không thay bằng 0 hoặc điểm giả, không gán hiệu quả kinh doanh từ tín hiệu quan sát.
+- **ADS Card — thao tác:** lưu yêu thích; mở Fanpage; mở Meta Ads Library; mở Landing Page. Link phải hợp lệ và có dữ liệu nguồn; khi thiếu thì vô hiệu/ẩn kèm lý do phù hợp. Click quảng cáo mở ADS Detail theo phần hiện có bên dưới, gồm thông tin đầy đủ, biểu đồ và quảng cáo liên quan; không tự quét Fanpage hoặc thu thập related hàng loạt.
+- **Thiết kế:** tham khảo chức năng ads-spy-tool.tech và bốn ảnh đã nhận, nhưng dùng nhận diện riêng ToolNet ADS Search; không sao chép nguyên bản giao diện/thương hiệu đối thủ hoặc tuyên bố biết công thức nội bộ của họ.
+- **Nghiệm thu:** kiểm tra desktop/mobile; tìm kiếm chỉ sau submit; đổi filter/tab/sort giữ contract và đặt lại cursor đúng khi query đổi. Lưới/card/detail đầy đủ dữ liệu khi có, xử lý null/rỗng/thiếu lịch sử đúng; không autoplay, không request upstream khi mở thư viện local. Cả ba phương thức hoạt động độc lập; favorites/history và hạn mức theo đúng user, thông báo giới hạn rõ, không lộ dữ liệu tenant khác.
+- **Phụ thuộc:** TASK 02–12 cho dữ liệu/tìm kiếm/analytics, TASK 14–16 cho history/favorites/auth/subscription; TASK 13 cho Campaign Builder theo quyền. Chỉ hiển thị metric đã được nghiệm thu hoặc trạng thái chưa đủ dữ liệu; không dùng UI để tạo ấn tượng tính năng chưa triển khai đã hoạt động.
+
+### TASK 18 — Admin: quản lý hạn mức và cấu hình
+
+- **Yêu cầu:** Admin cấu hình gói Free/Basic/Pro/Unlimited và fair use; số lượt search/ngày, nhận diện ảnh/video, refresh upstream; quyền filter nâng cao, phân tích đối thủ, Campaign Builder. Không hardcode giá/hạn mức; quản lý lifecycle gói/thanh toán theo roadmap hiện tại.
+- **Yêu cầu:** quản lý chính sách freshness/completeness, budget/rate/concurrency collector/refresh và theo dõi usage khách hàng tách khỏi quota thực của provider. Hiển thị lỗi/quota phù hợp, audit người sửa/giá trị trước-sau/thời điểm/hiệu lực; không hiển thị secret hoặc cho phép cấu hình vượt quyền/điều khoản nguồn.
+- **Nghiệm thu:** chỉ Admin có quyền mới sửa; giá trị không hợp lệ bị từ chối; thay cấu hình áp dụng qua backend với thời điểm hiệu lực rõ. Customer Dashboard phản ánh entitlement/hạn mức mới; thay gói/limit không tự gọi API, mua credit hoặc làm mới dữ liệu. Giữ audit và không biến quota nhà cung cấp thành hạn mức khách hàng.
+- **Phụ thuộc:** TASK 15–16 cho quyền và mô hình gói/usage; TASK 06 cho chính sách collector/local-first; TASK 17 để đồng bộ hiển thị. Không thêm task quản lý hạn mức ngoài 19 TASK.
+
+### Thứ tự tiếp tục và điều kiện ghi nhận tiến độ
+
+- Bước kỹ thuật tiếp theo vẫn là **TASK 04.2**: kết nối frame đã chuẩn bị ở 04.1 với nhận diện/keywords/SearchQuery theo TASK 03, phát triển và kiểm thử offline/mock. Sau đó tới 04.3/adapter URL khi có contract và nguồn hợp lệ, rồi TASK 05 → 06 → … → 19; không chuyển sang triển khai Keyword/Discovery/DB trước 04.2 vì lần cập nhật này.
+- Các mở rộng TASK 02 được tích hợp theo các phụ thuộc TASK 05–11/16–17 khi đến lượt; không mở nhánh Master Plan riêng và không thay đổi tiến độ baseline. Nếu adapter URL thiếu nguồn/contract hợp lệ, ghi blocker và phạm vi chưa hoàn thành, không đánh dấu TASK 04 DONE hoặc tuyên bố hỗ trợ live.
+- **Phạm vi lần cập nhật v0.3:** chỉ sửa `MASTER_PLAN.md`, kiểm tra diff/tính đầy đủ, commit và push tài liệu. Không sửa source/test/config, không triển khai TASK 04.2 trong thay đổi tài liệu, không tạo DB, không gọi AI/ToolzerHub/RapidAPI, không dùng credit và không deploy dịch vụ. Giữ TASK 04.2 là điểm tiếp tục triển khai sau bản cập nhật tài liệu.
+- Chỉ cập nhật trạng thái phần mở rộng khi có triển khai và kiểm thử tương ứng; ghi rõ kết quả thực tế, phạm vi offline/live, commit và giới hạn. Kiểm tra tài liệu không được tính là nghiệm thu nghiệp vụ hoặc tăng tổng TASK hoàn thành.
+
 ## ADS Detail — tham chiếu đối thủ
 
 - Header: Fanpage, trạng thái, danh mục, favorite, link Fanpage/Meta Ads Library.
@@ -49,12 +217,13 @@ Tiến độ: **3/19** (hoàn thành theo báo cáo offline). TASK 04 đang th�
 - Hiệu suất: estimated spend/reach nếu đủ căn cứ; phương pháp, khoảng, giả định và nguồn rõ; thiếu dữ liệu hiển thị chưa đủ dữ liệu, không dùng 0 giả.
 - Tăng trưởng: số creative quan sát, thời gian chạy, Burst Index, Scaling Score, biểu đồ snapshot. Không tạo lịch sử trước ngày quan sát.
 - Kỹ thuật: Library ID, platforms, quốc gia công bố hoặc ghi rõ suy luận/ngữ cảnh, start/end, first detected, last scanned.
-- Carousel related ads theo tiêu chí rõ. Phân biệt dữ liệu gốc, quan sát, suy luận, ước tính; demo phải ghi nhãn demo.
+- Carousel related ads theo tiêu chí rõ. Phân biệt dữ liệu gốc, quan sát, suy luận, ước tính; demo chỉ dùng DEV/test và phải ghi nhãn demo, không dùng trong production. Click ADS Card mở Detail; thiếu dữ liệu/biểu đồ phải hiện trạng thái phù hợp, không tạo lịch sử giả hoặc tự quét toàn bộ Fanpage.
 
 ## Bằng chứng và giới hạn hiện tại
 
 - ADS API đã deploy theo báo cáo agent; gateway đã xác thực health/ready/providers, chưa kiểm thử ADS live.
 - TASK 02: docs/TASK_02_ADS_SEARCH_ENGINE.md; ToolzerHub tối đa 10 item/trang, detail cần Page ID hoặc context, relevance chỉ trong trang nhận được. RapidAPI cần mapping/capabilities đã xác minh.
+- Phần mở rộng v0.3 chưa được triển khai/nghiệm thu: tìm database local trước, index tiếng Việt trong PostgreSQL, thư viện mặc định, filter/sort mở rộng, bốn tab discovery, ADS Card, usage/subscription và cấu hình Admin. SearchService hiện gọi gateway cho từng thao tác hợp lệ; không được coi đây là local-first đã có. TASK 03 mới là service bytes → nhận diện/SearchQuery, chưa là luồng upload/tìm quảng cáo tương đồng hoàn chỉnh; TASK 04.2/04.3 vẫn chưa thực hiện.
 - TASK 03: docs/TASK_03_AI_PRODUCT_RECOGNITION.md; commit 6b78e8e27003e3f66932ec49b86675521136a95b; 179 tests passed, 96% Vision coverage, Ruff phạm vi task/Mypy pass. Toàn repo còn 6 lỗi style cũ và một StarletteDeprecationWarning. Chưa có upload route, cache thực tế, provider/model thật, auth/quota user hay frontend. SHA-256 chỉ là metadata chuẩn bị cache. Confidence của AI chưa hiệu chuẩn.
 - TASK 04.1: docs/TASK_04_1_VIDEO_PROCESSING.md; commit a30dcb7. Đã cài và chạy thật FFmpeg/FFprobe 6.1.1-3ubuntu5 trên VPS. Full suite **277 passed, 0 skipped**, gồm 98 test mới; media branch coverage 94%; scoped Ruff/Mypy pass (17 source files). Kiểm chứng MP4/MOV/WebM, ngang/dọc/rotation, no-audio, bytes/duration, black/blur/dedupe, timeout/cancel ở probe/extraction, kill/reap, cleanup và PreparedImage tương thích Vision. Mặc định 100 MiB, 180 giây, 12→4 frame, cạnh dài 1280, deadline 60 giây, concurrency 1/event loop, decoder/encoder threads 2 mỗi bên. Chưa có AI, downloader, upload route hay deploy; quality/occlusion chỉ là heuristic, timestamp là seek target, chưa benchmark production/distributed limiter. Giữ một StarletteDeprecationWarning hiện hữu; lỗi style cũ ngoài phạm vi không sửa.
 - Số liệu TASK 01–03 ở trên giữ theo báo cáo trước; TASK 04.1 đã chạy lại toàn bộ pytest offline trên VPS và ghi kết quả thực tế. Không gọi API quảng cáo/AI thật để kiểm thử hoặc cập nhật tài liệu.
@@ -73,3 +242,4 @@ Tiến độ: **3/19** (hoàn thành theo báo cáo offline). TASK 04 đang th�
 
 - 2026-12-02: mở rộng roadmap thành 19 task dựa trên tham chiếu ADS Intelligence; ghi nhận TASK 01–03 hoàn thành offline, TASK 04 tiếp theo. Không thay đổi source code hoặc kích hoạt API.
 - 2026-12-02: hoàn thành TASK 04.1 offline (a30dcb7), bổ sung video local/frame extraction và báo cáo nghiệm thu; 277 tests pass, media coverage 94%, scoped Ruff/Mypy pass. TASK 04 chuyển IN PROGRESS, tiến độ vẫn 3/19; chưa làm 04.2/04.3, không dùng credit hoặc deploy.
+- 2026-12-02: v0.3 bổ sung Keyword Search & ADS Discovery: ba phương thức độc lập dùng chung engine, thư viện local mặc định, bốn tab, filter/sort, ADS Card/Detail, local-first/PostgreSQL tiếng Việt, provenance, subscription/usage và Admin. Phân bổ yêu cầu/tiêu chí nghiệm thu/phụ thuộc vào TASK 02, 05–12, 16–18, liên kết baseline TASK 03–04 và 14–15; toàn bộ phần mới chưa nghiệm thu. Giữ nguyên 19 TASK, tiến độ 3/19 và điểm tiếp tục TASK 04.2; chỉ cập nhật tài liệu, không tạo DB, gọi AI/upstream, dùng credit hoặc deploy.
