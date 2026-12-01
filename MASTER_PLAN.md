@@ -22,7 +22,7 @@ Nền tảng ADS Intelligence cho khách hàng thuê theo tháng: tìm quảng c
 | 01 | Gateway Integration | DONE | Server-side gateway, schema chuẩn, cache/error, không retry POST/fallback trực tiếp. Báo cáo 27 tests pass, health/ready/providers OK. |
 | 02 | Search Engine | DONE | Keyword/product/exact, Fanpage/detail, filters theo capability, relevance tiếng Việt, dedupe và cursor. 123 tests pass, coverage 98% theo báo cáo; fixture 10 ADS; commit 01250c6. |
 | 03 | AI Product Recognition | DONE (offline) | JPEG/PNG/WebP, tối đa 10 MiB, 40M pixels, cạnh dài 1600 px, EXIF, SHA-256, OpenAI-compatible vision JSON, keywords và SearchQuery. Tối đa 1 AI request, không auto search. 179 tests pass, vision coverage 96%, scoped Ruff/Mypy pass; commit 6b78e8e. Chưa chọn/test model thật. |
-| 04 | Video & Reels Analysis | NEXT | Nhận video upload, kiểm tra định dạng/duration/bytes/pixels, trích frame có giới hạn bằng FFmpeg, chọn frame khác biệt, nhận diện qua Vision, tạo keywords/SearchQuery. URL chỉ qua adapter nguồn được phép, SSRF-safe; chưa tự tải URL ở giai đoạn offline. |
+| 04 | Video & Reels Analysis | IN PROGRESS — 04.1 DONE (offline) | 04.1: service video local MP4/MOV/WebM, metadata/rotation, giới hạn bytes/duration/pixels, tối đa 12 frame ứng viên → 4 frame chất lượng/khác biệt, tái sử dụng Vision preprocessing; deadline/concurrency/cleanup, không gọi AI. Commit a30dcb7; báo cáo docs/TASK_04_1_VIDEO_PROCESSING.md. 04.2 nhận diện/keywords/SearchQuery và 04.3/adapter URL chưa thực hiện; URL chỉ qua nguồn được phép, SSRF-safe. |
 | 05 | Product Matching | TODO | Tín hiệu hình ảnh/văn bản, nhóm cùng sản phẩm/tương đồng/chưa xác định, xếp hạng giải thích được; không tự gọi hàng loạt keywords/providers. |
 | 06 | ADS Database & Collector | TODO | Neon Search riêng, migrations, ads/creative/page/domain và observation history, upsert/dedupe, provenance, retention, budget, idempotency. Tích lũy theo nhu cầu. |
 | 07 | ADS Duplicate Detection | TODO | Tách trùng Library ID, creative trùng và creative tương đồng; fingerprints khi được phép. Không coi số creative là số Ad Set/campaign thật. |
@@ -39,7 +39,7 @@ Nền tảng ADS Intelligence cho khách hàng thuê theo tháng: tìm quảng c
 | 18 | Admin Dashboard | TODO | Quản trị người dùng/gói/thanh toán/collector/chi phí/lỗi, audit, không hiển thị secret. |
 | 19 | Production Deployment | TODO | CI/CD, migration, health/ready, bảo mật, quyền dữ liệu, kiểm thử tích hợp với ngân sách được duyệt, rollout/rollback. |
 
-Tiến độ: **3/19** (hoàn thành theo báo cáo offline). TASK 04 tiếp theo, chia 04.1 xử lý video/frame local và 04.2 Vision integration; URL/Reels adapter chỉ triển khai với nguồn được phép và hợp đồng đã xác minh.
+Tiến độ: **3/19** (hoàn thành theo báo cáo offline). TASK 04 đang thực hiện: **04.1 hoàn thành offline**, **04.2/04.3 chưa thực hiện**. TASK 04.2 sẽ tích hợp nhận diện từ frame với Vision; URL/Reels adapter chỉ triển khai với nguồn được phép và hợp đồng đã xác minh. Chưa đánh dấu TASK 04 tổng thể DONE.
 
 ## ADS Detail — tham chiếu đối thủ
 
@@ -56,7 +56,8 @@ Tiến độ: **3/19** (hoàn thành theo báo cáo offline). TASK 04 tiếp the
 - ADS API đã deploy theo báo cáo agent; gateway đã xác thực health/ready/providers, chưa kiểm thử ADS live.
 - TASK 02: docs/TASK_02_ADS_SEARCH_ENGINE.md; ToolzerHub tối đa 10 item/trang, detail cần Page ID hoặc context, relevance chỉ trong trang nhận được. RapidAPI cần mapping/capabilities đã xác minh.
 - TASK 03: docs/TASK_03_AI_PRODUCT_RECOGNITION.md; commit 6b78e8e27003e3f66932ec49b86675521136a95b; 179 tests passed, 96% Vision coverage, Ruff phạm vi task/Mypy pass. Toàn repo còn 6 lỗi style cũ và một StarletteDeprecationWarning. Chưa có upload route, cache thực tế, provider/model thật, auth/quota user hay frontend. SHA-256 chỉ là metadata chuẩn bị cache. Confidence của AI chưa hiệu chuẩn.
-- Các số test là kết quả báo cáo agent; không tái chạy độc lập khi cập nhật kế hoạch. Không gọi API quảng cáo/AI thật để cập nhật tài liệu.
+- TASK 04.1: docs/TASK_04_1_VIDEO_PROCESSING.md; commit a30dcb7. Đã cài và chạy thật FFmpeg/FFprobe 6.1.1-3ubuntu5 trên VPS. Full suite **277 passed, 0 skipped**, gồm 98 test mới; media branch coverage 94%; scoped Ruff/Mypy pass (17 source files). Kiểm chứng MP4/MOV/WebM, ngang/dọc/rotation, no-audio, bytes/duration, black/blur/dedupe, timeout/cancel ở probe/extraction, kill/reap, cleanup và PreparedImage tương thích Vision. Mặc định 100 MiB, 180 giây, 12→4 frame, cạnh dài 1280, deadline 60 giây, concurrency 1/event loop, decoder/encoder threads 2 mỗi bên. Chưa có AI, downloader, upload route hay deploy; quality/occlusion chỉ là heuristic, timestamp là seek target, chưa benchmark production/distributed limiter. Giữ một StarletteDeprecationWarning hiện hữu; lỗi style cũ ngoài phạm vi không sửa.
+- Số liệu TASK 01–03 ở trên giữ theo báo cáo trước; TASK 04.1 đã chạy lại toàn bộ pytest offline trên VPS và ghi kết quả thực tế. Không gọi API quảng cáo/AI thật để kiểm thử hoặc cập nhật tài liệu.
 
 ## Quy tắc coding agent
 
@@ -71,3 +72,4 @@ Tiến độ: **3/19** (hoàn thành theo báo cáo offline). TASK 04 tiếp the
 ## Change log
 
 - 2026-12-02: mở rộng roadmap thành 19 task dựa trên tham chiếu ADS Intelligence; ghi nhận TASK 01–03 hoàn thành offline, TASK 04 tiếp theo. Không thay đổi source code hoặc kích hoạt API.
+- 2026-12-02: hoàn thành TASK 04.1 offline (a30dcb7), bổ sung video local/frame extraction và báo cáo nghiệm thu; 277 tests pass, media coverage 94%, scoped Ruff/Mypy pass. TASK 04 chuyển IN PROGRESS, tiến độ vẫn 3/19; chưa làm 04.2/04.3, không dùng credit hoặc deploy.
