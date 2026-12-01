@@ -1,0 +1,171 @@
+from collections import OrderedDict
+from typing import Any
+
+from pydantic import ValidationError as SchemaValidationError
+
+from backend.app.providers.gateway import GatewayClient, GatewayResponseError
+from backend.app.providers.gateway.schemas import GatewayAdsPage, NormalizedAd
+from backend.app.services.search.exceptions import (
+    AdNotFoundError,
+    NoNextPageError,
+    PageContextRequiredError,
+)
+from backend.app.services.search.filters import FilterValidator
+from backend.app.services.search.pagination import (
+    query_fingerprint,
+    unique_ads,
+    validate_pagination,
+)
+from backend.app.services.search.relevance import matches_exact_phrase, rank_ads
+from backend.app.services.search.schemas import (
+    AdDetailsQuery,
+    AdDetailsResponse,
+    PageAdsQuery,
+    PaginationState,
+    SearchAd,
+    SearchQuery,
+    SearchResponse,
+    SearchResults,
+)
+
+
+class SearchService:
+    """One explicit operation, one Gateway request. No retries or provider fallback."""
+
+    MAX_PAGE_CONTEXTS = 1000
+
+    def __init__(
+        self,
+        gateway: GatewayClient,
+        filters: FilterValidator | None = None,
+    ) -> None:
+        self.gateway = gateway
+        self.filters = filters or FilterValidator()
+        self._page_contexts: OrderedDict[tuple[str, str], str] = OrderedDict()
+
+    async def search(
+        self,
+        query: SearchQuery,
+        *,
+        pagination: PaginationState | None = None,
+    ) -> SearchResponse:
+        self.filters.validate(query, "search")
+        seen = validate_pagination(query, pagination)
+        response = await self.gateway.search_ads(**query.model_dump(exclude={"mode"}))
+        return self._search_response(response, query, seen)
+
+    async def get_page_ads(
+        self,
+        query: PageAdsQuery,
+        *,
+        pagination: PaginationState | None = None,
+    ) -> SearchResponse:
+        self.filters.validate(query, "page")
+        seen = validate_pagination(query, pagination)
+        response = await self.gateway.get_page_ads(**query.model_dump())
+        return self._search_response(response, query, seen)
+
+    async def next_page(
+        self,
+        query: SearchQuery | PageAdsQuery,
+        state: PaginationState,
+    ) -> SearchResponse:
+        if state.next_cursor is None:
+            raise NoNextPageError()
+        continued = query.model_copy(update={"cursor": state.next_cursor})
+        if isinstance(continued, SearchQuery):
+            return await self.search(continued, pagination=state)
+        return await self.get_page_ads(continued, pagination=state)
+
+    async def get_ad_details(self, query: AdDetailsQuery) -> AdDetailsResponse:
+        self.filters.validate(query, "details")
+        page_id = query.page_id or self._page_contexts.get(
+            (query.provider, query.library_id)
+        )
+        if page_id is None:
+            raise PageContextRequiredError()
+
+        response = await self.gateway.get_ad_details(
+            **{**query.model_dump(), "page_id": page_id},
+        )
+        self._validate_provider(response, query.provider)
+        if response.get("data") is None:
+            raise AdNotFoundError()
+        try:
+            ad = NormalizedAd.model_validate(response["data"])
+        except SchemaValidationError:
+            raise GatewayResponseError() from None
+        if (
+            ad.provider != query.provider
+            or ad.library_id != query.library_id
+            or ad.page_id not in (None, page_id)
+        ):
+            raise GatewayResponseError()
+        self._remember_page(query.provider, ad)
+        return AdDetailsResponse.model_validate({**response, "data": ad})
+
+    def _search_response(
+        self,
+        response: dict[str, Any],
+        query: SearchQuery | PageAdsQuery,
+        seen: frozenset[str],
+    ) -> SearchResponse:
+        self._validate_provider(response, query.provider)
+        try:
+            page = GatewayAdsPage.model_validate(response["data"])
+        except (KeyError, SchemaValidationError):
+            raise GatewayResponseError() from None
+        if page.provider != query.provider or any(
+            ad.provider != query.provider for ad in page.items
+        ):
+            raise GatewayResponseError()
+        if len(page.items) > query.page_size:
+            raise GatewayResponseError()
+        has_next_page = page.has_more is not False and page.next_cursor is not None
+        if has_next_page and page.next_cursor == query.cursor:
+            raise GatewayResponseError()
+
+        ads, library_ids = unique_ads(page.items, seen)
+        duplicate_count = page.duplicate_count + len(page.items) - len(ads)
+        if isinstance(query, PageAdsQuery) and any(
+            ad.page_id not in (None, query.page_id) for ad in ads
+        ):
+            raise GatewayResponseError()
+        if isinstance(query, SearchQuery):
+            if query.exact_match:
+                ads = [ad for ad in ads if matches_exact_phrase(ad, query.keyword)]
+            items = rank_ads(ads, query.keyword, query.mode)
+        else:
+            items = [SearchAd.model_validate(ad.model_dump()) for ad in ads]
+
+        for ad in items:
+            self._remember_page(query.provider, ad)
+        result = SearchResults.model_validate(
+            {
+                **page.model_dump(),
+                "items": items,
+                "count": len(items),
+                "duplicate_count": duplicate_count,
+                "has_next_page": has_next_page,
+                "pagination": PaginationState(
+                    query_fingerprint=query_fingerprint(query),
+                    next_cursor=page.next_cursor if has_next_page else None,
+                    seen_library_ids=library_ids,
+                ),
+            }
+        )
+        return SearchResponse.model_validate({**response, "data": result})
+
+    @staticmethod
+    def _validate_provider(response: dict[str, Any], requested: str) -> None:
+        if response.get("provider") not in (None, requested):
+            raise GatewayResponseError()
+
+    def _remember_page(self, provider: str, ad: NormalizedAd) -> None:
+        if ad.page_id is None:
+            return
+        key = (provider, ad.library_id)
+        self._page_contexts[key] = ad.page_id
+        self._page_contexts.move_to_end(key)
+        if len(self._page_contexts) > self.MAX_PAGE_CONTEXTS:
+            self._page_contexts.popitem(last=False)

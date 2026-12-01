@@ -1,0 +1,76 @@
+import unicodedata
+
+import pytest
+
+from backend.app.providers.gateway.schemas import NormalizedAd
+from backend.app.services.search.relevance import (
+    matches_exact_phrase,
+    normalize_text,
+    rank_ads,
+    score_ad,
+)
+
+
+def ad(title=None, body=None, library_id="1"):
+    return NormalizedAd(provider="toolzerhub", library_id=library_id, page_id="2", title=title, body=body)
+
+
+@pytest.mark.parametrize("text", [
+    "ĐIỆN THOẠI", "điện thoại", "dien thoai",
+    unicodedata.normalize("NFD", "Điện thoại"), "  Điện—thoại! ",
+])
+def test_vietnamese_unicode_and_accents_normalize_equally(text):
+    assert normalize_text(text) == "dien thoai"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("MÁY SẤY giá tốt", True), ("may say", True), ("máy, sấy", True),
+    ("máy mới sấy", False), ("máy sấyabc", False), ("sấy máy", False),
+])
+def test_exact_phrase_uses_token_boundaries_and_word_order(text, expected):
+    assert matches_exact_phrase(ad(title=text), "may say") is expected
+
+
+def test_exact_phrase_does_not_join_title_and_body():
+    assert not matches_exact_phrase(ad(title="máy", body="sấy"), "may say")
+
+
+def test_title_matching_ranks_above_body_then_partial_then_unrelated():
+    items = [
+        ad(title="khác", library_id="1"),
+        ad(body="máy", library_id="2"),
+        ad(body="máy sấy", library_id="3"),
+        ad(title="máy sấy", library_id="4"),
+    ]
+    ranked = rank_ads(items, "may say", "keyword")
+    assert [item.library_id for item in ranked] == ["4", "3", "2", "1"]
+    assert ranked[-1].relevance.total == 0
+
+
+def test_exact_phrase_bonus_distinguishes_same_tokens():
+    assert score_ad(ad(title="máy sấy"), "may say").total > score_ad(ad(title="sấy máy"), "may say").total
+
+
+def test_scores_do_not_depend_on_keyword_stuffing_or_performance_metrics():
+    first = ad(title="máy sấy", body="máy sấy")
+    stuffed = ad(title="máy sấy " * 100, body="máy sấy " * 100)
+    assert score_ad(first, "may say") == score_ad(stuffed, "may say")
+    with_impressions = NormalizedAd.model_validate({**first.model_dump(), "impressions": {"lower": 1000000, "upper": None}})
+    assert score_ad(first, "may say") == score_ad(with_impressions, "may say")
+
+
+def test_stable_ties_keep_gateway_order():
+    ranked = rank_ads([ad(library_id="3"), ad(library_id="1")], "test", "keyword")
+    assert [item.library_id for item in ranked] == ["3", "1"]
+
+
+@pytest.mark.parametrize("mode", ["keyword", "product", "exact"])
+def test_score_components_sum_to_total_within_bounds(mode):
+    score = score_ad(ad(title="điện thoại", body="điện thoại"), "dien thoai", mode)
+    assert score.total == 100
+    assert score.total == sum([score.product_match, score.title_match, score.body_match, score.exact_phrase])
+
+
+def test_empty_or_punctuation_query_never_gets_a_phrase_bonus():
+    assert score_ad(ad(title="máy sấy"), "!!!").total == 0
+    assert not matches_exact_phrase(ad(title="máy sấy"), "")

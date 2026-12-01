@@ -1,0 +1,87 @@
+import json
+import socket
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def offline_only(monkeypatch):
+    """All tests fail closed if a real socket is attempted, even with credentials."""
+
+    def blocked(*args, **kwargs):
+        raise AssertionError("Real network access is forbidden in offline tests")
+
+    monkeypatch.setenv("ADS_LIVE_REQUESTS_ENABLED", "false")
+    monkeypatch.setattr(socket.socket, "connect", blocked)
+    monkeypatch.setattr(socket.socket, "connect_ex", blocked)
+    monkeypatch.setattr(socket, "create_connection", blocked)
+    monkeypatch.setattr(socket, "getaddrinfo", blocked)
+
+
+@pytest.fixture
+def raw_ads():
+    path = Path(__file__).resolve().parents[1] / "data" / "raw" / "test_ads.json"
+    return json.loads(path.read_text(encoding="utf-8"))["data"]["items"]
+
+
+@pytest.fixture
+def normalized_ads(raw_ads):
+    """Build mocked normalized Gateway responses from the saved provider fixture.
+
+    This is test data preparation, never a production provider normalizer.
+    No media URL is fetched, and impression indexes are not impression counts.
+    """
+    normalized = []
+    for raw in raw_ads:
+        snapshot = raw.get("snapshot") or {}
+        media = []
+        for item in [
+            *snapshot.get("images", []),
+            *snapshot.get("videos", []),
+            *snapshot.get("cards", []),
+        ]:
+            image = item.get("original_image_url") or item.get("resized_image_url")
+            video = item.get("video_hd_url") or item.get("video_sd_url")
+            if image:
+                media.append({"type": "image", "url": image, "thumbnail_url": None})
+            if video:
+                media.append(
+                    {
+                        "type": "video",
+                        "url": video,
+                        "thumbnail_url": item.get("video_preview_image_url"),
+                    }
+                )
+        normalized.append(
+            {
+                "provider": "toolzerhub",
+                "library_id": raw["ad_archive_id"],
+                "page_id": raw["page_id"],
+                "page_name": raw.get("page_name"),
+                "page_url": snapshot.get("page_profile_uri"),
+                "title": snapshot.get("title"),
+                "body": (snapshot.get("body") or {}).get("text"),
+                "description": snapshot.get("link_description"),
+                "cta_text": snapshot.get("cta_text"),
+                "start_date": (
+                    datetime.fromtimestamp(raw["start_date"], UTC).isoformat()
+                    if raw.get("start_date")
+                    else None
+                ),
+                "end_date": (
+                    datetime.fromtimestamp(raw["end_date"], UTC).isoformat()
+                    if raw.get("end_date")
+                    else None
+                ),
+                "is_active": raw.get("is_active"),
+                "platforms": [
+                    platform.lower() for platform in raw.get("publisher_platform", [])
+                ],
+                "media": media,
+                "landing_url": snapshot.get("link_url"),
+                "impressions": None,
+            }
+        )
+    return normalized
