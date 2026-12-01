@@ -3,6 +3,7 @@
 Ngày kiểm chứng: **2026-12-02**. Trạng thái framework/protocol/schema:
 **DONE OFFLINE**; các nguồn thực tế còn **BLOCKED** như bảng bên dưới.
 Commit triển khai: **`6e209665d6076436cbc3eca1ac9821c7afedceee`**.
+Commit sửa lifecycle/IPv6 sau kiểm chứng bổ sung: **`d124a54`**.
 Báo cáo và MASTER_PLAN được commit riêng sau nghiệm thu.
 TASK 04 tổng thể giữ **IN PROGRESS** vì thiếu contract/quyền nguồn mạng xã hội.
 Chưa có nền tảng nào **LIVE VERIFIED**.
@@ -89,9 +90,9 @@ pháp lý bằng phần mềm hoặc tự biến nguồn thành LIVE VERIFIED.
   có thể chứa token. Đây là nhãn nguồn đã redacted, không phải link fetch mới.
   Fetch URL chỉ dùng nội bộ và không có trong repr/output của pipeline.
 - Mỗi hop kiểm tra exact media allowlist và toàn bộ DNS answer; từ chối mixed
-  public/private, loopback, link-local, metadata, multicast, reserved, IPv4-mapped
-  IPv6 và các prefix chuyển tiếp IPv6 có thể che địa chỉ IPv4. Không có DNS
-  answer hợp lệ thì fail closed.
+  public/private, loopback, link-local, metadata, multicast, reserved, IPv6
+  site-local, IPv4-mapped IPv6 và các prefix chuyển tiếp IPv6 có thể che địa chỉ
+  IPv4. Không có DNS answer hợp lệ thì fail closed.
 - Chọn một IP public đã kiểm tra, kết nối bằng **numeric IP** để không resolve
   hostname lần hai ở bước connect; không retry qua IP khác. Kiểm tra địa chỉ peer
   thực từ socket trước khi gửi HTTP và sau TLS, phải đúng IP đã pin. Thiếu peer
@@ -137,6 +138,11 @@ pháp lý bằng phần mềm hoặc tự biến nguồn thành LIVE VERIFIED.
   cancellation trong Vision. Không trả local path hoặc lưu media vĩnh viễn.
   TASK 04.1 tạo bản copy tạm của chính nó, nên default một job có thể tạm giữ
   hai bản video bị giới hạn bytes, không phải chỉ một bản trên disk.
+- Downloader sở hữu việc đóng raw stream, response và transport. Cleanup chạy
+  trong task được shield/join; sau khi dọn xong vẫn truyền cancellation/timeout
+  cho caller, không đi tiếp redirect hoặc nhận diện. Transport luôn được đóng
+  kể cả khi response close lỗi; không dùng cơ chế auto-close lúc EOF của
+  `Response.aiter_raw()` vì cancellation có thể ngắt close giữa chừng.
 
 ## Configuration và output
 
@@ -187,7 +193,7 @@ Spy cấm ADS Gateway và kiểm tra một GET mỗi hop/một Vision POST, khô
 git diff --check
 ```
 
-Kết quả thực tế:
+Kết quả nghiệm thu ban đầu (trước kiểm chứng bổ sung bên dưới):
 
 - Bộ test mới và regression Media/Vision: **393 passed**.
 - Full pytest nghiệm thu chạy **đúng một lần**: **516 passed, 0 skipped**, gồm
@@ -205,6 +211,35 @@ Kết quả thực tế:
   trong rejection fixture được review là dữ liệu giả. Không stage `.env`,
   credential, video/frame hoặc artifact runtime. Đây là scan thay đổi của task,
   không phải audit toàn bộ lịch sử repository.
+
+## Kiểm chứng bổ sung lifecycle và IPv6
+
+Đối chiếu lại TASK 04.3 trên cùng VPS ngày **2026-12-02**, tái sử dụng triển khai
+đã có; không viết lại engine 04.1/04.2. Kiểm tra chỉ đọc project/thư mục chuẩn,
+Docker và source ADS API không phát hiện contract video nguồn mới. Bảng contract
+và blocker ở trên vẫn giữ nguyên; không gọi endpoint video hoặc AI/ADS thật.
+
+- Chặn thêm toàn bộ IPv6 site-local `fec0::/10`: `ipaddress.is_global` có thể trả
+  true cho dải này, vì vậy phải kiểm tra `is_site_local` riêng. Kiểm tra cả IP
+  đơn và DNS answer trộn public/site-local, trước HTTP request.
+- Sửa cleanup khi timeout/cancellation trùng lúc đóng response ở EOF hoặc
+  redirect: chờ close xong, truyền lỗi hủy/deadline và không fetch hop tiếp hay
+  yield file cho nhận diện. Transport được đóng trong `finally` kể cả response
+  close lỗi; file tạm và concurrency permit vẫn được giải phóng.
+- Bổ sung **8 ca kiểm thử** cho các tình huống trên; 7 ca tái hiện lỗi trước
+  sửa. Bộ test nguồn URL riêng đạt **173 passed**. Scoped Ruff pass, Mypy pass
+  trên **32 file Python**. Không thay engine Video Processing/Vision hoặc cấu
+  hình live mặc định.
+- Nghiệm thu bản sửa `d124a54`: test mới và regression Media/Vision **401
+  passed** (34.82 giây). Full pytest trong lần kiểm chứng này chạy **một lần**:
+  **524 passed, 0 skipped** (46.24 giây), tăng 8 so với lần nghiệm thu ban đầu
+  516 và tăng 173 so với baseline TASK 04.2 là 351. Coverage Media/Vision gồm
+  branch **96%**; downloader **94%**, security **94%**. Giữ một
+  StarletteDeprecationWarning hiện hữu, không có lỗi test.
+- `git diff --check` pass. Quét secret trên **4 file source/test + 2 tài liệu
+  staged: 0 findings**, chỉ miễn dữ liệu giả đã review trong rejection/redirect
+  test; không commit credential, video hay artifact runtime. Quét lại toàn bộ
+  6 file thay đổi đã commit trước push; đây là scan pattern trong phạm vi task.
 
 ## Blocker và điểm tiếp tục
 
