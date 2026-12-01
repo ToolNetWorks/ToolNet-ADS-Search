@@ -68,6 +68,15 @@ class Settings(BaseSettings):
     vision_device: Literal["cpu", "cuda"] = "cpu"
     vision_workers: int = Field(default=1, ge=1)
     vision_batch_size: int = Field(default=4, ge=1)
+    vision_api_base_url: str = ""
+    vision_api_key: SecretStr | None = None
+    vision_model: str = ""
+    vision_timeout: int = Field(default=90, ge=1, le=300)
+    vision_max_attempts: int = Field(default=1, ge=1, le=1)
+    vision_max_image_bytes: int = Field(default=10_485_760, ge=1, le=10_485_760)
+    vision_max_image_pixels: int = Field(default=40_000_000, ge=1)
+    vision_max_image_dimension: int = Field(default=1600, ge=1, le=1600)
+    vision_live_requests_enabled: bool = False
 
     # Media Processing
     media_workers: int = Field(default=1, ge=1)
@@ -153,6 +162,12 @@ class Settings(BaseSettings):
             return False
 
         return bool(self.ads_api_internal_key.get_secret_value().strip())
+
+    @property
+    def has_vision_api_key(self) -> bool:
+        if self.vision_api_key is None:
+            return False
+        return bool(self.vision_api_key.get_secret_value().strip())
 
     def prepare_directories(self) -> None:
         directories = (

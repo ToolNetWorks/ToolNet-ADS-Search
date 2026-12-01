@@ -26,6 +26,11 @@ data/*
 !data/raw/
 data/raw/*
 !data/raw/test_ads.json
+/uploads/
+/user_uploads/
+/data/uploads/
+/data/user_uploads/
+/data/vision_uploads/
 logs/
 *.log
 *.db
