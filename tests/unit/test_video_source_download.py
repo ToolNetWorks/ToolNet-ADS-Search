@@ -309,6 +309,97 @@ async def test_deadline_or_cancellation_closes_stream_and_removes_partial_file(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+@pytest.mark.parametrize("redirect", [False, True])
+async def test_deadline_or_cancellation_during_close_never_yields_download(
+    cancel, redirect, private_downloads
+):
+    closing, release = asyncio.Event(), asyncio.Event()
+    yielded = False
+
+    class PausedCloseStream(ChunkStream):
+        async def aclose(self):
+            closing.set()
+            await release.wait()
+            await super().aclose()
+
+    stream = PausedCloseStream([MP4_HEADER])
+
+    def handler(request):
+        if request.url.path == "/video.mp4":
+            return httpx.Response(
+                302 if redirect else 200,
+                headers={
+                    "Content-Type": "video/mp4",
+                    "Location": "/final.mp4",
+                },
+                stream=stream,
+            )
+        return video_response()
+
+    service, calls = download_service(
+        handler,
+        video_download_timeout=60 if cancel else 0.05,
+    )
+
+    async def download():
+        nonlocal yielded
+        async with service.download(authorized_media()):
+            yielded = True
+
+    task = asyncio.create_task(download())
+    try:
+        await asyncio.wait_for(closing.wait(), 1)
+        if cancel:
+            task.cancel()
+        else:
+            await asyncio.sleep(0.1)
+        release.set()
+        with pytest.raises(
+            asyncio.CancelledError if cancel else VideoDownloadTimeoutError
+        ):
+            await asyncio.wait_for(task, 1)
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert not yielded and stream.closed and len(calls) == 1
+    assert list(private_downloads.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_transport_closes_even_when_response_close_fails(private_downloads):
+    class FailingCloseStream(ChunkStream):
+        async def aclose(self):
+            await super().aclose()
+            raise httpx.ReadError("private source close failure")
+
+    stream = FailingCloseStream([MP4_HEADER])
+
+    class ClosingTransport(httpx.MockTransport):
+        closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    transport = ClosingTransport(
+        lambda _: httpx.Response(
+            200, headers={"Content-Type": "video/mp4"}, stream=stream
+        )
+    )
+    service = VideoDownloadService(
+        source_settings(), security=public_security(), transport=transport
+    )
+    with pytest.raises(VideoDownloadError) as caught:
+        async with service.download(authorized_media()):
+            pytest.fail("A failed close must not pass the download to recognition")
+    assert "private" not in str(caught.value)
+    assert stream.closed and transport.closed
+    assert list(private_downloads.iterdir()) == []
+
+
+@pytest.mark.asyncio
 async def test_connection_timeout_is_not_retried(private_downloads):
     def handler(request):
         raise httpx.ConnectTimeout("private signed URL", request=request)

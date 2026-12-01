@@ -1,7 +1,7 @@
 import asyncio
 import weakref
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -48,6 +48,16 @@ def _gate(limit: int) -> asyncio.Semaphore:
     semaphore = asyncio.Semaphore(limit)
     _gates[loop] = (limit, semaphore)
     return semaphore
+
+
+async def _close_download(
+    response: httpx.Response | None, transport: httpx.AsyncBaseTransport
+) -> None:
+    try:
+        if response is not None:
+            await response.aclose()
+    finally:
+        await transport.aclose()
 
 
 class VideoDownloadService:
@@ -147,9 +157,14 @@ class VideoDownloadService:
                 await self._save(response, target)
                 return
             finally:
-                if response is not None:
-                    await finish(asyncio.create_task(response.aclose()))
-                await finish(asyncio.create_task(transport.aclose()))
+                cleanup = asyncio.create_task(_close_download(response, transport))
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    # Finish closing without losing cancellation or following another hop.
+                    with suppress(Exception):
+                        await finish(cleanup)
+                    raise
         raise VideoDownloadRedirectError()
 
     async def _save(self, response: httpx.Response, target: Path) -> None:
@@ -180,10 +195,13 @@ class VideoDownloadService:
         total = 0
         prefix = bytearray()
         verified = False
+        if not isinstance(response.stream, httpx.AsyncByteStream):
+            raise VideoDownloadError()
         with target.open("xb") as writer:
-            async for chunk in response.aiter_raw(
-                chunk_size=min(65536, self.settings.video_max_bytes + 1)
-            ):
+            # Own the close in _download: aiter_raw() closes on EOF before our
+            # cancellation-safe cleanup can join it. The pinned HTTP/1.1 transport
+            # reads at most 64 KiB; also bound writes for injected mock streams.
+            async for chunk in response.stream:
                 total += len(chunk)
                 if total > self.settings.video_max_bytes:
                     raise VideoDownloadTooLargeError()
@@ -194,7 +212,8 @@ class VideoDownloadService:
                     if len(prefix) == 4096:
                         self._check_container(bytes(prefix), content_type)
                         verified = True
-                await run_sync(partial(writer.write, chunk))
+                for offset in range(0, len(chunk), 65536):
+                    await run_sync(partial(writer.write, chunk[offset : offset + 65536]))
         if not total or declared is not None and total != declared:
             raise VideoDownloadError()
         if not verified:

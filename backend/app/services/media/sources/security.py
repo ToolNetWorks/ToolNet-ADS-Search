@@ -140,7 +140,8 @@ def public_ip(value: str) -> str:
         or address.is_unspecified
         or isinstance(address, ipaddress.IPv6Address)
         and (
-            address.ipv4_mapped is not None
+            address.is_site_local
+            or address.ipv4_mapped is not None
             or address.sixtofour is not None
             or address.teredo is not None
             or any(address in network for network in _TRANSITION_NETWORKS)

@@ -37,6 +37,8 @@ from tests.fixtures.video_sources import PUBLIC_IP
         "::1",
         "::",
         "fc00::1",
+        "fec0::1",
+        "feff::1",
         "fe80::1",
         "ff02::1",
         "::ffff:127.0.0.1",
@@ -60,7 +62,8 @@ def test_public_unicast_addresses_are_accepted(address):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "addresses", [[], [PUBLIC_IP, "127.0.0.1"], ["::1"], [PUBLIC_IP] * 17]
+    "addresses",
+    [[], [PUBLIC_IP, "127.0.0.1"], [PUBLIC_IP, "fec0::1"], ["::1"], [PUBLIC_IP] * 17],
 )
 async def test_all_dns_answers_are_checked(addresses):
     async def dns(host):
