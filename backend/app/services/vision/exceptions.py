@@ -30,6 +30,17 @@ class VisionImageProcessingError(VisionValidationError):
     message = "Image could not be safely decoded or normalized"
 
 
+class VisionVideoFramesError(VisionValidationError):
+    code = "VISION_INVALID_VIDEO_FRAMES"
+    message = "Provide one to four distinct prepared frames in chronological order"
+
+
+class VisionVideoFrameBudgetError(VisionValidationError):
+    code = "VISION_VIDEO_FRAME_BUDGET_EXCEEDED"
+    status_code = 413
+    message = "Combined video frames exceed the configured image byte budget"
+
+
 class VisionConfigurationError(VisionError):
     code = "VISION_CONFIGURATION_ERROR"
     status_code = 503

@@ -35,6 +35,11 @@ class VideoInvalidStreamError(VideoValidationError):
     message = "Video is corrupt or has no usable video stream"
 
 
+class VideoNoUsableFramesError(VideoValidationError):
+    code = "VIDEO_NO_USABLE_FRAMES"
+    message = "Video has no usable frames for product recognition"
+
+
 class VideoDependencyError(VideoProcessingError):
     code = "VIDEO_DEPENDENCY_UNAVAILABLE"
     status_code = 503

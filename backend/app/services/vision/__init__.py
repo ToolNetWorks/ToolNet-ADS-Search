@@ -5,6 +5,7 @@ from backend.app.services.vision.schemas import (
     ImageRecognitionRequest,
     KeywordSuggestions,
     PreparedImage,
+    PreparedVideoFrame,
     ProductRecognition,
     ProductRecognitionResult,
 )
@@ -17,6 +18,7 @@ __all__ = [
     "KeywordSuggestions",
     "OpenAICompatibleVisionClient",
     "PreparedImage",
+    "PreparedVideoFrame",
     "ProductRecognition",
     "ProductRecognitionResult",
     "ProductRecognitionService",

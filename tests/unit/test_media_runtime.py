@@ -100,4 +100,9 @@ async def test_process_group_kills_descendants(tmp_path):
         await task
     # A grandchild can briefly be a zombie until PID 1 reaps it; it must not run.
     status = Path(f"/proc/{child_pid}/status")
-    assert not status.exists() or "State:\tZ" in status.read_text()
+    try:
+        state = status.read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        # PID 1 may reap the child before opening or while reading /proc.
+        return
+    assert "State:\tZ" in state

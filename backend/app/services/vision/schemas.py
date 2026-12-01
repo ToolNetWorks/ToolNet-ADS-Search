@@ -77,3 +77,11 @@ class PreparedImage:
     sha256: str
     width: int
     height: int
+
+
+@dataclass(frozen=True)
+class PreparedVideoFrame:
+    """A selected, already normalized image with its video seek target."""
+
+    timestamp_seconds: float
+    image: PreparedImage = field(repr=False)

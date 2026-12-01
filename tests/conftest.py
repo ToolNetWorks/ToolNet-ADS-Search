@@ -14,6 +14,7 @@ def offline_only(monkeypatch):
         raise AssertionError("Real network access is forbidden in offline tests")
 
     monkeypatch.setenv("ADS_LIVE_REQUESTS_ENABLED", "false")
+    monkeypatch.setenv("VISION_LIVE_REQUESTS_ENABLED", "false")
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket.socket, "connect_ex", blocked)
     monkeypatch.setattr(socket, "create_connection", blocked)
