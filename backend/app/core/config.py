@@ -92,6 +92,16 @@ class Settings(BaseSettings):
     ffmpeg_path: str = Field(default="ffmpeg", min_length=1, max_length=4096)
     ffprobe_path: str = Field(default="ffprobe", min_length=1, max_length=4096)
 
+    # Video URL ingestion is opt-in; source contracts/permissions are backend-owned.
+    video_url_enabled: bool = False
+    video_download_timeout: float = Field(default=60, gt=0, le=300, allow_inf_nan=False)
+    video_download_max_redirects: int = Field(default=3, ge=0, le=5)
+    video_download_max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
+    video_source_facebook_enabled: bool = False
+    video_source_tiktok_enabled: bool = False
+    video_source_instagram_enabled: bool = False
+    video_source_direct_enabled: bool = False
+
     # Cloudflare R2
     r2_account_id: str = ""
     r2_access_key_id: SecretStr | None = None
