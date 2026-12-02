@@ -49,9 +49,10 @@ from backend.app.models import (
 )
 from backend.app.models.domain import advertisement_domains
 from backend.app.models.duplicate import DUPLICATE_ALGORITHM_VERSION
+from backend.app.repositories.ad_analytics import analytics_payload_expression
 from backend.app.repositories.estimation_search import join_metric_estimates
 from backend.app.repositories.source_policy import advertisement_source_policy_predicate
-from backend.app.schemas.metrics import MetricComparisonContext
+from backend.app.schemas.metrics import MetricComparisonContext, metric_fingerprint
 from backend.app.utils.domain_normalization import (
     normalize_domain_search_fragment,
     parse_domain_or_url_input,
@@ -136,6 +137,7 @@ class LocalAdSearchCriteria:
     scoring_algorithm_version: str = SCORING_ALGORITHM_VERSION
     scoring_config_version: str = SCORING_CONFIG_VERSION
     estimation_context: MetricComparisonContext | None = None
+    analytics_benchmark_fingerprint: str = metric_fingerprint([])
     estimated_spend_min: Decimal | None = None
     estimated_spend_max: Decimal | None = None
     estimated_reach_min: Decimal | None = None
@@ -220,6 +222,7 @@ class LocalAdSearchRow:
     estimated_reach_min: Decimal | None = None
     estimated_reach_max: Decimal | None = None
     metric_estimates: dict[str, Any] = field(default_factory=dict)
+    analytics_payload: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -420,11 +423,19 @@ class AdSearchRepository:
             ),
         )
 
+        analytics_payload = analytics_payload_expression(
+            context=criteria.estimation_context, evaluated_at=criteria.evaluated_at,
+            benchmark_fingerprint=criteria.analytics_benchmark_fingerprint,
+            permitted_providers=criteria.permitted_providers,
+            provider_allowed_countries=criteria.provider_allowed_countries,
+        )
         statement, estimation_expressions = join_metric_estimates(
             statement, context=criteria.estimation_context,
             permitted_providers=criteria.permitted_providers,
             provider_allowed_countries=criteria.provider_allowed_countries, evaluated_at=criteria.evaluated_at,
+            analytics_payload=analytics_payload,
         )
+        statement = statement.add_columns(analytics_payload.label("analytics_payload"))
         predicates: list[Any] = [self._source_policy_predicate(criteria)]
         for metric in ("estimated_spend", "estimated_reach"):
             lower, upper = getattr(criteria, f"{metric}_min"), getattr(criteria, f"{metric}_max")
@@ -752,6 +763,7 @@ class AdSearchRepository:
     ) -> LocalAdSearchRow:
         platforms_raw = row.publisher_platforms or []
         return LocalAdSearchRow(
+            analytics_payload=row.analytics_payload,
             estimated_spend_min=row.estimated_spend_min,
             estimated_spend_max=row.estimated_spend_max,
             estimated_reach_min=row.estimated_reach_min,

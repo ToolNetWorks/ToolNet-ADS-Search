@@ -19,6 +19,7 @@ from backend.app.models.estimation import (
     AdvertisementMetricEstimate,
     AdvertisementMetricEvidence,
 )
+from backend.app.repositories.ad_analytics import AdAnalyticsRepository
 from backend.app.repositories.metric_evidence import metric_geography_policy
 from backend.app.repositories.source_policy import (
     INVALID_PERMISSION_STATUSES,
@@ -41,6 +42,7 @@ class MetricEstimateUpsert:
 class MetricRetentionCounts:
     evidence_deleted: int = 0
     estimates_invalidated: int = 0
+    analytics_invalidated: int = 0
     has_more: bool = False
 
 
@@ -167,6 +169,8 @@ class EstimationRepository:
             )),
         )
         estimate_ids = list((await self.session.scalars(select(estimate.id).where(estimate.is_valid.is_(True), stale).order_by(estimate.id).limit(limit + 1))).all())
+        analytics_count, analytics_has_more = await AdAnalyticsRepository(self.session).cleanup(
+            evaluated_at=evaluated_at, revoked_providers=revoked_providers, limit=limit, dry_run=dry_run)
         if not dry_run:
             if estimate_ids:
                 await self.session.execute(update(estimate).where(estimate.id.in_(estimate_ids[:limit])).values(
@@ -177,5 +181,6 @@ class EstimationRepository:
             await self.session.flush()
         return MetricRetentionCounts(
             evidence_deleted=min(len(evidence_ids), limit), estimates_invalidated=min(len(estimate_ids), limit),
-            has_more=len(evidence_ids) > limit or len(estimate_ids) > limit,
+            analytics_invalidated=analytics_count,
+            has_more=len(evidence_ids) > limit or len(estimate_ids) > limit or analytics_has_more,
         )

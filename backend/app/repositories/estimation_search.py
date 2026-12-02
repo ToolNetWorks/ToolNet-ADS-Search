@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Numeric, Select, and_, cast, literal
+from sqlalchemy import Numeric, Select, and_, case, cast, func, literal
 from sqlalchemy.orm import aliased
 
 from backend.app.models import Advertisement
@@ -21,6 +21,7 @@ def join_metric_estimates(
     statement: Select[Any], *, context: MetricComparisonContext | None,
     permitted_providers: frozenset[str], provider_allowed_countries: Mapping[str, frozenset[str] | None],
     evaluated_at: datetime,
+    analytics_payload: Any = None,
 ) -> tuple[Select[Any], dict[str, Any]]:
     expressions: dict[str, Any] = {}
     lower: Any
@@ -41,6 +42,13 @@ def join_metric_estimates(
                     provider_allowed_countries=provider_allowed_countries, evaluated_at=evaluated_at),
             ))
             lower, upper, payload = estimate.lower_bound, estimate.upper_bound, estimate.payload
+            if analytics_payload is not None:
+                name = "estimated_total_spend" if metric == "spend" else "estimated_reach"
+                cached = analytics_payload["estimated_metrics"][name]
+                compatible = and_(cached["status"].as_string() == "AVAILABLE",
+                    cached["classification"].as_string() == "TOOLNET_ESTIMATED")
+                lower = func.coalesce(lower, case((compatible, cast(cached["lower_bound"].as_string(), Numeric(24, 6)))))
+                upper = func.coalesce(upper, case((compatible, cast(cached["upper_bound"].as_string(), Numeric(24, 6)))))
         expressions[f"estimated_{metric}"] = lower
         statement = statement.add_columns(
             lower.label(f"estimated_{metric}_min"), upper.label(f"estimated_{metric}_max"),

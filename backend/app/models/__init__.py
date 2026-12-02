@@ -6,6 +6,7 @@ from backend.app.models.creative import Creative
 from backend.app.models.domain import Domain
 from backend.app.models.duplicate import CreativeGroup, CreativeGroupMember
 from backend.app.models.estimation import (
+    AdvertisementAnalytics,
     AdvertisementMetricEstimate,
     AdvertisementMetricEvidence,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "SCORING_CONFIG_VERSION",
     "AdTrackingSnapshot",
     "Advertisement",
+    "AdvertisementAnalytics",
     "AdvertisementMetricEstimate",
     "AdvertisementMetricEvidence",
     "AdvertisementObservation",

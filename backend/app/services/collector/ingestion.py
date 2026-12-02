@@ -30,6 +30,7 @@ from backend.app.repositories.sources import (
     AdvertisementSourceUpsert,
 )
 from backend.app.schemas.ads import NormalizedAd
+from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.collector.deduplication import (
     PreparedBatch,
     prepare_batch,
@@ -57,6 +58,10 @@ from backend.app.services.collector.schemas import (
 
 class BatchIngestionCoordinator:
     """Persist one validated, deduplicated ad batch inside a caller transaction."""
+
+    def __init__(self, *, benchmarks: BenchmarkRegistry | None = None, policy_registry: SourcePolicyRegistry | None = None) -> None:
+        self.benchmarks = benchmarks or BenchmarkRegistry()
+        self.policy_registry = policy_registry
 
     async def ingest_batch(
         self,
@@ -365,11 +370,15 @@ class BatchIngestionCoordinator:
         if metric_records:
             from backend.app.services.analytics.estimation.ingestion import (
                 ingest_metric_evidence_batch,
+                refresh_ingested_analytics,
             )
 
             await ingest_metric_evidence_batch(
                 session, records=metric_records, policy=policy, retention_expires_at=ret_expires,
             )
+            await refresh_ingested_analytics(session, records=metric_records,
+                policy_registry=self.policy_registry or SourcePolicyRegistry({policy.provider:policy}),
+                benchmarks=self.benchmarks, evaluated_at=reference_time)
 
         total_skipped = (
             prepared.invalid_count + prepared.duplicate_count + len(unchanged_skipped)

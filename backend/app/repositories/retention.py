@@ -45,6 +45,7 @@ class RetentionExecutionCounts:
     scores_invalidated: int = 0
     metric_evidence_deleted: int = 0
     estimates_invalidated: int = 0
+    analytics_invalidated: int = 0
     fanpages_deleted: int = 0
     jobs_deleted: int = 0
     has_more_work: bool = False
@@ -373,6 +374,7 @@ class RetentionRepository:
             scores_invalidated=scores_invalidated,
             metric_evidence_deleted=metric_counts.evidence_deleted,
             estimates_invalidated=metric_counts.estimates_invalidated,
+            analytics_invalidated=metric_counts.analytics_invalidated,
             fanpages_deleted=fanpages_deleted,
             jobs_deleted=jobs_deleted,
             has_more_work=(

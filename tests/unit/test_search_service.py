@@ -43,7 +43,9 @@ async def test_keyword_search_uses_one_gateway_request_and_normalized_fixture(no
     }
     assert result.data.items[0].library_id == normalized_ads[0]["library_id"]
     assert result.data.items[0].relevance.total > result.data.items[-1].relevance.total
-    assert result.data.items[0].model_dump(exclude={"relevance"}) == normalized_ads[0]
+    assert result.data.items[0].model_dump(exclude={"relevance", "analytics"}) == normalized_ads[0]
+    assert result.data.items[0].analytics.estimated_metrics.estimated_total_spend.value is None
+    assert result.data.items[0].analytics.estimated_metrics.estimated_total_spend.reason_codes
     assert result.request_id == "offline-search"
     assert result.model_dump()["trace"] == "kept"
     assert service.gateway.settings.ads_live_requests_enabled is False
@@ -294,7 +296,9 @@ async def test_details_by_library_id_reuses_search_page_context(normalized_ads):
     await service.search(SearchQuery(keyword="test"))
     assert len(calls) == 1
     result = await service.get_ad_details(AdDetailsQuery(library_id=ad["library_id"]))
-    assert result.data.model_dump() == ad
+    assert result.data.model_dump(exclude={"analytics"}) == ad
+    assert result.data.analytics.performance_metrics.estimated_clicks.value is None
+    assert result.data.analytics.performance_metrics.estimated_clicks.reason_codes
     assert result.cache == "hit"
     assert len(calls) == 2
     assert calls[1].url.path == "/api/v1/ads/details"

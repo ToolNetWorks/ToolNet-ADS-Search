@@ -25,6 +25,7 @@ from backend.app.providers.gateway import GatewayClient, GatewayResponseError
 from backend.app.providers.gateway.schemas import CacheState
 from backend.app.repositories.ingestion import CollectorJobRepository
 from backend.app.schemas.ads import NormalizedAd
+from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.collector.exceptions import (
     CollectorDisabledError,
     CollectorError,
@@ -70,12 +71,13 @@ class CollectorService:
         policy_registry: SourcePolicyRegistry | None = None,
         session_factory: SessionFactory | None = None,
         coordinator: BatchIngestionCoordinator | None = None,
+        benchmarks: BenchmarkRegistry | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.search_service = search_service
         self.policy_registry = policy_registry or SourcePolicyRegistry()
         self._session_factory: SessionFactory = session_factory or session_transaction
-        self.coordinator = coordinator or BatchIngestionCoordinator()
+        self.coordinator = coordinator or BatchIngestionCoordinator(policy_registry=self.policy_registry, benchmarks=benchmarks)
         self._semaphores: WeakKeyDictionary[
             asyncio.AbstractEventLoop, asyncio.Semaphore
         ] = WeakKeyDictionary()

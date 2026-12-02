@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import cast
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -23,6 +24,8 @@ from backend.app.repositories.ad_search import (
     LocalAdSearchRow,
 )
 from backend.app.schemas.ads import AdMedia, MetricRange, NormalizedAd
+from backend.app.schemas.analytics import AdAnalytics, DuplicateStatistics, exact_metric
+from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.search.exceptions import (
     LocalSearchDisabledError,
@@ -64,12 +67,14 @@ class LocalSearchService:
         session_factory: SessionFactory | None = None,
         clock: Callable[[], datetime] | None = None,
         query_timeout_ms: int | None = None,
+        benchmarks: BenchmarkRegistry | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.policy_registry = policy_registry or SourcePolicyRegistry()
         self._session_factory: SessionFactory = session_factory or session_transaction
         self._clock = clock or _utc_now
         self._query_timeout_ms = query_timeout_ms
+        self.benchmarks = benchmarks or BenchmarkRegistry()
 
     async def search(
         self,
@@ -246,6 +251,7 @@ class LocalSearchService:
             scaling_score_min=f.scaling_score_min,
             scaling_score_max=f.scaling_score_max,
             estimation_context=f.estimation_context,
+            analytics_benchmark_fingerprint=self.benchmarks.fingerprint,
             estimated_spend_min=f.estimated_spend_min,
             estimated_spend_max=f.estimated_spend_max,
             estimated_reach_min=f.estimated_reach_min,
@@ -323,6 +329,7 @@ class LocalSearchService:
             )
 
         return LocalSearchAd(
+            analytics=_row_analytics(row),
             provider=primary_provider,
             library_id=row.library_id,
             page_id=row.page_id,
@@ -391,6 +398,23 @@ class LocalSearchService:
                 else "Scoring withheld or uncomputed due to eligibility, stale data, or missing history."
             ),
         )
+
+
+def _row_analytics(row: LocalAdSearchRow) -> AdAnalytics:
+    analytics = AdAnalytics.model_validate(row.analytics_payload) if row.analytics_payload is not None else AdAnalytics()
+    updates: dict[str, object] = {}
+    for name in ("burst_index", "scaling_score"):
+        value = getattr(row, name)
+        if value is not None:
+            updates[name] = exact_metric(Decimal(str(value)), unit="score_0_100",
+                reference=f"authorized_score:{row.id}:{row.scoring_algorithm_version}:{row.scoring_config_version}",
+                methodology="Persisted valid TASK 10 score from authorized history; not advertising ROI.")
+    updates["duplicate_statistics"] = DuplicateStatistics(
+        duplicate_count=row.duplicate_count, similar_creative_count=row.similar_creative_count,
+        classification=row.duplicate_classification,
+        status="AVAILABLE" if row.duplicate_count is not None else "INSUFFICIENT_DATA",
+        reason_codes=() if row.duplicate_count is not None else ("missing_duplicate_evidence",))
+    return analytics.model_copy(update=updates)
 
 
 def _build_relevance_score(

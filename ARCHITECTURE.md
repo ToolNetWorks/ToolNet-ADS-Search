@@ -3,13 +3,15 @@
 Updated: 2026-12-02 (UTC+7)
 Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE — Neon schema verified** at Alembic head `6b3b8659c3af`; **TASK 08 (Domain & Fanpage Analyzer) is DONE OFFLINE** (reused schema `6b3b8659c3af`); **TASK 09 (ADS Tracking & Growth History) is DONE — Neon schema verified** at Alembic head `de0a6b6edd30`; **TASK 10 (Burst Index & Scaling Score) is DONE — Neon schema verified** at Alembic head `f8b5ec856d8c` (report: `docs/TASK_10_BURST_SCALING_SCORE.md`); **TASK 11 (Spend & Reach Estimation) is DONE — Neon schema verified** at Alembic head `3488a1c99641` (report: `docs/TASK_11_SPEND_REACH_ESTIMATION.md`). **TASK 12 NEXT; TASK 04 remains IN PROGRESS; progress 10/19.** This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
+TASK 11.1 (Advanced ADS Cost & Performance Intelligence) is **DONE — Neon schema verified** at `d4ca08fcb15b`. Finalize applied `3488a1c99641 → d4ca08fcb15b` through the verified direct endpoint; pooled read-only acceptance passed with all 20 application tables empty. TASK 12/13/17/18 retain their future discovery, campaign, UI and Admin responsibilities. **TASK 11 DONE; TASK 12 NEXT; TASK 04 IN PROGRESS; progress 10/19.** See `docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md`.
+
 ## Overall architecture
 
 The backend is one Python modular monolith, not a set of services. Domain packages have explicit responsibilities, use injected collaborators, and are composed by `backend/app/main.py`. External ADS traffic goes through the ToolNet ADS API Gateway. The frontend and admin system are separate future clients; they do not own backend business rules or database access.
 
 Current implementation is primarily offline-capable domain services, repositories, and bounded worker runners. There are no customer API routes, authentication flows, background scheduler/daemon loops, subscription/payment workflows, or deployment manifests yet. The ASGI app factory starts without connecting to PostgreSQL, AI, or an external API and without launching any workers; its OpenAPI document currently has no product routes.
 
-## Current committed directory tree
+## Current implemented directory tree
 
 ```text
 .
@@ -41,6 +43,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   └── toolzerhub/             # legacy fail-closed compatibility shim
 │   │   ├── repositories/               # async, session-injected persistence
 │   │   │   ├── ad_search.py            # PostgreSQL FTS/pg_trgm/duplicate/scoring/estimation search
+│   │   │   ├── ad_analytics.py         # persisted analytics cache & dependency/benchmark guards
 │   │   │   ├── advertisements.py
 │   │   │   ├── base.py
 │   │   │   ├── creatives.py
@@ -60,6 +63,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   └── sources.py
 │   │   ├── schemas/
 │   │   │   ├── ads.py                  # provider-neutral normalized ADS
+│   │   │   ├── analytics.py            # shared nullable source/cost/performance/budget response
 │   │   │   ├── metrics.py              # shared evidence, measurement scope & comparison context
 │   │   │   └── search.py               # shared submitted SearchQuery contract
 │   │   ├── services/
@@ -123,6 +127,7 @@ Current implementation is primarily offline-capable domain services, repositorie
     │   ├── test_growth_history_postgres.py
     │   ├── test_local_search_postgres.py
     │   ├── test_matching_integration.py
+    │   ├── test_performance_postgres.py
     │   ├── test_scoring_postgres.py
     │   ├── test_task06_4_postgres.py
     │   └── test_video_source_integration.py
@@ -229,6 +234,12 @@ TASK 11 acceptance applied `f8b5ec856d8c → 3488a1c99641` through the verified 
 
 `schemas/metrics.py` owns shared metric evidence and comparison context. `services/analytics/estimation/` owns evidence normalization, eligibility, Decimal range formulas (`spend-cpm-v1.0`, `reach-frequency-v1.0`) and an injected, empty-by-default benchmark registry. Repositories own bounded persistence, source authorization, evidence fingerprint/expiry checks and optional search joins; collector services supply already available evidence within the existing transaction, and retention invalidates expired/revoked results. No source spend/reach is replaced by a ToolNet estimate. Comparisons require exact provider/scope/period and explicit currency for spend, use the lower bound, preserve `NULLS LAST` both ways and Decimal keyset precision. Missing verified evidence or compatible benchmark yields null with reasons; EU reach and potential audience retain their distinct meaning. No production CPM/frequency benchmark, live integration, product route, UI or TASK 12 implementation is enabled.
 
+TASK 11.1 adds `AdvertisementAnalytics` in the existing estimation model domain. Its JSONB contract is keyed by advertisement/provider/comparison context and stores current evidence fingerprints, benchmark fingerprint and expiry. `repositories/ad_analytics.py` owns bounded writes/invalidation and read predicates, including each dependency's current country grant; local search hydrates one valid persisted context in its existing query without recalculation or extra round trips. Collector ingestion invokes `estimation/intelligence_service.py` in the same caller transaction; heterogeneous contexts share one evidence query and one bulk analytics upsert, with a 500-context bound. Retention reports `analytics_invalidated`. New evidence kinds extend the existing evidence table and preserve legacy unsegmented scope identities; migration `d4ca08fcb15b` is verified on local PostgreSQL and Neon.
+
+TASK 11.1 Neon acceptance verified the pooled/direct pair against `toolnet-ads-search` (PostgreSQL 17.12), ran `current`/`heads`/`upgrade head`/`current`/`check` through `SEARCH_DIRECT_DATABASE_URL`, and found no schema drift. Pooled catalog checks verified analytics (14 columns, PK, two cascading FKs, scoped UNIQUE, fingerprint CHECK, three declared indexes plus PK/UNIQUE indexes), the expanded metric/currency CHECK expressions, and 116 valid/ready indexes with 190 validated constraints across `public`. Read-only smoke covered two advanced estimation calls, 32 filter/sort calls and eight existing Library calls in 24 read-only transactions. The 15-metric contract and three budget target paths returned null/reasons with empty evidence/benchmarks; Low/Base/High structure was verified, while numeric scenario evidence remains the prior local test suite. All 20 application tables remained empty and all 12 live flags false. No benchmark or fixture was seeded.
+
+`schemas/analytics.py` provides a common `AdAnalytics` object on `SearchAd` and `LocalSearchAd`, including 14 cost/performance metrics plus a simulated budget, Low/Base/High, nullable values/status/reasons, classified source evidence, calculation methodology, benchmark configuration, score/duplicate summaries and update/expiry metadata. `estimation/arithmetic.py` and `intelligence.py` extend the accepted spend/reach calculator with guarded Decimal interval operations and budget projection; source facts take precedence over benchmarks. Rate units are explicit and source impressions remain distinct from modelled impressions. The injected benchmark registry now covers CPM/frequency/CTR/conversation rate and optional CPC/conversation cost, with industry/objective and scenario metadata; its default remains empty. No Admin CRUD, discovery/campaign workflows, source integration, frontend, scheduler or network activity is introduced. Gateway extras cannot claim ToolNet calculations; absent context/evidence produces the full unavailable contract.
+
 ## Provider integration pattern
 
 Services depend on an injected provider adapter or a stable provider-neutral contract. The ADS Gateway client is the only ADS upstream path and has no automatic retry/fallback. Vision requests are disabled by default; offline tests use `httpx.MockTransport`. Media URL ingestion is opt-in and requires its existing permission/host contract, DNS pinning, peer verification, redirect checks, byte/time limits and cleanup. New adapters require verified API/source contracts and explicit authorization; do not test against live providers by default.
@@ -257,6 +268,7 @@ Existing fields are grouped by Application, Database, ADS Gateway, Vision, Media
 - Add contract tests only for verified external contracts; avoid duplicating existing unit assertions. Preserve offline fixtures and test counts honestly.
 - Run the affected tests after refactors. Run full pytest once at final acceptance when source changes. Run scoped Ruff/Mypy, a socket-disabled import/startup smoke test, `git diff --check`, and a staged secret/artifact scan.
 - TASK 11 finalize verified 68 targeted tests, scoped Ruff/Mypy (29 files), 177 reverse-order offline imports/startup with 0 AST boundary violations, local Alembic history/current/check, and exactly one full PostgreSQL 17 local pytest run: **889 passed, 0 skipped** (101.88s, one existing Starlette deprecation warning). Only two static-check issues in tests were corrected during finalize; production algorithms were preserved.
+- TASK 11.1 backend verification: scoped Ruff/Mypy pass (31 files), 182 offline imports/startup and clean AST boundaries, local migration current/check/catalog verified (116 valid indexes, 190 validated constraints). Final full PostgreSQL 17 pytest: **920 passed, 0 skipped** (107.62s). An earlier run found two legacy whole-response equality assertions; those retain source-field equality and now assert the added analytics contract. The final rerun followed that scoped fix. Finalize preserved all source/tests/migrations/config, applied and verified the Neon migration, and did not rerun pytest. Secret/artifact scan found 0 issues across 34 changed files; acceptance details are in the TASK 11.1 report.
 
 ## Deployment strategy
 

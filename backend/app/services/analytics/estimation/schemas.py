@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
@@ -31,13 +32,17 @@ class MetricBenchmark(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
-    kind: Literal["cpm", "frequency"]
+    kind: Literal["cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"]
     geographic_scope: GeographicScope
     platform: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")
     media_type: Literal["image", "video", "mixed"] | None = None
     currency: Currency | None = None
+    industry: str | None = Field(default=None, min_length=1, max_length=120)
+    ad_objective: str | None = Field(default=None, min_length=1, max_length=120)
+    rate_unit: Literal["fraction", "percent"] = "fraction"
     lower_bound: MetricAmount
     upper_bound: MetricAmount
+    base_value: MetricAmount | None = None
     valid_from: AwareDatetime
     valid_until: AwareDatetime
     source_reference: str = Field(min_length=1, max_length=500)
@@ -52,11 +57,23 @@ class MetricBenchmark(BaseModel):
             raise ValueError("Benchmark range or validity period is reversed.")
         if self.kind == "frequency" and (self.lower_bound < 1 or self.currency is not None):
             raise ValueError("Frequency must be >= 1 and has no currency.")
-        if self.kind == "cpm" and self.currency is None:
+        if self.kind in {"cpm", "cpc", "cost_per_conversation"} and self.currency is None:
             raise ValueError("CPM requires a currency.")
+        if self.base_value is not None and not self.lower_bound <= self.base_value <= self.upper_bound:
+            raise ValueError("Base scenario must be within benchmark bounds.")
+        if self.kind in {"ctr", "conversation_rate"}:
+            if self.currency is not None or self.upper_bound > (100 if self.rate_unit == "percent" else 1):
+                raise ValueError("Rate benchmarks require an explicit valid fraction/percent unit and no currency.")
+        elif self.rate_unit != "fraction":
+            raise ValueError("Percent units apply only to rate benchmarks.")
         if self.geographic_scope == "unknown":
             raise ValueError("Benchmark geography must be explicit.")
         return self
+
+    @property
+    def scenario_base(self) -> Decimal:
+        """An unprovided base is a disclosed midpoint assumption, never market data."""
+        return self.base_value if self.base_value is not None else (self.lower_bound + self.upper_bound) / Decimal(2)
 
 
 class MetricEstimationResult(BaseModel):

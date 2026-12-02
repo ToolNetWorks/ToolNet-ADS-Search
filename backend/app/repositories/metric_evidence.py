@@ -56,8 +56,8 @@ class MetricEvidenceRepository:
     async def upsert_batch(self, records: Sequence[MetricEvidenceUpsert]) -> int:
         if not records:
             return 0
-        if len(records) > 2500:
-            raise ValueError("Metric evidence batch exceeds 2500 rows.")
+        if len(records) > 6500:
+            raise ValueError("Metric evidence batch exceeds 6500 rows.")
         ordered: dict[tuple[Any, ...], dict[str, Any]] = {}
         for record in records:
             metric = record.metric
@@ -108,16 +108,31 @@ class MetricEvidenceRepository:
             return []
         if len(advertisement_ids) > 500:
             raise ValueError("At most 500 advertisements per metric query.")
+        return await self.load_authorized_contexts(requests=[(ad_id,context) for ad_id in advertisement_ids],
+            permitted_providers=permitted_providers,provider_allowed_countries=provider_allowed_countries,
+            evaluated_at=evaluated_at)
+
+    async def load_authorized_contexts(
+        self, *, requests: Sequence[tuple[UUID, MetricComparisonContext]], permitted_providers: frozenset[str],
+        provider_allowed_countries: Mapping[str, frozenset[str] | None], evaluated_at: datetime,
+    ) -> list[MetricEvidenceRow]:
+        if not requests or not permitted_providers:
+            return []
+        if len(requests) > 500:
+            raise ValueError("At most 500 advertisement contexts per metric query.")
+        identities = set()
+        for ad_id,context in requests:
+            scopes = {context.metric_scope.key,context.metric_scope.model_copy(update={"geographic_scope":"region:EU"}).key}
+            for scope_key in scopes:
+                for currency in {"",context.currency or ""}:
+                    identities.add((ad_id,context.source_provider,scope_key,currency))
         evidence = AdvertisementMetricEvidence
         statement = select(evidence).join(Advertisement, Advertisement.id == evidence.advertisement_id).where(
-            evidence.advertisement_id.in_(advertisement_ids),
-            evidence.source_provider == context.source_provider,
-            evidence.scope_key.in_({context.metric_scope.key, context.metric_scope.model_copy(update={"geographic_scope": "region:EU"}).key}),
-            or_(evidence.metric_name != "spend", evidence.currency == (context.currency or "")),
+            tuple_(evidence.advertisement_id,evidence.source_provider,evidence.scope_key,evidence.currency).in_(sorted(identities)),
             evidence.observed_at <= evaluated_at,
             or_(evidence.expires_at.is_(None), evidence.expires_at > evaluated_at),
             metric_geography_policy(evidence, permitted_providers=permitted_providers, provider_allowed_countries=provider_allowed_countries),
             advertisement_source_policy_predicate(permitted_providers=permitted_providers, provider_allowed_countries=provider_allowed_countries, evaluated_at=evaluated_at),
-        ).order_by(evidence.advertisement_id, evidence.source_provider, evidence.metric_name, evidence.scope_key, evidence.currency).limit(len(advertisement_ids) * 10)
+        ).order_by(evidence.advertisement_id, evidence.source_provider, evidence.metric_name, evidence.scope_key, evidence.currency).limit(len(requests) * 26)
         rows = (await self.session.scalars(statement)).all()
         return [MetricEvidenceRow(id=row.id, advertisement_id=row.advertisement_id, metric=SourceMetric.model_validate(row.payload), expires_at=row.expires_at) for row in rows]

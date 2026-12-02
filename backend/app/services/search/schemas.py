@@ -11,11 +11,13 @@ from backend.app.providers.gateway.schemas import (
     PageRequest,
 )
 from backend.app.schemas.ads import NormalizedAd
+from backend.app.schemas.analytics import AdAnalytics
 from backend.app.schemas.search import SearchMode, SearchQuery
 
 __all__ = [
     "AdDetailsQuery",
     "AdDetailsResponse",
+    "AnalyzedAd",
     "PageAdsQuery",
     "PaginationState",
     "RelevanceScore",
@@ -48,7 +50,11 @@ class RelevanceScore(BaseModel):
     exact_phrase: float = Field(ge=0, le=20)
 
 
-class SearchAd(NormalizedAd):
+class AnalyzedAd(NormalizedAd):
+    analytics: AdAnalytics = Field(default_factory=AdAnalytics)
+
+
+class SearchAd(AnalyzedAd):
     relevance: RelevanceScore | None = None
 
 
@@ -73,4 +79,4 @@ class SearchResponse(GatewayResponse):
 
 
 class AdDetailsResponse(GatewayResponse):
-    data: NormalizedAd
+    data: AnalyzedAd

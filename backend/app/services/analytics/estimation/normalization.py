@@ -24,14 +24,22 @@ def normalize_metric_evidence(evidence: AdMetricEvidence) -> tuple[SourceMetric,
         "evidence_reference", "data_quality",
     })
     records: list[SourceMetric] = []
-    for name, unit in (("spend", "currency"), ("impressions", "impressions"), ("reach", "people")):
+    for name, unit in (
+        ("spend", "currency"), ("impressions", "impressions"), ("reach", "people"),
+        ("frequency", "ratio"), ("cpm", "currency"), ("ctr", "fraction"), ("clicks", "clicks"),
+        ("conversations", "conversations"), ("conversation_rate", "fraction"),
+        ("cpc", "currency"), ("cost_per_conversation", "currency"),
+    ):
         lower, upper = getattr(evidence, f"{name}_min"), getattr(evidence, f"{name}_max")
         if lower is None and upper is None:
             continue
+        if name in {"ctr", "conversation_rate"} and evidence.rate_unit == "percent":
+            lower = lower / Decimal(100) if lower is not None else None
+            upper = upper / Decimal(100) if upper is not None else None
         records.append(SourceMetric.model_validate({
             **shared, "metric_name": name, "lower_bound": lower, "upper_bound": upper,
-            "currency": evidence.currency if name == "spend" else None, "unit": unit,
-            "metric_classification": getattr(evidence, f"{name}_classification"),
+            "currency": evidence.currency if unit == "currency" else None, "unit": unit,
+            "metric_classification": getattr(evidence, f"{name}_classification", evidence.performance_classification),
         }))
     if evidence.eu_total_reach is not None:
         eu_shared = {**shared, "metric_scope": evidence.metric_scope.model_copy(update={"geographic_scope": "region:EU"})}

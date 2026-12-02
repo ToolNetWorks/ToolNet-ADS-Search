@@ -32,13 +32,13 @@ class AdvertisementMetricEvidence(UUIDPrimaryKey, TimestampMixin, Base):
             name="fk_metric_evidence_ad_source", ondelete="CASCADE",
         ),
         UniqueConstraint("advertisement_id", "source_provider", "metric_name", "scope_key", "currency", name="metric_identity"),
-        CheckConstraint("metric_name IN ('spend', 'impressions', 'reach', 'eu_total_reach', 'estimated_audience_size')", name="valid_metric_name"),
+        CheckConstraint("metric_name IN ('spend', 'impressions', 'reach', 'eu_total_reach', 'estimated_audience_size', 'frequency', 'cpm', 'ctr', 'clicks', 'conversations', 'conversation_rate', 'cpc', 'cost_per_conversation')", name="valid_metric_name"),
         CheckConstraint("metric_classification IN ('SOURCE_REPORTED', 'SOURCE_ESTIMATED')", name="source_classification"),
         CheckConstraint("lower_bound IS NULL OR lower_bound >= 0", name="lower_nonnegative"),
         CheckConstraint("upper_bound IS NULL OR upper_bound >= 0", name="upper_nonnegative"),
         CheckConstraint("lower_bound IS NULL OR upper_bound IS NULL OR upper_bound >= lower_bound", name="range_order"),
         CheckConstraint("metric_name <> 'eu_total_reach' OR geographic_scope = 'region:EU'", name="eu_scope_only"),
-        CheckConstraint("(metric_name = 'spend' AND length(currency) = 3) OR (metric_name <> 'spend' AND currency = '')", name="currency_scope"),
+        CheckConstraint("(metric_name IN ('spend', 'cpm', 'cpc', 'cost_per_conversation') AND length(currency) = 3) OR (metric_name NOT IN ('spend', 'cpm', 'cpc', 'cost_per_conversation') AND currency = '')", name="currency_scope"),
         CheckConstraint("(period_start IS NULL AND period_end IS NULL) OR (period_start IS NOT NULL AND period_end IS NOT NULL AND period_end >= period_start)", name="period_order"),
         CheckConstraint("length(scope_key) = 64 AND length(fingerprint) = 64", name="fingerprint_format"),
         Index("ix_metric_evidence_ad_scope", "advertisement_id", "source_provider", "scope_key"),
@@ -61,6 +61,34 @@ class AdvertisementMetricEvidence(UUIDPrimaryKey, TimestampMixin, Base):
     source_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONDocument, nullable=False)
+
+
+class AdvertisementAnalytics(UUIDPrimaryKey, TimestampMixin, Base):
+    """One cached, scoped analytics contract; evidence and benchmarks remain separate."""
+
+    __tablename__ = "advertisement_analytics"
+    __table_args__ = (
+        ForeignKeyConstraint(["advertisement_id", "source_provider"],
+            ["advertisement_sources.advertisement_id", "advertisement_sources.provider"],
+            name="fk_ad_analytics_source", ondelete="CASCADE"),
+        UniqueConstraint("advertisement_id", "source_provider", "context_key", name="analytics_context"),
+        CheckConstraint("length(context_key) = 64 AND length(benchmark_fingerprint) = 64", name="fingerprint_format"),
+        Index("ix_ad_analytics_scope", "advertisement_id", "source_provider", "scope_key", "calculated_at"),
+        Index("ix_ad_analytics_expiry", "expires_at", postgresql_where=text("is_valid IS TRUE")),
+        Index("ix_ad_analytics_benchmark", "benchmark_fingerprint", postgresql_where=text("is_valid IS TRUE")),
+    )
+
+    advertisement_id: Mapped[UUID] = mapped_column(ForeignKey("advertisements.id", ondelete="CASCADE"), nullable=False)
+    source_provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    context_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    scope_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    geographic_scope: Mapped[str] = mapped_column(String(48), nullable=False)
+    benchmark_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_fingerprints: Mapped[dict[str, Any]] = mapped_column(JSONDocument, nullable=False)
+    calculated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    is_valid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONDocument, nullable=False)
 
 

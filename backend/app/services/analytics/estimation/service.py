@@ -25,6 +25,7 @@ from backend.app.repositories.metric_evidence import (
     MetricEvidenceRepository,
     MetricEvidenceRow,
 )
+from backend.app.schemas.analytics import AdAnalytics
 from backend.app.schemas.metrics import MetricComparisonContext
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.analytics.estimation.calculator import estimate_metric
@@ -59,6 +60,29 @@ class AdEstimationService:
         if now.tzinfo is None or now.utcoffset() is None:
             raise InvalidEstimationQueryError()
         return now.astimezone(UTC)
+
+    async def estimate_intelligence_batch(
+        self, *, context: MetricComparisonContext, advertisement_ids: Sequence[UUID], persist: bool = True,
+    ) -> dict[UUID, AdAnalytics]:
+        """Explicit bounded refresh for a new benchmark version; never called by search."""
+        if len(advertisement_ids) > 500:
+            raise InvalidEstimationQueryError()
+        permitted = self.policy_registry.storable_providers()
+        if not advertisement_ids or context.source_provider not in permitted:
+            return {}
+        from backend.app.services.analytics.estimation.intelligence_service import (
+            refresh_analytics_context,
+        )
+        try:
+            async with asyncio.timeout(self.settings.search_db_query_timeout):
+                async with self._session_factory() as session:
+                    results, _ = await refresh_analytics_context(session, advertisement_ids=advertisement_ids,
+                        context=context, benchmarks=self.benchmarks, permitted_providers=permitted,
+                        provider_allowed_countries=self.policy_registry.allowed_countries_by_provider(),
+                        evaluated_at=self._now(), persist=persist)
+                    return results
+        except (TimeoutError, SQLAlchemyError):
+            raise DatabaseError() from None
 
     async def estimate_advertisement_batch(
         self, *, context: MetricComparisonContext, advertisement_ids: Sequence[UUID] | None = None,

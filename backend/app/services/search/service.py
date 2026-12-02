@@ -6,6 +6,7 @@ from pydantic import ValidationError as SchemaValidationError
 from backend.app.providers.gateway import GatewayClient, GatewayResponseError
 from backend.app.providers.gateway.schemas import GatewayAdsPage
 from backend.app.schemas.ads import NormalizedAd
+from backend.app.schemas.analytics import AdAnalytics
 from backend.app.services.search.exceptions import (
     AdNotFoundError,
     NoNextPageError,
@@ -21,6 +22,7 @@ from backend.app.services.search.relevance import matches_exact_phrase, rank_ads
 from backend.app.services.search.schemas import (
     AdDetailsQuery,
     AdDetailsResponse,
+    AnalyzedAd,
     PageAdsQuery,
     PaginationState,
     SearchAd,
@@ -103,7 +105,8 @@ class SearchService:
         ):
             raise GatewayResponseError()
         self._remember_page(query.provider, ad)
-        return AdDetailsResponse.model_validate({**response, "data": ad})
+        detail = AnalyzedAd.model_validate({**ad.model_dump(), "analytics": AdAnalytics()})
+        return AdDetailsResponse.model_validate({**response, "data": detail})
 
     def _search_response(
         self,
@@ -127,6 +130,8 @@ class SearchService:
             raise GatewayResponseError()
 
         ads, library_ids = unique_ads(page.items, seen)
+        # An upstream extra field cannot assert ToolNet calculation/evidence provenance.
+        ads = [NormalizedAd.model_validate({**ad.model_dump(), "analytics": AdAnalytics()}) for ad in ads]
         duplicate_count = page.duplicate_count + len(page.items) - len(ads)
         if isinstance(query, PageAdsQuery) and any(
             ad.page_id not in (None, query.page_id) for ad in ads
