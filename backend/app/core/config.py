@@ -121,6 +121,14 @@ class Settings(BaseSettings):
     r2_bucket_name: str = "toolnet-ads-media"
 
     # Collector and background-worker runtime
+    collector_enabled: bool = False
+    collector_live_requests_enabled: bool = False
+    collector_batch_size: int = Field(default=100, ge=1, le=500)
+    collector_max_pages_per_job: int = Field(default=1, ge=1, le=3)
+    collector_max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
+    collector_job_timeout: float = Field(
+        default=180, gt=0, le=300, allow_inf_nan=False
+    )
     worker_concurrency: int = Field(default=1, ge=1)
     worker_max_retries: int = Field(default=2, ge=0)
     job_timeout: int = Field(default=300, ge=1)

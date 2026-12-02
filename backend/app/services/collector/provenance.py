@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, date, datetime
+from typing import Any
+
+from backend.app.providers.gateway.schemas import CacheState
+from backend.app.schemas.search import SearchQuery
+from backend.app.services.search.pagination import query_fingerprint
+
+
+def utc_now() -> datetime:
+    """Return current UTC timestamp."""
+
+    return datetime.now(UTC)
+
+
+def build_query_fingerprint(query: SearchQuery) -> str:
+    """Reuse Search Engine's deterministic SHA-256 query fingerprint."""
+
+    return query_fingerprint(query)
+
+
+def build_job_idempotency_key(
+    *,
+    provider: str,
+    operation: str,
+    query_fingerprint_hex: str | None = None,
+    cursor: str | None = None,
+    payload_digest: str | None = None,
+) -> str:
+    """Build a deterministic bounded idempotency key for a collector job."""
+
+    payload = {
+        "provider": provider.strip().casefold(),
+        "operation": operation.strip(),
+        "query_fingerprint": query_fingerprint_hex,
+        "cursor": cursor,
+        "payload_digest": payload_digest,
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()
+    prefix = f"{payload['provider']}:{payload['operation']}"[:64]
+    return f"{prefix}:{digest}"
+
+
+def build_batch_idempotency_key(
+    *,
+    operation: str,
+    batch_index: int,
+    records_digest: str,
+) -> str:
+    """Build a deterministic idempotency key for one batch inside a collector job."""
+
+    payload = {
+        "operation": operation,
+        "batch_index": batch_index,
+        "records_digest": records_digest,
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()
+    return f"batch:{batch_index}:{digest}"
+
+
+def resolve_observation_timing(
+    *,
+    cache_state: CacheState | None,
+    response_received_at: datetime,
+    source_observed_at: datetime | None,
+    source_updated_at: datetime | None,
+) -> tuple[datetime, bool, str]:
+    """Separate response receipt time from actual source observation time.
+
+    Re-reading a cache hit or stale cache without an explicit source timestamp
+    must never advance `last_seen_at` or fabricate a new upstream scan.
+    """
+
+    received_utc = response_received_at.astimezone(UTC)
+    source_obs_utc = (
+        source_observed_at.astimezone(UTC) if source_observed_at is not None else None
+    )
+    source_upd_utc = (
+        source_updated_at.astimezone(UTC) if source_updated_at is not None else None
+    )
+
+    if cache_state in {"hit", "stale"}:
+        scope = f"gateway_cache_{cache_state}"
+        explicit_source_time = source_obs_utc or source_upd_utc
+        if explicit_source_time is not None:
+            return explicit_source_time, True, scope
+        return received_utc, False, scope
+
+    scope = f"gateway_{cache_state}" if cache_state else "caller_provided"
+    observed = source_obs_utc or received_utc
+    return observed, True, scope
+
+
+def build_observation_fingerprint(
+    *,
+    platform: str,
+    library_id: str,
+    provider: str,
+    status: str | None,
+    start_date: date | None,
+    end_date: date | None,
+    impressions_min: int | None,
+    impressions_max: int | None,
+    observed_at: datetime,
+    source_updated_at: datetime | None,
+    allow_last_seen_advance: bool,
+    observed_scope: str,
+) -> str:
+    """Build a deterministic SHA-256 fingerprint preventing duplicate observations."""
+
+    payload: dict[str, Any] = {
+        "platform": platform,
+        "library_id": library_id,
+        "provider": provider,
+        "status": status,
+        "start_date": start_date.isoformat() if start_date else None,
+        "end_date": end_date.isoformat() if end_date else None,
+        "impressions_min": impressions_min,
+        "impressions_max": impressions_max,
+        "source_updated_at": (
+            source_updated_at.astimezone(UTC).isoformat()
+            if source_updated_at is not None
+            else None
+        ),
+        "observed_scope": observed_scope,
+    }
+    if allow_last_seen_advance:
+        payload["observed_at"] = observed_at.astimezone(UTC).isoformat()
+
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_observation_metadata(
+    *,
+    provider: str,
+    source_status: str | None,
+    observed_scope: str,
+    result_scope: str,
+    publisher_platforms: list[str],
+    country_code: str | None,
+    language: str | None,
+    contract_reference: str | None,
+    policy_reference: str | None,
+) -> dict[str, Any]:
+    """Build allowlisted observation provenance metadata."""
+
+    metadata: dict[str, Any] = {
+        "source_name": provider,
+        "observed_scope": observed_scope,
+        "result_scope": result_scope,
+    }
+    if source_status is not None:
+        metadata["source_status"] = source_status
+    if publisher_platforms:
+        metadata["publisher_platforms"] = sorted(
+            {item.strip().casefold() for item in publisher_platforms if item.strip()}
+        )[:20]
+    if country_code is not None:
+        metadata["country_code"] = country_code
+    if language is not None:
+        metadata["language"] = language
+    if contract_reference is not None:
+        metadata["source_contract_reference"] = contract_reference
+    if policy_reference is not None:
+        metadata["retention_policy_reference"] = policy_reference
+    return metadata

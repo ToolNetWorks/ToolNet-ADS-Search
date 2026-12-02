@@ -1,7 +1,7 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith; TASK 06.1 and TASK 06.A are complete within their documented scope. TASK 06.2 is next. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+Status: modular monolith; TASK 06.1, TASK 06.A, and TASK 06.2 (offline) are complete within their documented scope. TASK 06.3 is next. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
 ## Overall architecture
 
@@ -42,6 +42,7 @@ Current implementation is primarily offline-capable domain services and persiste
 │   │   │   ├── ads.py                  # provider-neutral normalized ADS
 │   │   │   └── search.py               # shared submitted SearchQuery contract
 │   │   ├── services/
+│   │   │   ├── collector/              # demand-driven ingestion, policy, provenance
 │   │   │   ├── matching/
 │   │   │   ├── media/                  # processing and authorized URL adapters
 │   │   │   ├── search/
@@ -55,8 +56,9 @@ Current implementation is primarily offline-capable domain services and persiste
 ├── docs/                               # task reports
 ├── migrations/                         # root Alembic history; preserve revisions
 └── tests/
-    ├── fixtures/                       # synthetic offline fixtures (gateway, vision, video, matching)
+    ├── fixtures/                       # synthetic offline fixtures (gateway, vision, video, matching, collector)
     ├── integration/
+    │   ├── test_collector_postgres.py
     │   ├── test_database_foundation_postgres.py
     │   ├── test_matching_integration.py
     │   └── test_video_source_integration.py
@@ -86,7 +88,7 @@ backend/app/
 │   ├── vision/                         # existing
 │   ├── media/                          # existing
 │   ├── matching/                       # existing
-│   ├── collector/                      # planned
+│   ├── collector/                      # existing (TASK 06.2)
 │   ├── discovery/                      # planned
 │   ├── tracking/                       # planned
 │   ├── analytics/

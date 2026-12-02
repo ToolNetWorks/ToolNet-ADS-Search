@@ -1,10 +1,38 @@
-from uuid import UUID
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models import AdvertisementObservation
+from backend.app.models._types import (
+    OBSERVATION_METADATA_KEYS,
+    require_provider,
+    require_sha256,
+    safe_source_metadata,
+)
 from backend.app.repositories.base import BaseRepository, page_bounds
+
+
+@dataclass(frozen=True)
+class ObservationInsert:
+    """Validated observation snapshot payload for idempotent bulk inserts."""
+
+    advertisement_id: UUID
+    provider: str
+    observed_at: datetime
+    source_updated_at: datetime | None
+    status: str | None
+    start_date: date | None
+    end_date: date | None
+    impressions_min: int | None
+    impressions_max: int | None
+    source_metadata: dict[str, Any] | None
+    observation_fingerprint: str
 
 
 class AdvertisementObservationRepository(BaseRepository[AdvertisementObservation]):
@@ -30,3 +58,57 @@ class AdvertisementObservationRepository(BaseRepository[AdvertisementObservation
             .limit(limit)
         )
         return list(await self.session.scalars(statement))
+
+    async def insert_many_ignore_conflicts(
+        self, records: Sequence[ObservationInsert]
+    ) -> int:
+        """Insert observation history idempotently using `(ad_id, provider, fp)`."""
+
+        if not records:
+            return 0
+
+        ordered = sorted(
+            records,
+            key=lambda item: (
+                item.advertisement_id,
+                item.provider,
+                item.observation_fingerprint,
+            ),
+        )
+        values = [
+            {
+                "id": uuid4(),
+                "advertisement_id": item.advertisement_id,
+                "provider": require_provider(item.provider),
+                "observed_at": item.observed_at,
+                "source_updated_at": item.source_updated_at,
+                "status": item.status,
+                "start_date": item.start_date,
+                "end_date": item.end_date,
+                "impressions_min": item.impressions_min,
+                "impressions_max": item.impressions_max,
+                "source_metadata": safe_source_metadata(
+                    item.source_metadata,
+                    allowed_keys=OBSERVATION_METADATA_KEYS,
+                ),
+                "observation_fingerprint": require_sha256(
+                    item.observation_fingerprint
+                ),
+            }
+            for item in ordered
+        ]
+        statement = (
+            pg_insert(AdvertisementObservation)
+            .values(values)
+            .on_conflict_do_nothing(
+                index_elements=[
+                    "advertisement_id",
+                    "provider",
+                    "observation_fingerprint",
+                ]
+            )
+            .returning(AdvertisementObservation.id)
+        )
+        rows = (await self.session.scalars(statement)).all()
+        await self.session.flush()
+        return len(rows)

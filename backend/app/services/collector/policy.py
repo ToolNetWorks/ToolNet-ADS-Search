@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime, timedelta
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from backend.app.services.collector.exceptions import SourceStorageDeniedError
+from backend.app.services.collector.schemas import RetentionPolicyName, StorageRight
+from backend.app.utils.url_safety import public_url_for_storage
+
+
+class SourceStoragePolicy(BaseModel):
+    """Explicit per-provider storage and retention contract."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    provider: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
+    storage_right: StorageRight = "denied"
+    retention_policy: RetentionPolicyName = "unknown"
+    retention_period_days: int | None = Field(default=None, ge=1, le=3650)
+    permission_status: str = Field(default="unverified", min_length=1, max_length=32)
+    scope: str = Field(default="none", min_length=1, max_length=255)
+    permission_reference: str | None = Field(default=None, min_length=1, max_length=255)
+    policy_reference: str | None = Field(default=None, min_length=1, max_length=255)
+    license_type: str | None = Field(default=None, min_length=1, max_length=120)
+    terms_url: str | None = Field(default=None, max_length=500)
+    allow_creative_urls: bool = False
+    allow_observations: bool = True
+    allowed_countries: frozenset[str] | None = None
+
+    @field_validator("terms_url")
+    @classmethod
+    def sanitize_terms_url(cls, value: str | None) -> str | None:
+        return public_url_for_storage(value)
+
+    @field_validator("allowed_countries")
+    @classmethod
+    def normalize_countries(cls, value: frozenset[str] | None) -> frozenset[str] | None:
+        if value is None:
+            return None
+        normalized = frozenset(item.strip().upper() for item in value if item.strip())
+        if any(len(item) != 2 or not item.isalpha() for item in normalized):
+            raise ValueError("Allowed countries must contain 2-letter ISO codes.")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_policy_invariants(self) -> SourceStoragePolicy:
+        if self.retention_policy == "until_expiry" and self.retention_period_days is None:
+            raise ValueError(
+                "retention_period_days is required when retention_policy is until_expiry."
+            )
+        if self.storage_right == "storable":
+            if self.retention_policy not in {"allowed", "until_expiry"}:
+                raise ValueError(
+                    "Storable source policy must declare retention_policy 'allowed' or 'until_expiry'."
+                )
+            if self.permission_status.casefold() in {"unverified", "denied", "unknown"}:
+                raise ValueError(
+                    "Storable source policy requires an explicit verified permission_status."
+                )
+            if not self.permission_reference and not self.policy_reference:
+                raise ValueError(
+                    "Storable source policy requires permission_reference or policy_reference."
+                )
+        return self
+
+
+class SourcePolicyRegistry:
+    """Fail-closed registry for verifying source storage and retention rights.
+
+    By default, no provider is granted durable storage or resale permission.
+    Callers/tests must explicitly inject verified or mock source policies.
+    """
+
+    def __init__(
+        self,
+        policies: Mapping[str, SourceStoragePolicy] | None = None,
+    ) -> None:
+        self._policies: dict[str, SourceStoragePolicy] = {}
+        if policies:
+            for key, policy in policies.items():
+                normalized_key = key.strip().casefold()
+                if normalized_key != policy.provider:
+                    raise ValueError("Policy registry key must match policy.provider.")
+                self._policies[normalized_key] = policy
+
+    def get(self, provider: str) -> SourceStoragePolicy:
+        normalized = provider.strip().casefold()
+        if not normalized:
+            return SourceStoragePolicy(provider="unknown", storage_right="denied")
+        existing = self._policies.get(normalized)
+        if existing is not None:
+            return existing
+        return SourceStoragePolicy(
+            provider=normalized,
+            storage_right="denied",
+            retention_policy="unknown",
+            permission_status="unverified",
+            scope="none",
+        )
+
+    def require_storable(
+        self,
+        provider: str,
+        *,
+        country_code: str | None = None,
+    ) -> SourceStoragePolicy:
+        """Verify durable storage permission; reject denied or temporary-only sources."""
+
+        policy = self.get(provider)
+        if policy.storage_right == "denied":
+            raise SourceStorageDeniedError("denied")
+        if policy.storage_right == "temporary_cache_only":
+            raise SourceStorageDeniedError("temporary_cache_only")
+        if (
+            country_code is not None
+            and country_code != "ALL"
+            and policy.allowed_countries is not None
+            and country_code.upper() not in policy.allowed_countries
+        ):
+            raise SourceStorageDeniedError("country_out_of_scope")
+        return policy
+
+    @staticmethod
+    def build_provenance_fields(
+        policy: SourceStoragePolicy,
+        *,
+        reference_time: datetime,
+    ) -> tuple[str, str, datetime | None, dict[str, Any]]:
+        """Build database provenance and retention metadata for TASK 06.4."""
+
+        expires_at: datetime | None = None
+        if policy.retention_policy == "until_expiry":
+            assert policy.retention_period_days is not None
+            expires_at = reference_time + timedelta(days=policy.retention_period_days)
+
+        metadata: dict[str, Any] = {
+            "scope": policy.scope,
+        }
+        if policy.permission_reference is not None:
+            metadata["permission_reference"] = policy.permission_reference
+        if policy.policy_reference is not None:
+            metadata["policy_reference"] = policy.policy_reference
+        if policy.retention_period_days is not None:
+            metadata["retention_period_days"] = policy.retention_period_days
+        if expires_at is not None:
+            metadata["retention_expires_at"] = expires_at.isoformat()
+        if policy.terms_url is not None:
+            metadata["terms_url"] = policy.terms_url
+        if policy.license_type is not None:
+            metadata["license_type"] = policy.license_type
+
+        return (
+            policy.permission_status,
+            policy.retention_policy,
+            expires_at,
+            metadata,
+        )
