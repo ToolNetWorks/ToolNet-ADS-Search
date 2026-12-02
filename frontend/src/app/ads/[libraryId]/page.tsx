@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   Bookmark,
   ChevronDown,
@@ -18,6 +19,7 @@ import {
   MousePointerClick,
   MessageCircle,
   Play,
+  RefreshCw,
   Store,
   TrendingUp,
   Users,
@@ -30,6 +32,7 @@ import {
   formatNumeric,
   formatShortDate,
   safeExternalHref,
+  translateMissingReasons,
 } from "@/lib/format";
 import { PlatformBadgeList } from "@/components/ads/PlatformBadge";
 import { AdCard } from "@/components/ads/AdCard";
@@ -42,17 +45,27 @@ import type {
 
 function MetricRow({ label, metric }: { label: string; metric: AnalyticsMetric }) {
   const unavailableReason =
-    metric.status !== "AVAILABLE" && metric.reason_codes.length > 0
-      ? metric.reason_codes[0]
+    metric.status !== "AVAILABLE"
+      ? translateMissingReasons(metric.reason_codes, "Chưa đủ dữ liệu nguồn hoặc benchmark")
       : null;
+  const classificationLabel =
+    metric.classification === "TOOLNET_ESTIMATED"
+      ? "Ước tính ToolNet"
+      : metric.classification === "SOURCE_REPORTED"
+        ? "Từ nguồn"
+        : metric.classification === "SOURCE_ESTIMATED"
+          ? "Ước tính nguồn"
+          : metric.classification === "SIMULATED_BUDGET"
+            ? "Giả lập ngân sách"
+            : "Chưa đủ dữ liệu";
   return (
     <div className="flex flex-col gap-1 border-b border-zinc-100 py-2.5 last:border-0 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <div className="text-xs font-medium text-zinc-900">{label}</div>
         <div className="text-[11px] text-zinc-500">
-          {metric.classification ?? "INSUFFICIENT_DATA"}
+          {classificationLabel}
           {metric.methodology ? ` • ${metric.methodology}` : ""}
-          {unavailableReason ? ` • ${unavailableReason}` : ""}
+          {unavailableReason ? ` • Lý do: ${unavailableReason}` : ""}
         </div>
       </div>
       <div className="text-right">
@@ -175,6 +188,9 @@ function AdDetailContent() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [dlMessage, setDlMessage] = useState<string | null>(null);
+  const [enrichBusy, setEnrichBusy] = useState(false);
+  const [enrichNote, setEnrichNote] = useState<string | null>(null);
+  const [mediaLoadError, setMediaLoadError] = useState(false);
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -252,6 +268,31 @@ function AdDetailContent() {
     };
   }, [ad, relatedMode]);
 
+  useEffect(() => {
+    setMediaLoadError(false);
+  }, [ad?.library_id, selectedCreativeIdx]);
+
+  const handleEnrichFromGateway = async () => {
+    if (!ad || enrichBusy) return;
+    setEnrichBusy(true);
+    setEnrichNote("Đang truy vấn bổ sung từ Gateway...");
+    try {
+      const res = await customerApi.enrichAdDetail(ad.library_id, ad.platform, "auto");
+      setAd(res.ad);
+      setEnrichNote(res.message);
+      const capRes = await customerApi
+        .inspectAdDownloads(res.ad.library_id, res.ad.platform)
+        .catch(() => null);
+      if (capRes) setCaps(capRes);
+    } catch (err) {
+      setEnrichNote(
+        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể làm mới từ Gateway.",
+      );
+    } finally {
+      setEnrichBusy(false);
+    }
+  };
+
   const triggerDownload = async (assetKind: "video" | "image" | "thumbnail", idx: number) => {
     if (!ad) return;
     setDlMessage("Đang xác thực quyền tải...");
@@ -323,13 +364,22 @@ function AdDetailContent() {
             href="/"
             className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-medium text-zinc-800 hover:bg-zinc-50"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Search Results
+            <ArrowLeft className="h-3.5 w-3.5" /> Kho & Tìm kiếm
           </Link>
           <span>/</span>
-          <span className="font-semibold text-zinc-950">Ad Detail</span>
+          <span className="font-semibold text-zinc-950">Chi tiết quảng cáo</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={enrichBusy}
+            onClick={() => void handleEnrichFromGateway()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-50"
+          >
+            {enrichBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            Làm mới từ Gateway
+          </button>
           <button
             type="button"
             onClick={() =>
@@ -394,33 +444,42 @@ function AdDetailContent() {
         </div>
       </div>
 
+      {enrichNote && (
+        <div className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs text-zinc-700">
+          {enrichNote}
+        </div>
+      )}
+
       {/* Main Two-Column Reference Architecture */}
       <div className="grid gap-5 lg:grid-cols-12">
         {/* Left Column: Creative Player + Thumbnail Strip + Technical Metadata Card */}
         <div className="space-y-4 lg:col-span-4">
           <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-3">
             <div className="relative aspect-[4/3] overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 flex items-center justify-center">
-              {activeMedia ? (
+              {activeMedia && !mediaLoadError ? (
                 activeMedia.type === "video" && playingVideo && safeExternalHref(activeMedia.url) ? (
                   <video
                     src={safeExternalHref(activeMedia.url) ?? undefined}
                     controls
                     playsInline
+                    onError={() => setMediaLoadError(true)}
                     className="h-full w-full bg-black object-contain"
                   />
                 ) : activeMedia.type === "video" ? (
-                  <div className="relative flex h-full w-full items-center justify-center">
+                  <div className="relative flex h-full w-full items-center justify-center bg-zinc-900">
                     {activeMedia.thumbnail_url && safeExternalHref(activeMedia.thumbnail_url) && (
                       <img
                         src={safeExternalHref(activeMedia.thumbnail_url) ?? undefined}
                         alt={ad.title || ad.library_id}
+                        referrerPolicy="no-referrer"
+                        onError={() => setMediaLoadError(true)}
                         className="h-full w-full object-cover"
                       />
                     )}
                     <button
                       type="button"
                       onClick={() => setPlayingVideo(true)}
-                      className="absolute flex h-12 w-12 items-center justify-center rounded-full bg-zinc-950/85 text-white hover:bg-zinc-950"
+                      className="absolute flex h-12 w-12 items-center justify-center rounded-full bg-zinc-950/85 text-white hover:bg-[#0866FF]"
                       aria-label="Phát video"
                     >
                       <Play className="h-5 w-5 translate-x-0.5" />
@@ -430,13 +489,26 @@ function AdDetailContent() {
                   <img
                     src={safeExternalHref(activeMedia.url) ?? undefined}
                     alt={ad.title || ad.library_id}
+                    referrerPolicy="no-referrer"
+                    onError={() => setMediaLoadError(true)}
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <span className="text-xs text-zinc-400">Media URL không hợp lệ</span>
+                  <span className="text-xs text-zinc-400">URL media không hợp lệ</span>
                 )
+              ) : mediaLoadError ? (
+                <div className="flex flex-col items-center gap-1.5 px-4 text-center text-amber-700">
+                  <AlertTriangle className="h-6 w-6" />
+                  <span className="text-xs font-medium">
+                    URL CDN đã hết hạn hoặc trình duyệt không tải được trực tiếp
+                  </span>
+                </div>
               ) : (
-                <span className="text-xs text-zinc-400">Không có media công khai</span>
+                <span className="text-xs text-zinc-400">
+                  {ad.creative_media_types.length > 0
+                    ? "Media chưa được phép hiển thị"
+                    : "Nguồn không cung cấp media"}
+                </span>
               )}
 
               <span className="absolute left-2.5 top-2.5 rounded-md bg-zinc-950/80 px-2 py-0.5 text-[10px] font-medium uppercase text-white">
@@ -465,7 +537,7 @@ function AdDetailContent() {
                       }`}
                     >
                       {thumb ? (
-                        <img src={thumb} alt={`Creative ${idx + 1}`} className="h-full w-full object-cover" />
+                        <img src={thumb} alt={`Creative ${idx + 1}`} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
                       ) : (
                         <span className="text-[10px] text-zinc-500">#{idx + 1}</span>
                       )}
@@ -675,11 +747,16 @@ function AdDetailContent() {
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
                     <TrendingUp className="h-3.5 w-3.5 text-blue-600" /> Scaling Score
                   </div>
-                  <div className="mt-1 text-lg font-bold text-blue-700 tabular-nums">
+                  <div className="mt-1 text-lg font-bold text-[#0866FF] tabular-nums">
                     {ad.scaling_score !== null && ad.scaling_score !== undefined
                       ? `${ad.scaling_score.toFixed(0)} / 100`
-                      : "N/A"}
+                      : "Chưa đủ dữ liệu"}
                   </div>
+                  {ad.scaling_score == null && (
+                    <div className="mt-0.5 truncate text-[10px] text-zinc-500">
+                      {translateMissingReasons(ad.analytics.scaling_score.reason_codes)}
+                    </div>
+                  )}
                 </div>
                 <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
@@ -688,15 +765,24 @@ function AdDetailContent() {
                   <div className="mt-1 text-lg font-bold text-purple-700 tabular-nums">
                     {ad.burst_index !== null && ad.burst_index !== undefined
                       ? `${ad.burst_index.toFixed(0)} / 100`
-                      : "N/A"}
+                      : "Chưa đủ dữ liệu"}
                   </div>
+                  {ad.burst_index == null && (
+                    <div className="mt-0.5 truncate text-[10px] text-zinc-500">
+                      {translateMissingReasons(ad.analytics.burst_index.reason_codes)}
+                    </div>
+                  )}
                 </div>
                 <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-                    <Activity className="h-3.5 w-3.5 text-green-600" /> Quality
+                    <Activity className="h-3.5 w-3.5 text-emerald-600" /> Chất lượng dữ liệu
                   </div>
                   <div className="mt-1 text-xs font-semibold text-zinc-950">
-                    {ad.analytics.data_quality}
+                    {ad.analytics.data_quality === "AVAILABLE"
+                      ? "Đầy đủ"
+                      : ad.analytics.data_quality === "PARTIAL"
+                        ? "Một phần"
+                        : "Chưa đủ đầu vào"}
                   </div>
                 </div>
               </div>

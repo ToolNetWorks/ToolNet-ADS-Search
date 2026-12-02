@@ -245,6 +245,10 @@ class ScoringRepository:
                 AdvertisementScore.config_version == SCORING_CONFIG_VERSION,
                 AdvertisementScore.is_valid.is_(True),
                 AdvertisementScore.calculated_at >= Advertisement.last_seen_at,
+                or_(
+                    Advertisement.duplicate_checked_at.is_(None),
+                    AdvertisementScore.calculated_at >= Advertisement.duplicate_checked_at,
+                ),
                 AdvertisementScore.calculated_at >= evaluated_at - timedelta(hours=24),
                 or_(
                     AdvertisementScore.score_expires_at.is_(None),

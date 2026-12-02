@@ -199,3 +199,39 @@ def test_prepare_batch_deduplicates_sanitizes_media_and_marks_invalid_records():
     assert by_type[("image", "public")].perceptual_hash is None
     assert batch.fanpages[0].followers is None
     assert batch.fanpages[0].likes is None
+
+
+def test_collector_stores_signed_cdn_media_when_policy_enables_cdn_urls():
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    policy = make_storable_policy(allow_creative_urls=True).model_copy(
+        update={"allow_cdn_media_urls": True}
+    )
+    signed_video = "https://video.fpoa23-1.fna.fbcdn.net/v/t42.1790-2/123.mp4?oe=69310000&oh=abc"
+    signed_thumb = "https://scontent.fpoa23-1.fna.fbcdn.net/v/t39.35426-6/123.jpg?oe=69310000&_nc_ohc=xyz"
+    blocked_cred = "https://scontent.fpoa23-1.fna.fbcdn.net/v/456.jpg?access_token=secret&oe=69310000"
+    ad = make_normalized_ad(
+        "20001",
+        media=[
+            {"type": "video", "url": signed_video, "thumbnail_url": signed_thumb},
+            {"type": "image", "url": blocked_cred},
+        ],
+    )
+    batch = prepare_batch(
+        [ad],
+        provider="toolzerhub",
+        platform="meta",
+        operation="ingest_ads",
+        policy=policy,
+        default_country_code="VN",
+        cache_state="miss",
+        response_received_at=now,
+        source_observed_at=None,
+    )
+    assert len(batch.creatives) == 2
+    vid_cr = batch.creatives[0]
+    assert vid_cr.media_url_kind == "cdn_signed"
+    assert vid_cr.media_url == signed_video
+    assert vid_cr.thumbnail_url == signed_thumb
+    blocked_cr = batch.creatives[1]
+    assert blocked_cr.media_url is None
+    assert blocked_cr.media_url_kind == "temporary"

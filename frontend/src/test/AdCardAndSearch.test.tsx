@@ -188,27 +188,15 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
 
     const libSpy = vi.spyOn(customerApi, "browseLibrary").mockResolvedValue({
       tab: "all",
-      tab_rule: "Local scope",
-      search_response: {
-        items: [],
-        returned_count: 0,
-        has_more: false,
-        next_cursor: null,
-        search_mode: "local_only",
-        data_source: "local",
-        freshness_status: "empty",
-        coverage_status: "empty",
-        last_observed_at: null,
-        freshness: { status: "empty", note: "Empty", last_observed_at: null },
-        coverage: { status: "empty", scope_description: "Local", disclaimer: "Local scope" },
-      },
       items: [],
       returned_count: 0,
       has_more: false,
       next_cursor: null,
-      applied_sort: "last_seen_at",
-      sort_direction: "desc",
-      disclaimer: "Local warehouse disclaimer",
+      data_source: "local",
+      upstream_attempted: false,
+      upstream_status: "not_attempted",
+      last_observed_at: "2026-12-02T00:00:00Z",
+      disclaimer: "Kho quảng cáo đã lưu nội bộ từ các lần thu thập hợp lệ.",
     });
 
     const searchSpy = vi.spyOn(customerApi, "searchAds").mockResolvedValue({
@@ -243,5 +231,25 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
     });
     expect(searchSpy.mock.calls[0][0].keyword).toBe("Dép nam");
     expect(searchSpy.mock.calls[0][0].filters?.publisher_platforms).toEqual([]);
+    await waitFor(() => expect(customerApi.recordHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "completed", keyword: "Dép nam" }),
+    ));
+    expect(screen.queryByText(/Không thể tải dữ liệu thư viện quảng cáo/i)).toBeNull();
+  });
+
+  it("distinguishes CDN browser load failure from missing source media on AdCard", () => {
+    const adWithImg = makeAd({
+      media: [{ type: "image", url: "https://scontent.xx.fbcdn.net/broken.jpg" }],
+      creative_media_types: ["image"],
+    });
+    const { unmount } = render(<AdCard ad={adWithImg} />);
+    const img = screen.getByRole("img");
+    fireEvent.error(img);
+    expect(screen.getByText(/URL CDN đã hết hạn hoặc trình duyệt không tải được trực tiếp/i)).toBeInTheDocument();
+    unmount();
+
+    const adWithoutMedia = makeAd({ media: [], creative_media_types: [] });
+    render(<AdCard ad={adWithoutMedia} />);
+    expect(screen.getByText(/Nguồn không cung cấp media/i)).toBeInTheDocument();
   });
 });

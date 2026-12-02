@@ -4,23 +4,36 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, datetime
+from typing import Literal
 
+from sqlalchemy.exc import SQLAlchemyError
+
+from backend.app.core.exceptions import ToolNetError
+from backend.app.core.logging import get_logger
 from backend.app.schemas.auth import AuthenticatedActor
+from backend.app.services.analytics.history.tracking import TrackingRefreshService
 from backend.app.services.auth.rate_limit import (
     PostgresRateLimiter,
     RateLimitPolicy,
 )
+from backend.app.services.collector.exceptions import SourceStorageDeniedError
+from backend.app.services.collector.schemas import IngestAdsRequest, IngestSearchRequest
+from backend.app.services.search.local import load_authorized_stored_ad
 from backend.app.services.search.local_schemas import (
+    AdDetailEnrichmentResponse,
     LocalFirstSearchRequest,
     LocalFirstSearchResponse,
     LocalSearchQuery,
     UpstreamAccessContext,
 )
 from backend.app.services.search.orchestration import LocalFirstSearchOrchestrator
+from backend.app.services.search.schemas import AdDetailsQuery, PageAdsQuery
 from backend.app.services.subscriptions import SubscriptionService
 from backend.app.services.subscriptions.exceptions import (
     UpstreamRefreshQuotaExceededError,
 )
+
+logger = get_logger(__name__)
 
 
 class CustomerSearchService:
@@ -29,10 +42,20 @@ class CustomerSearchService:
         orchestrator: LocalFirstSearchOrchestrator,
         subscriptions: SubscriptionService,
         rate_limiter: PostgresRateLimiter,
+        tracking: TrackingRefreshService | None = None,
     ) -> None:
         self.orchestrator = orchestrator
         self.subscriptions = subscriptions
         self.rate_limiter = rate_limiter
+        self.tracking = tracking
+
+    async def _refresh_tracking_best_effort(self) -> None:
+        if self.tracking is None:
+            return
+        try:
+            await self.tracking.run_once()
+        except (ToolNetError, SQLAlchemyError, TimeoutError, ValueError, RuntimeError, OSError) as exc:
+            logger.warning("post_ingest_tracking_refresh_failed", error=type(exc).__name__)
 
     async def search(
         self, actor: AuthenticatedActor, query: LocalSearchQuery, *, idempotency_key: str
@@ -107,4 +130,200 @@ class CustomerSearchService:
                 upstream_requests_made=1,
                 provider_name=query.provider,
             )
+            if result.upstream_status == "succeeded":
+                await self._refresh_tracking_best_effort()
+                result = await self.orchestrator.local_service.search(query, execution_mode="auto")
+                return result.model_copy(
+                    update={
+                        "data_source": "hybrid" if local.returned_count > 0 else "gateway",
+                        "upstream_attempted": True,
+                        "upstream_status": "succeeded",
+                        "partial_result": False,
+                        "gateway_requests_made": max(1, local.gateway_requests_made),
+                    }
+                )
         return result
+
+    async def enrich_ad_detail(
+        self,
+        actor: AuthenticatedActor,
+        *,
+        library_id: str,
+        platform: str = "meta",
+        source: Literal["auto", "details", "page"] = "auto",
+        idempotency_key: str,
+    ) -> AdDetailEnrichmentResponse:
+        """Bounded single-ad Gateway Details/Page enrichment respecting quota & policies."""
+        local_service = self.orchestrator.local_service
+        current_ad = await load_authorized_stored_ad(
+            platform=platform,
+            library_id=library_id,
+            policies=local_service.policy_registry,
+            benchmarks=local_service.benchmarks,
+            session_factory=local_service._session_factory,
+        )
+        search_service = self.orchestrator.search_service
+        collector_service = self.orchestrator.collector_service
+        settings = self.orchestrator.settings
+        if (
+            not settings.ads_live_requests_enabled
+            or not settings.collector_enabled
+            or search_service is None
+            or collector_service is None
+        ):
+            return AdDetailEnrichmentResponse(
+                ad=current_ad,
+                enrichment_attempted=False,
+                enrichment_status="skipped_upstream_disabled",
+                gateway_requests_made=0,
+                message="Chức năng cập nhật trực tiếp từ Gateway hiện đang tắt.",
+            )
+        try:
+            local_service.policy_registry.require_storable(
+                current_ad.provider, country_code=current_ad.country_code
+            )
+        except SourceStorageDeniedError:
+            return AdDetailEnrichmentResponse(
+                ad=current_ad,
+                enrichment_attempted=False,
+                enrichment_status="skipped_source_policy",
+                gateway_requests_made=0,
+                message="Chính sách nguồn hiện tại không cho phép lưu dữ liệu bổ sung.",
+            )
+        if current_ad.page_id is None:
+            return AdDetailEnrichmentResponse(
+                ad=current_ad,
+                enrichment_attempted=False,
+                enrichment_status="skipped_missing_page_id",
+                gateway_requests_made=0,
+                message="Quảng cáo thiếu Fanpage ID nên chưa thể truy vấn chi tiết từ Gateway.",
+            )
+
+        submission_key = hashlib.sha256(
+            f"enrich:{actor.user_id}:{idempotency_key}:{platform}:{library_id}:{source}".encode()
+        ).hexdigest()
+        try:
+            reservation = await self.subscriptions.consume_customer_quota(
+                actor,
+                operation_kind="upstream_refresh",
+                idempotency_key=submission_key,
+                provider_name=current_ad.provider,
+            )
+        except UpstreamRefreshQuotaExceededError:
+            return AdDetailEnrichmentResponse(
+                ad=current_ad,
+                enrichment_attempted=False,
+                enrichment_status="skipped_budget_exhausted",
+                gateway_requests_made=0,
+                message="Gói sử dụng đã hết hạn mức làm mới dữ liệu từ Gateway.",
+            )
+        if reservation.duplicate_replayed:
+            return AdDetailEnrichmentResponse(
+                ad=current_ad,
+                enrichment_attempted=False,
+                enrichment_status="skipped_duplicate_submission",
+                gateway_requests_made=0,
+                message="Yêu cầu làm mới trùng Idempotency-Key; giữ nguyên dữ liệu hiện có.",
+            )
+
+        now = datetime.now(UTC)
+        budget = await self.rate_limiter.check_and_consume(
+            policy=RateLimitPolicy(
+                scope_prefix="ads_gateway_daily",
+                limit=settings.ads_daily_request_limit,
+                window_seconds=86400,
+            ),
+            subject_key="all_customer_searches",
+            now=now,
+        )
+        if not budget.allowed:
+            return AdDetailEnrichmentResponse(
+                ad=current_ad,
+                enrichment_attempted=False,
+                enrichment_status="skipped_daily_gateway_budget",
+                gateway_requests_made=0,
+                message="Hệ thống đã chạm giới hạn truy vấn Gateway trong ngày.",
+            )
+
+        gateway_requests_made = 0
+        try:
+            if source == "page":
+                page_resp = await search_service.get_page_ads(
+                    PageAdsQuery(
+                        provider=current_ad.provider,
+                        page_id=current_ad.page_id,
+                        country=current_ad.country_code or settings.default_country,
+                        page_size=10,
+                    )
+                )
+                gateway_requests_made = 1
+                await collector_service.ingest_search_response(
+                    IngestSearchRequest(
+                        response=page_resp,
+                        platform=platform,
+                        operation="page_ads_enrichment",
+                        idempotency_key=f"enrich-page:{actor.tenant_id}:{submission_key}",
+                    )
+                )
+                status = "succeeded_page"
+            else:
+                detail_resp = await search_service.get_ad_details(
+                    AdDetailsQuery(
+                        provider=current_ad.provider,
+                        library_id=library_id,
+                        page_id=current_ad.page_id,
+                    )
+                )
+                gateway_requests_made = 1
+                await collector_service.ingest_ads(
+                    IngestAdsRequest(
+                        ads=[detail_resp.data],
+                        provider=current_ad.provider,
+                        platform=platform,
+                        operation="ad_details_enrichment",
+                        cache_state=detail_resp.cache,
+                        country_code=current_ad.country_code,
+                        idempotency_key=f"enrich-details:{actor.tenant_id}:{submission_key}",
+                    )
+                )
+                status = "succeeded_details"
+        except ToolNetError as exc:
+            await self.subscriptions.consume_customer_quota(
+                actor,
+                operation_kind="upstream_refresh",
+                idempotency_key=f"attempt:{submission_key}",
+                units=0,
+                upstream_requests_made=1,
+                provider_name=current_ad.provider,
+            )
+            return AdDetailEnrichmentResponse(
+                ad=current_ad,
+                enrichment_attempted=True,
+                enrichment_status=f"failed_{exc.code.lower()}",
+                gateway_requests_made=1,
+                message=f"Gateway không trả về dữ liệu chi tiết ({exc.code}); dữ liệu trong kho vẫn được giữ nguyên.",
+            )
+
+        await self.subscriptions.consume_customer_quota(
+            actor,
+            operation_kind="upstream_refresh",
+            idempotency_key=f"attempt:{submission_key}",
+            units=0,
+            upstream_requests_made=gateway_requests_made,
+            provider_name=current_ad.provider,
+        )
+        await self._refresh_tracking_best_effort()
+        refreshed_ad = await load_authorized_stored_ad(
+            platform=platform,
+            library_id=library_id,
+            policies=local_service.policy_registry,
+            benchmarks=local_service.benchmarks,
+            session_factory=local_service._session_factory,
+        )
+        return AdDetailEnrichmentResponse(
+            ad=refreshed_ad,
+            enrichment_attempted=True,
+            enrichment_status=status,
+            gateway_requests_made=gateway_requests_made,
+            message="Đã đồng bộ thêm dữ liệu từ Gateway và lưu vào kho Neon.",
+        )

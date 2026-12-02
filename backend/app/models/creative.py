@@ -20,7 +20,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from backend.app.db.base import Base, UTCDateTime, UUIDPrimaryKey
 from backend.app.utils.perceptual_bands import compute_dhash64_bands
-from backend.app.utils.url_safety import public_url_for_storage
+from backend.app.utils.url_safety import (
+    cdn_media_url_for_storage,
+    is_approved_cdn_media_url,
+    public_url_for_storage,
+)
 
 if TYPE_CHECKING:
     from backend.app.models.advertisement import Advertisement
@@ -39,11 +43,11 @@ class Creative(UUIDPrimaryKey, Base):
             "media_type IN ('image', 'video', 'unknown')", name="valid_media_type"
         ),
         CheckConstraint(
-            "media_url_kind IN ('public', 'temporary', 'unknown')",
+            "media_url_kind IN ('public', 'cdn_signed', 'temporary', 'unknown')",
             name="valid_media_url_kind",
         ),
         CheckConstraint(
-            "media_url_kind = 'public' OR media_url IS NULL",
+            "media_url_kind IN ('public', 'cdn_signed') OR media_url IS NULL",
             name="no_temporary_media_url",
         ),
         CheckConstraint("width IS NULL OR width > 0", name="positive_width"),
@@ -90,11 +94,11 @@ class Creative(UUIDPrimaryKey, Base):
     media_type: Mapped[str] = mapped_column(
         String(16), nullable=False, default="unknown"
     )
-    media_url: Mapped[str | None] = mapped_column(String(2048))
+    media_url: Mapped[str | None] = mapped_column(String(4096))
     media_url_kind: Mapped[str] = mapped_column(
         String(16), nullable=False, default="unknown"
     )
-    thumbnail_url: Mapped[str | None] = mapped_column(String(2048))
+    thumbnail_url: Mapped[str | None] = mapped_column(String(4096))
     width: Mapped[int | None]
     height: Mapped[int | None]
     duration_seconds: Mapped[float | None]
@@ -118,13 +122,18 @@ class Creative(UUIDPrimaryKey, Base):
         del key
         if value is None:
             return None
-        if getattr(self, "media_url_kind", "unknown") != "public":
+        kind = getattr(self, "media_url_kind", "unknown")
+        if kind == "cdn_signed":
+            return cdn_media_url_for_storage(value)
+        if kind != "public":
             raise ValueError("Temporary or unclassified media URLs cannot be stored.")
         return public_url_for_storage(value)
 
     @validates("thumbnail_url")
     def sanitize_thumbnail_url(self, key: str, value: str | None) -> str | None:
         del key
+        if value is not None and is_approved_cdn_media_url(value):
+            return cdn_media_url_for_storage(value)
         return public_url_for_storage(value)
 
 

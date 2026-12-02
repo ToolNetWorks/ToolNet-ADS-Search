@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from backend.app.core.config import Settings, get_settings
-from backend.app.core.exceptions import AuthenticationError, NotFoundError
+from backend.app.core.exceptions import AuthenticationError
 from backend.app.db.session import session_transaction
 from backend.app.providers.gateway import GatewayClient
 from backend.app.repositories.campaign import PostgresCampaignDraftStore
 from backend.app.repositories.history_favorites import (
-    FavoriteAdHydrationRepository,
     PostgresFavoritesRepository,
     PostgresSearchHistoryRepository,
 )
@@ -29,8 +27,9 @@ from backend.app.services.analytics.domain import DomainAnalyzerService
 from backend.app.services.analytics.estimation import BenchmarkRegistry
 from backend.app.services.analytics.fanpage import FanpageAnalyzerService
 from backend.app.services.analytics.history import AdGrowthHistoryService
+from backend.app.services.analytics.history.tracking import TrackingRefreshService
 from backend.app.services.analytics.related import RelatedAdsService
-from backend.app.services.analytics.scoring.schemas import ScoringAlgorithmConfig
+from backend.app.services.analytics.scoring.service import AdScoringService
 from backend.app.services.auth import (
     AuthService,
     InsufficientRoleError,
@@ -53,16 +52,22 @@ from backend.app.services.history_favorites import (
     SearchHistoryService,
 )
 from backend.app.services.matching import ProductMatchingService
-from backend.app.services.media.downloads import AdMediaDownloadService
+from backend.app.services.media.downloads import AdMediaDownloadService, CdnHostGrant
 from backend.app.services.media.recognition import VideoProductRecognitionService
 from backend.app.services.media.sources import VideoSearchPipelineService
 from backend.app.services.search.customer import CustomerSearchService
-from backend.app.services.search.local import LocalSearchService, row_to_local_search_ad
-from backend.app.services.search.local_schemas import LocalSearchAd, LocalSearchQuery
+from backend.app.services.search.local import (
+    LocalSearchService,
+)
+from backend.app.services.search.local import (
+    load_authorized_stored_ad as _load_authorized_stored_ad,
+)
+from backend.app.services.search.local_schemas import LocalSearchAd
 from backend.app.services.search.orchestration import LocalFirstSearchOrchestrator
 from backend.app.services.search.service import SearchService
 from backend.app.services.subscriptions import PaymentService, SubscriptionService
 from backend.app.services.vision import ProductRecognitionService
+from backend.app.utils.url_safety import APPROVED_CDN_MEDIA_HOST_SUFFIXES
 
 _BEARER = HTTPBearer(auto_error=False)
 
@@ -171,11 +176,27 @@ async def get_actor_entitlements(
 def get_local_search_service(
     settings: Annotated[Settings, Depends(get_app_settings)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
 ) -> LocalSearchService:
     return LocalSearchService(
         settings=settings,
         policy_registry=policies,
         session_factory=session_transaction,
+        benchmarks=benchmarks,
+    )
+
+
+def get_tracking_refresh_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+) -> TrackingRefreshService:
+    return TrackingRefreshService(
+        policies=policies,
+        scoring=AdScoringService(
+            settings=settings,
+            policy_registry=policies,
+            session_factory=session_transaction,
+        ),
     )
 
 
@@ -195,6 +216,7 @@ def get_customer_search_service(
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
     local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
     subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
+    tracking: Annotated[TrackingRefreshService, Depends(get_tracking_refresh_service)],
 ) -> CustomerSearchService:
     search = SearchService(GatewayClient(settings))
     return CustomerSearchService(
@@ -206,6 +228,7 @@ def get_customer_search_service(
         ),
         subscriptions,
         PostgresRateLimiter(session_factory=session_transaction),
+        tracking=tracking,
     )
 
 
@@ -302,6 +325,25 @@ def get_history_service() -> SearchHistoryService:
     )
 
 
+def _build_cdn_grants(policies: SourcePolicyRegistry) -> dict[str, CdnHostGrant]:
+    grants: dict[str, CdnHostGrant] = {}
+    for provider in policies.storable_providers():
+        policy = policies.get(provider)
+        if not policy.allow_creative_urls or not policy.allow_cdn_media_urls:
+            continue
+        grants[provider] = CdnHostGrant(
+            provider=provider,
+            allowed_media_hosts=frozenset(APPROVED_CDN_MEDIA_HOST_SUFFIXES),
+            allows_media_download=True,
+            supports_direct_cdn_download=True,
+            supports_http_302_redirect=True,
+            supports_url_refresh=False,
+            contract_reference=policy.policy_reference or f"{provider}-cdn-direct-contract",
+            permission_reference=policy.permission_reference or f"{provider}-cdn-media-permission",
+        )
+    return grants
+
+
 def get_media_download_service(
     settings: Annotated[Settings, Depends(get_app_settings)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
@@ -309,6 +351,7 @@ def get_media_download_service(
     return AdMediaDownloadService(
         settings=settings,
         policy_registry=policies,
+        cdn_grants=_build_cdn_grants(policies),
         ledger=PostgresMediaDownloadLedger(session_factory=session_transaction),
     )
 
@@ -320,7 +363,7 @@ def get_favorites_service(
     related_ads: Annotated[RelatedAdsService, Depends(get_related_ads_service)],
     builder: Annotated[CampaignBuilderService, Depends(get_campaign_builder_service)],
     downloader: Annotated[AdMediaDownloadService, Depends(get_media_download_service)],
-    benchmarks: Annotated[BenchmarkRegistry, Depends(get_benchmark_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
 ) -> FavoritesService:
     return FavoritesService(
         settings=settings,
@@ -375,25 +418,12 @@ async def load_authorized_stored_ad(
     policies: SourcePolicyRegistry,
     benchmarks: BenchmarkRegistry,
 ) -> LocalSearchAd:
-    permitted = policies.storable_providers()
-    if not permitted:
-        raise NotFoundError()
-    now = datetime.now(UTC)
-    scoring = ScoringAlgorithmConfig()
-    async with session_transaction() as session:
-        rows = await FavoriteAdHydrationRepository(session).hydrate_authorized_ads(
-            platform_library_pairs=[(platform, library_id)],
-            permitted_providers=permitted,
-            provider_allowed_countries=policies.allowed_countries_by_provider(),
-            evaluated_at=now,
-            analytics_benchmark_fingerprint=benchmarks.fingerprint,
-            scoring_algorithm_version=scoring.algorithm_version,
-            scoring_config_version=scoring.config_version,
-        )
-    if not rows:
-        raise NotFoundError()
-    return row_to_local_search_ad(
-        rows[0], policy_registry=policies, query=LocalSearchQuery(page_size=1)
+    return await _load_authorized_stored_ad(
+        platform=platform,
+        library_id=library_id,
+        policies=policies,
+        benchmarks=benchmarks,
+        session_factory=session_transaction,
     )
 
 

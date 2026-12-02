@@ -453,7 +453,7 @@ class CoverageAssessment(BaseModel):
     is_narrow_scope: bool = False
     scope_description: str
     disclaimer: str = (
-        "Observed local database scope only; does not cover the full Meta Ads Library."
+        "Observed inventory only; does not cover the full Meta Ads Library."
     )
 
 
@@ -511,3 +511,25 @@ class LocalFirstSearchResponse(BaseModel):
         "Keyset pagination reflects committed database snapshots at read time; "
         "concurrent ingestion may shift boundary items."
     )
+
+
+class AdDetailEnrichmentRequest(BaseModel):
+    """Explicit single-ad on-demand enrichment request via Gateway Details/Page."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    platform: str = Field(default="meta", min_length=1, max_length=32)
+    library_id: str = Field(min_length=1, max_length=255)
+    source: Literal["auto", "details", "page"] = "auto"
+
+
+class AdDetailEnrichmentResponse(BaseModel):
+    """Result of bounded single-ad enrichment returning updated stored data."""
+
+    model_config = ConfigDict(frozen=True)
+
+    ad: LocalSearchAd
+    enrichment_attempted: bool
+    enrichment_status: str
+    gateway_requests_made: int = Field(default=0, ge=0)
+    message: str

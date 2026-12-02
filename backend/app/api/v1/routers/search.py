@@ -12,9 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.api.v1.deps import (
     ActorEntitlementBundle,
+    get_active_benchmark_registry,
     get_actor_entitlements,
     get_app_settings,
-    get_benchmark_registry,
     get_current_actor,
     get_customer_search_service,
     get_library_service,
@@ -68,6 +68,8 @@ from backend.app.services.media.sources import (
 from backend.app.services.search.customer import CustomerSearchService
 from backend.app.services.search.local import LocalSearchService
 from backend.app.services.search.local_schemas import (
+    AdDetailEnrichmentRequest,
+    AdDetailEnrichmentResponse,
     LocalFirstSearchResponse,
     LocalSearchAd,
     LocalSearchQuery,
@@ -191,7 +193,7 @@ async def get_authorized_ad_detail(
     library_id: str,
     actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
-    benchmarks: Annotated[BenchmarkRegistry, Depends(get_benchmark_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
     platform: str = "meta",
 ) -> LocalSearchAd:
     """Load one authorized stored ad with full unified 15-metric AdAnalytics contract."""
@@ -201,6 +203,23 @@ async def get_authorized_ad_detail(
         library_id=library_id,
         policies=policies,
         benchmarks=benchmarks,
+    )
+
+
+@search_router.post("/ads/detail/enrich", response_model=AdDetailEnrichmentResponse)
+async def enrich_authorized_ad_detail(
+    payload: AdDetailEnrichmentRequest,
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    service: Annotated[CustomerSearchService, Depends(get_customer_search_service)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> AdDetailEnrichmentResponse:
+    """Bounded on-demand Gateway Details/Page enrichment persisted into Neon."""
+    return await service.enrich_ad_detail(
+        actor,
+        library_id=payload.library_id,
+        platform=payload.platform,
+        source=payload.source,
+        idempotency_key=_resolve_idempotency_key(idempotency_key),
     )
 
 

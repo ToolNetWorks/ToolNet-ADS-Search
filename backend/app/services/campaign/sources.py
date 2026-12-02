@@ -272,7 +272,7 @@ def extract_from_ad_rows(
             allow_url = (
                 policy.storage_right == "storable"
                 and policy.allow_creative_urls
-                and creative.media_url_kind == "public"
+                and creative.media_url_kind in {"public", "cdn_signed"}
                 and creative.media_url is not None
             )
             mtype = (

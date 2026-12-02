@@ -91,7 +91,8 @@ class LibraryResponse(BaseModel):
     ranking_basis: str = "Requested local sort, NULLS LAST, then last_seen_at/id; observed data only."
     reason_codes: tuple[str, ...] = ()
     disclaimer: str = (
-        "Local database library only; never invokes Gateway, AI, or demo fallback."
+        "Kho quảng cáo đã lưu nội bộ từ các lần thu thập hợp lệ; "
+        "không bao gồm toàn bộ thư viện Meta Ads Library."
     )
 
 

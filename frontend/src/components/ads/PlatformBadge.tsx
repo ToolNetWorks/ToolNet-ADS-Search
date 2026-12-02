@@ -37,8 +37,9 @@ export function PlatformBadgeList({
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {!platforms.length && <span className="text-[11px] text-zinc-500">Nền tảng: Chưa có dữ liệu</span>}
-      {!destinations.length && <span className="text-[11px] text-zinc-500">Ứng dụng nhắn tin: Chưa có dữ liệu</span>}
+      {!platforms.length && (
+        <span className="text-[11px] text-zinc-500">Nền tảng: Chưa có dữ liệu</span>
+      )}
       {platforms.map((plat) => {
         const key = plat.toLowerCase();
         const entry = PLATFORM_LABELS[key] ?? { label: plat, color: "#667085", Icon: Share2 };
@@ -47,10 +48,10 @@ export function PlatformBadgeList({
           <span
             key={key}
             title={`Hiển thị trên ${entry.label}`}
-            className="inline-flex items-center gap-1 rounded border bg-white px-1.5 py-0.5 text-[11px] font-medium text-zinc-800"
-            style={{ borderColor: `${entry.color}55`, backgroundColor: `${entry.color}12` }}
+            className="inline-flex items-center gap-1 rounded-md border bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-800"
+            style={{ borderColor: `${entry.color}44`, backgroundColor: `${entry.color}14` }}
           >
-            <Icon className="h-3 w-3" style={{ color: entry.color }} />
+            <Icon className="h-3 w-3 shrink-0" style={{ color: entry.color }} />
             <span>{entry.label}</span>
           </span>
         );
@@ -59,9 +60,9 @@ export function PlatformBadgeList({
         <span
           key={destination}
           title="Ứng dụng nhận tin nhắn từ CTA (tách biệt với nền tảng hiển thị)"
-          className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-800"
+          className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-800"
         >
-          <MessageCircle className="h-3 w-3 text-violet-600" />
+          <MessageCircle className="h-3 w-3 shrink-0 text-violet-600" />
           <span>{MESSAGE_DESTINATION_LABELS[destination]}</span>
         </span>
       ))}

@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.api.v1.deps import (
     ActorEntitlementBundle,
+    get_active_benchmark_registry,
     get_actor_entitlements,
-    get_benchmark_registry,
     get_current_actor,
     get_media_download_service,
     get_source_policy_registry,
@@ -55,7 +55,7 @@ async def inspect_stored_ad_downloads(
     actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
     entitlements: Annotated[ActorEntitlementBundle, Depends(get_actor_entitlements)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
-    benchmarks: Annotated[BenchmarkRegistry, Depends(get_benchmark_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
     downloader: Annotated[AdMediaDownloadService, Depends(get_media_download_service)],
 ) -> AdDownloadCapabilities:
     ad = await load_authorized_stored_ad(
@@ -77,7 +77,7 @@ async def resolve_stored_ad_download(
     actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
     entitlements: Annotated[ActorEntitlementBundle, Depends(get_actor_entitlements)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
-    benchmarks: Annotated[BenchmarkRegistry, Depends(get_benchmark_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
     downloader: Annotated[AdMediaDownloadService, Depends(get_media_download_service)],
 ) -> MediaDownloadResolution:
     ad = await load_authorized_stored_ad(

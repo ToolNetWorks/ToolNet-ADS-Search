@@ -70,27 +70,15 @@ describe("Customer Dashboard Flows & API Client", () => {
     vi.spyOn(AuthContext, "useAuth").mockReturnValue(AUTHENTICATED_CONTEXT);
     vi.spyOn(customerApi, "browseLibrary").mockResolvedValue({
       tab: "all",
-      tab_rule: "Local scope",
-      search_response: {
-        items: [],
-        returned_count: 0,
-        has_more: false,
-        next_cursor: null,
-        search_mode: "local_only",
-        data_source: "local",
-        freshness_status: "empty",
-        coverage_status: "empty",
-        last_observed_at: null,
-        freshness: { status: "empty", note: "Empty", last_observed_at: null },
-        coverage: { status: "empty", scope_description: "Local", disclaimer: "Local scope" },
-      },
       items: [],
       returned_count: 0,
       has_more: false,
       next_cursor: null,
-      applied_sort: "last_seen_at",
-      sort_direction: "desc",
-      disclaimer: "Local scope",
+      data_source: "local",
+      upstream_attempted: false,
+      upstream_status: "not_attempted",
+      last_observed_at: null,
+      disclaimer: "Kho nội bộ",
     });
 
     const imageSpy = vi
@@ -124,27 +112,15 @@ describe("Customer Dashboard Flows & API Client", () => {
     vi.spyOn(AuthContext, "useAuth").mockReturnValue(AUTHENTICATED_CONTEXT);
     vi.spyOn(customerApi, "browseLibrary").mockResolvedValue({
       tab: "all",
-      tab_rule: "Local scope",
-      search_response: {
-        items: [],
-        returned_count: 0,
-        has_more: false,
-        next_cursor: null,
-        search_mode: "local_only",
-        data_source: "local",
-        freshness_status: "empty",
-        coverage_status: "empty",
-        last_observed_at: null,
-        freshness: { status: "empty", note: "Empty", last_observed_at: null },
-        coverage: { status: "empty", scope_description: "Local", disclaimer: "Local scope" },
-      },
       items: [],
       returned_count: 0,
       has_more: false,
       next_cursor: null,
-      applied_sort: "last_seen_at",
-      sort_direction: "desc",
-      disclaimer: "Local scope",
+      data_source: "local",
+      upstream_attempted: false,
+      upstream_status: "not_attempted",
+      last_observed_at: null,
+      disclaimer: "Kho nội bộ",
     });
     const searchSpy = vi.spyOn(customerApi, "searchAds").mockResolvedValue({
       items: [],

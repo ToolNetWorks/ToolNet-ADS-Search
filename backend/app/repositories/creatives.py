@@ -11,7 +11,11 @@ from backend.app.models import Creative
 from backend.app.models._types import require_provider, require_sha256
 from backend.app.repositories.base import BaseRepository
 from backend.app.utils.perceptual_bands import compute_dhash64_bands
-from backend.app.utils.url_safety import public_url_for_storage
+from backend.app.utils.url_safety import (
+    cdn_media_url_for_storage,
+    is_approved_cdn_media_url,
+    public_url_for_storage,
+)
 
 
 @dataclass(frozen=True)
@@ -81,9 +85,9 @@ class CreativeRepository(BaseRepository[Creative]):
                 if allow_advance
                 else Creative.last_seen_at
             )
-            public_media = and_(
+            storable_media = and_(
                 is_not_older,
-                excluded.media_url_kind == "public",
+                excluded.media_url_kind.in_(("public", "cdn_signed")),
                 excluded.media_url.is_not(None),
             )
             has_phash = and_(is_not_older, excluded.perceptual_hash.is_not(None))
@@ -97,11 +101,11 @@ class CreativeRepository(BaseRepository[Creative]):
                         else_=Creative.media_type,
                     ),
                     "media_url": case(
-                        (public_media, excluded.media_url),
+                        (storable_media, excluded.media_url),
                         else_=Creative.media_url,
                     ),
                     "media_url_kind": case(
-                        (public_media, excluded.media_url_kind),
+                        (storable_media, excluded.media_url_kind),
                         else_=Creative.media_url_kind,
                     ),
                     "thumbnail_url": case(
@@ -165,7 +169,7 @@ class CreativeRepository(BaseRepository[Creative]):
                         (
                             and_(
                                 Creative.media_url.is_(None),
-                                excluded.media_url_kind == "public",
+                                excluded.media_url_kind.in_(("public", "cdn_signed")),
                                 excluded.media_url.is_not(None),
                             ),
                             excluded.media_url,
@@ -176,7 +180,7 @@ class CreativeRepository(BaseRepository[Creative]):
                         (
                             and_(
                                 Creative.media_url.is_(None),
-                                excluded.media_url_kind == "public",
+                                excluded.media_url_kind.in_(("public", "cdn_signed")),
                                 excluded.media_url.is_not(None),
                             ),
                             excluded.media_url_kind,
@@ -225,11 +229,22 @@ class CreativeRepository(BaseRepository[Creative]):
     def _to_row(item: CreativeUpsert) -> dict[str, object]:
         safe_media_url: str | None = None
         if item.media_url is not None:
-            if item.media_url_kind != "public":
+            if item.media_url_kind == "cdn_signed":
+                safe_media_url = cdn_media_url_for_storage(item.media_url)
+            elif item.media_url_kind == "public":
+                safe_media_url = public_url_for_storage(item.media_url)
+            else:
                 raise ValueError(
                     "Temporary or unclassified media URLs cannot be stored."
                 )
-            safe_media_url = public_url_for_storage(item.media_url)
+
+        safe_thumb: str | None = None
+        if item.thumbnail_url is not None:
+            safe_thumb = (
+                cdn_media_url_for_storage(item.thumbnail_url)
+                if is_approved_cdn_media_url(item.thumbnail_url)
+                else public_url_for_storage(item.thumbnail_url)
+            )
 
         normalized_phash = item.perceptual_hash.lower() if item.perceptual_hash else None
         return {
@@ -240,7 +255,7 @@ class CreativeRepository(BaseRepository[Creative]):
             "media_type": item.media_type,
             "media_url": safe_media_url,
             "media_url_kind": item.media_url_kind,
-            "thumbnail_url": public_url_for_storage(item.thumbnail_url),
+            "thumbnail_url": safe_thumb,
             "width": item.width,
             "height": item.height,
             "duration_seconds": item.duration_seconds,

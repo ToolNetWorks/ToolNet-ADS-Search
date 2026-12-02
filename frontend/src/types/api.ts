@@ -109,6 +109,7 @@ export interface AdAnalytics {
     similar_creative_count: number | null;
     classification: string | null;
     status: "AVAILABLE" | "INSUFFICIENT_DATA";
+    reason_codes?: string[];
     scope_note: string;
   };
   data_quality: "AVAILABLE" | "PARTIAL" | "INSUFFICIENT_DATA";
@@ -164,6 +165,8 @@ export interface LocalSearchAd {
   burst_index?: number | null;
   scaling_score?: number | null;
   scoring_status?: string | null;
+  duplicate_scope_note?: string | null;
+  scoring_scope_note?: string | null;
   ready_to_scale_eligible: boolean;
   weekly_breakout_eligible: boolean;
 }
@@ -222,15 +225,29 @@ export interface LocalFirstSearchResponse {
 
 export interface LibraryResponse {
   tab: DiscoveryTab;
-  tab_rule: string;
-  search_response: LocalFirstSearchResponse;
+  tab_rule?: string;
+  search_response?: LocalFirstSearchResponse | null;
   items: LocalSearchAd[];
   returned_count: number;
   has_more: boolean;
   next_cursor: string | null;
-  applied_sort: LocalSortField;
-  sort_direction: LocalSortDirection;
+  data_source?: "local";
+  upstream_attempted?: boolean;
+  upstream_status?: string;
+  freshness_status?: string;
+  coverage_status?: string;
+  last_observed_at?: string | null;
+  applied_sort?: LocalSortField;
+  sort_direction?: LocalSortDirection;
   disclaimer: string;
+}
+
+export interface AdDetailEnrichmentResponse {
+  ad: LocalSearchAd;
+  enrichment_attempted: boolean;
+  enrichment_status: string;
+  gateway_requests_made: number;
+  message: string;
 }
 
 export interface UserSummary {

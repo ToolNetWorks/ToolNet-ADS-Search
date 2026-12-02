@@ -29,6 +29,7 @@ class SourceStoragePolicy(BaseModel):
     license_type: str | None = Field(default=None, min_length=1, max_length=120)
     terms_url: str | None = Field(default=None, max_length=500)
     allow_creative_urls: bool = False
+    allow_cdn_media_urls: bool = False
     allow_observations: bool = True
     allowed_countries: frozenset[str] | None = None
 

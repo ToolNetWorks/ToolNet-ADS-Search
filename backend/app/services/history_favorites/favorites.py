@@ -947,7 +947,10 @@ class FavoritesService:
                 hydrated.append(self._revoked_item(rec))
                 continue
             local_ad = row_to_local_search_ad(
-                matched_row, policy_registry=self.policy_registry, query=query
+                matched_row,
+                policy_registry=self.policy_registry,
+                query=query,
+                benchmarks=self.benchmarks,
             )
             dl_caps = self.media_download_service.inspect_ad_capabilities(
                 local_ad, actor=download_actor, country_code=local_ad.country_code

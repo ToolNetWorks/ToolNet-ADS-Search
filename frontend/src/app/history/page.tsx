@@ -41,7 +41,13 @@ export default function HistoryPage() {
     setErrorMsg(null);
     try {
       const res = await customerApi.rerunHistory(historyId);
-      setRerunResults(res.local_search.items);
+      const rerunItems =
+        res.local_search?.items ??
+        (res.response && "items" in res.response
+          ? res.response.items
+          : res.response?.data?.items) ??
+        [];
+      setRerunResults(rerunItems);
     } catch (err) {
       setErrorMsg(err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Lỗi thực hiện lại.");
     } finally {

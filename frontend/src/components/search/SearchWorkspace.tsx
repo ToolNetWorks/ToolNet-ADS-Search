@@ -84,8 +84,9 @@ export function SearchWorkspace() {
   const [items, setItems] = useState<LocalSearchAd[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
+  const [dataSourceKind, setDataSourceKind] = useState<"local" | "gateway" | "hybrid">("local");
   const [scopeNote, setScopeNote] = useState<string>(
-    "Kho nội bộ Local-first ToolNet ADS Search; không đại diện toàn bộ Meta Ads Library.",
+    "Kho quảng cáo đọc trực tiếp dữ liệu đã lưu trong Neon; tìm kiếm từ khóa sẽ bổ sung từ Gateway khi cần.",
   );
   const [freshnessLabel, setFreshnessLabel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -167,8 +168,17 @@ export function SearchWorkspace() {
           setItems((prev) => (append ? [...prev, ...res.items] : res.items));
           setNextCursor(res.next_cursor);
           setHasMore(res.has_more);
-          setScopeNote(res.coverage.disclaimer);
-          setFreshnessLabel(res.last_observed_at ? formatShortDate(res.last_observed_at) : null);
+          setDataSourceKind(res.data_source);
+          setScopeNote(
+            res.data_source === "gateway"
+              ? "Đã truy vấn trực tiếp từ Gateway và lưu vào kho Neon."
+              : res.data_source === "hybrid"
+                ? "Kết hợp kết quả đã lưu trong Neon và dữ liệu mới thu thập từ Gateway."
+                : "Kết quả lấy từ dữ liệu đã lưu trong kho Neon (chỉ gọi Gateway khi cần).",
+          );
+          setFreshnessLabel(
+            res.last_observed_at ? formatShortDate(res.last_observed_at) : null,
+          );
 
           if (!append) {
             void customerApi
@@ -179,7 +189,17 @@ export function SearchWorkspace() {
                 country: filters.country ?? undefined,
                 mode: exactMatch ? "exact" : "keyword",
                 returned_count: res.returned_count,
-                status: "succeeded",
+                status: res.returned_count > 0 ? "completed" : "empty",
+                replay_query: {
+                  provider: "toolzerhub",
+                  country: filters.country ?? "VN",
+                  keyword: submittedKeyword,
+                  exact_match: exactMatch,
+                  mode: exactMatch ? "exact" : "keyword",
+                  ...(selectedPlatforms.length > 0
+                    ? { publisher_platforms: selectedPlatforms }
+                    : {}),
+                },
               })
               .catch(() => null);
           }
@@ -196,14 +216,21 @@ export function SearchWorkspace() {
           setItems((prev) => (append ? [...prev, ...lib.items] : lib.items));
           setNextCursor(lib.next_cursor);
           setHasMore(lib.has_more);
-          setScopeNote(lib.disclaimer);
-          setFreshnessLabel(
-            lib.search_response.last_observed_at
-              ? formatShortDate(lib.search_response.last_observed_at)
-              : null,
+          setDataSourceKind("local");
+          setScopeNote(
+            lib.disclaimer ||
+              "Kho quảng cáo đã lưu nội bộ trong Neon; không tự động gọi Gateway khi duyệt kho.",
           );
+          const observedAt =
+            lib.last_observed_at ?? lib.search_response?.last_observed_at ?? null;
+          setFreshnessLabel(observedAt ? formatShortDate(observedAt) : null);
         }
       } catch (err) {
+        if (!append) {
+          setItems([]);
+          setNextCursor(null);
+          setHasMore(false);
+        }
         if (err instanceof ApiClientError) {
           setErrorMsg(`${err.code}: ${err.message}`);
         } else {
@@ -273,6 +300,9 @@ export function SearchWorkspace() {
         setHasMore(res.local_search?.has_more ?? false);
         setNextCursor(res.local_search?.next_cursor ?? null);
       } catch (err) {
+        setItems([]);
+        setNextCursor(null);
+        setHasMore(false);
         setErrorMsg(
           err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Nhận diện ảnh thất bại.",
         );
@@ -311,6 +341,9 @@ export function SearchWorkspace() {
         setErrorMsg("Tải video MP4/MOV/WebM hoặc dán URL Reels được hỗ trợ.");
       }
     } catch (err) {
+      setItems([]);
+      setNextCursor(null);
+      setHasMore(false);
       setErrorMsg(
         err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Xử lý video/URL thất bại.",
       );
@@ -350,7 +383,7 @@ export function SearchWorkspace() {
               Tìm kiếm & Khám phá ADS Intelligence
             </h1>
             <p className="text-xs text-zinc-500">
-              Mặc định tìm kiếm trên toàn bộ 6 nền tảng Meta • Chỉ truy vấn khi nhấn tìm kiếm
+              Kho quảng cáo đọc trực tiếp dữ liệu trong Neon • Tìm kiếm từ khóa ưu tiên Neon và bổ sung từ Gateway khi nhấn Tìm kiếm
             </p>
           </div>
 
@@ -423,7 +456,7 @@ export function SearchWorkspace() {
               <button
                 type="submit"
                 disabled={busy}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-zinc-950 px-5 py-2.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0866FF] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0758d6] disabled:opacity-50"
               >
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
                 Tìm kiếm
@@ -739,7 +772,7 @@ export function SearchWorkspace() {
                     }}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
                       active
-                        ? "border-zinc-950 bg-zinc-950 text-white"
+                        ? "border-[#0866FF] bg-[#0866FF] text-white"
                         : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
                     }`}
                   >
@@ -798,12 +831,19 @@ export function SearchWorkspace() {
 
           {/* Scope & Freshness Banner */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs text-zinc-600">
-            <span className="inline-flex items-center gap-1.5">
-              <Database className="h-3.5 w-3.5 text-zinc-500" />
-              {scopeNote}
+            <span className="inline-flex items-center gap-2">
+              <Database className="h-3.5 w-3.5 shrink-0 text-[#0866FF]" />
+              <span className="rounded bg-[#0866FF]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0866FF]">
+                {dataSourceKind === "local"
+                  ? "Kho Neon"
+                  : dataSourceKind === "hybrid"
+                    ? "Neon + Gateway"
+                    : "Gateway -> Neon"}
+              </span>
+              <span>{scopeNote}</span>
             </span>
             <span className="tabular-nums text-[11px] text-zinc-500">
-              {freshnessLabel ? `Quan sát gần nhất: ${freshnessLabel}` : "Kho local hiện tại"} •{" "}
+              {freshnessLabel ? `Quan sát gần nhất: ${freshnessLabel}` : "Kho Neon hiện tại"} •{" "}
               {items.length} quảng cáo đang hiển thị
             </span>
           </div>
@@ -823,7 +863,7 @@ export function SearchWorkspace() {
 
           {/* Responsive Grid */}
           {items.length > 0 ? (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {items.map((ad) => (
                 <AdCard
                   key={`${ad.platform}:${ad.library_id}`}

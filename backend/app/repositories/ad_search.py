@@ -235,6 +235,7 @@ class LocalAdSearchRow:
     estimated_reach_max: Decimal | None = None
     metric_estimates: dict[str, Any] = field(default_factory=dict)
     analytics_payload: dict[str, Any] | None = None
+    score_eligibility_reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,7 @@ class _ScoreSummary:
     scoring_config_version: str | None
     ready_to_scale_eligible: bool
     weekly_breakout_eligible: bool
+    eligibility_reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -407,6 +409,7 @@ class AdSearchRepository:
             burst_index_expr.label("valid_burst_index"),
             scaling_score_expr.label("valid_scaling_score"),
             score_alias.scoring_status.label("raw_scoring_status"),
+            score_alias.eligibility_reasons.label("raw_score_eligibility_reasons"),
             score_alias.algorithm_version.label("raw_scoring_algorithm_version"),
             score_alias.config_version.label("raw_scoring_config_version"),
             case(
@@ -772,6 +775,12 @@ class AdSearchRepository:
     @staticmethod
     def _extract_score_summary(row: Any) -> _ScoreSummary:
         valid = bool(getattr(row, "score_is_valid_active", False))
+        raw_reasons = getattr(row, "raw_score_eligibility_reasons", None)
+        reasons: tuple[str, ...] = (
+            tuple(str(item) for item in raw_reasons if isinstance(item, str))
+            if isinstance(raw_reasons, (list, tuple))
+            else ()
+        )
         return _ScoreSummary(
             burst_index=(
                 float(row.valid_burst_index)
@@ -796,6 +805,7 @@ class AdSearchRepository:
             weekly_breakout_eligible=bool(
                 valid and row.valid_weekly_breakout_eligible
             ),
+            eligibility_reasons=reasons,
         )
 
     @staticmethod
@@ -897,6 +907,11 @@ class AdSearchRepository:
                 score_summary.weekly_breakout_eligible
                 if score_summary is not None
                 else False
+            ),
+            score_eligibility_reasons=(
+                score_summary.eligibility_reasons
+                if score_summary is not None
+                else ()
             ),
         )
 

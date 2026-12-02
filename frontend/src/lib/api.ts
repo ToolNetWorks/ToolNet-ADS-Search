@@ -300,6 +300,17 @@ export const customerApi = {
       `/search/ads/detail?platform=${encodeURIComponent(platform)}&library_id=${encodeURIComponent(libraryId)}`,
     ),
 
+  enrichAdDetail: (
+    libraryId: string,
+    platform = "meta",
+    source: "auto" | "details" | "page" = "auto",
+  ) =>
+    apiRequest<import("@/types/api").AdDetailEnrichmentResponse>("/search/ads/detail/enrich", {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ library_id: libraryId, platform, source }),
+    }),
+
   getAdHistory: (advertisementId: string, window = "30d") =>
     apiRequest<AdvertisementHistory>(
       `/analytics/ads/${advertisementId}/history?window=${window}`,
@@ -372,10 +383,11 @@ export const customerApi = {
     }),
 
   rerunHistory: (historyId: string) =>
-    apiRequest<{ local_search: LocalFirstSearchResponse }>(
-      `/history/${historyId}/rerun`,
-      { method: "POST" },
-    ),
+    apiRequest<{
+      search_source?: string;
+      response?: LocalFirstSearchResponse | { data?: { items?: LocalSearchAd[] } };
+      local_search?: LocalFirstSearchResponse;
+    }>(`/history/${historyId}/rerun`, { method: "POST" }),
 
   deleteHistory: (historyId: string) =>
     apiRequest<{ deleted: boolean }>(`/history/${historyId}`, { method: "DELETE" }),

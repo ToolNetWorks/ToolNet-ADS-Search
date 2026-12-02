@@ -384,10 +384,19 @@ class SearchHistoryService:
             and record.retention_expires_at.astimezone(UTC) <= now
         ):
             raise HistoryEntryNotFoundError()
-        if record.replay_query is None:
+        if record.replay_query is not None:
+            replay = SearchQuery.model_validate(record.replay_query)
+        elif record.keyword:
+            replay = SearchQuery(
+                provider="toolzerhub",
+                country=record.country or "VN",
+                keyword=record.keyword,
+                mode=record.mode,
+                exact_match=record.mode == "exact",
+                publisher_platforms=list(record.publisher_platforms) or None,
+            )
+        else:
             raise HistoryInvalidQueryError()
-
-        replay = SearchQuery.model_validate(record.replay_query)
         if local_search_service is not None:
             local_query = LocalSearchQuery.from_search_query(replay)
             resp = await local_search_service.search(

@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import Settings, get_settings
-from backend.app.core.exceptions import DatabaseError
+from backend.app.core.exceptions import DatabaseError, NotFoundError
 from backend.app.db.session import session_transaction
 from backend.app.models.duplicate import DUPLICATE_ALGORITHM_VERSION
 from backend.app.repositories.ad_search import (
@@ -24,13 +24,23 @@ from backend.app.repositories.ad_search import (
     LocalAdSearchRow,
 )
 from backend.app.repositories.discovery_scores import DiscoveryScoreRequirements
+from backend.app.repositories.history_favorites import FavoriteAdHydrationRepository
 from backend.app.schemas.ads import (
     AdMedia,
     MessageDestinationApp,
+    MessagingDestination,
     MetricRange,
     NormalizedAd,
 )
-from backend.app.schemas.analytics import AdAnalytics, DuplicateStatistics, exact_metric
+from backend.app.schemas.analytics import (
+    AdAnalytics,
+    AnalyticsMetric,
+    CostMetrics,
+    DuplicateStatistics,
+    EstimatedMetrics,
+    PerformanceMetrics,
+    exact_metric,
+)
 from backend.app.schemas.metrics import metric_fingerprint
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.collector.policy import SourcePolicyRegistry
@@ -324,7 +334,10 @@ class LocalSearchService:
         self, row: LocalAdSearchRow, *, query: LocalSearchQuery
     ) -> LocalSearchAd:
         return row_to_local_search_ad(
-            row, policy_registry=self.policy_registry, query=query
+            row,
+            policy_registry=self.policy_registry,
+            query=query,
+            benchmarks=self.benchmarks,
         )
 
 
@@ -333,6 +346,7 @@ def row_to_local_search_ad(
     *,
     policy_registry: SourcePolicyRegistry,
     query: LocalSearchQuery,
+    benchmarks: BenchmarkRegistry | None = None,
 ) -> LocalSearchAd:
     providers = sorted({source.provider for source in row.sources})
     primary_provider = providers[0] if providers else "unknown"
@@ -346,7 +360,7 @@ def row_to_local_search_ad(
         if (
             policy.storage_right == "storable"
             and policy.allow_creative_urls
-            and creative.media_url_kind == "public"
+            and creative.media_url_kind in {"public", "cdn_signed"}
             and creative.media_url is not None
             and creative.media_type in {"image", "video"}
         ):
@@ -379,7 +393,7 @@ def row_to_local_search_ad(
         )
 
     return LocalSearchAd(
-        analytics=_row_analytics(row),
+        analytics=_row_analytics(row, benchmarks=benchmarks),
         advertisement_id=row.id,
         provider=primary_provider,
         library_id=row.library_id,
@@ -398,7 +412,7 @@ def row_to_local_search_ad(
         ),
         # New: messaging_destinations from observation metadata
         messaging_destinations=(
-            [cast(MessageDestinationApp, d) for d in row.latest_observation.messaging_destinations]
+            [cast(MessagingDestination, d) for d in row.latest_observation.messaging_destinations]
             if row.latest_observation is not None
             and row.latest_observation.messaging_destinations
             else []
@@ -440,9 +454,9 @@ def row_to_local_search_ad(
         similar_creative_count=row.similar_creative_count,
         duplicate_classification=row.duplicate_classification,
         duplicate_scope_note=(
-            "Observed count across authorized local advertisements only."
+            "Chỉ đếm trong phạm vi các quảng cáo hợp lệ đã lưu trong kho nội bộ."
             if row.duplicate_count is not None
-            else "Duplicate evidence insufficient or not yet evaluated across stored creatives."
+            else "Chưa đủ bằng chứng trùng lặp hoặc chưa quét nhóm creative trong kho."
         ),
         estimated_spend_min=row.estimated_spend_min,
         estimated_spend_max=row.estimated_spend_max,
@@ -458,28 +472,233 @@ def row_to_local_search_ad(
         ready_to_scale_eligible=row.ready_to_scale_eligible,
         weekly_breakout_eligible=row.weekly_breakout_eligible,
         scoring_scope_note=(
-            "Heuristic burst/scaling scores derived strictly from authorized local snapshots."
+            "Chỉ số Burst/Scaling được tính trực tiếp từ lịch sử snapshot hợp lệ trong kho."
             if row.burst_index is not None and row.scaling_score is not None
-            else "Scoring withheld or uncomputed due to eligibility, stale data, or missing history."
+            else "Chưa đủ lịch sử nhiều ngày hoặc dữ liệu chưa đủ điều kiện để tính Burst/Scaling."
         ),
     )
 
 
-def _row_analytics(row: LocalAdSearchRow) -> AdAnalytics:
-    analytics = AdAnalytics.model_validate(row.analytics_payload) if row.analytics_payload is not None else AdAnalytics()
+def _with_unavailable_reasons(
+    metric: AnalyticsMetric, reasons: tuple[str, ...]
+) -> AnalyticsMetric:
+    if metric.status == "AVAILABLE" or not reasons:
+        return metric
+    return metric.model_copy(update={"reason_codes": reasons})
+
+
+def _missing_benchmark_reason(
+    kind: str,
+    *,
+    row: LocalAdSearchRow,
+    benchmarks: BenchmarkRegistry | None,
+    now: datetime,
+) -> str | None:
+    if not row.country_code:
+        return "missing_country_scope"
+    if benchmarks is None:
+        return None
+    geo = f"country:{row.country_code}"
+    matched = [
+        item
+        for item in benchmarks.benchmarks
+        if (
+            item.kind == kind
+            and item.verified
+            and item.geographic_scope == geo
+            and item.platform == row.platform
+            and item.valid_from <= now < item.valid_until
+        )
+    ]
+    return None if matched else f"missing_verified_{kind}_benchmark"
+
+
+def _metric_reasons_for_kind(
+    *benchmark_kinds: str,
+    row: LocalAdSearchRow,
+    has_impressions: bool,
+    benchmarks: BenchmarkRegistry | None,
+    now: datetime,
+) -> tuple[str, ...]:
+    reasons: list[str] = []
+    if not has_impressions:
+        reasons.append("missing_impressions_evidence")
+    for kind in benchmark_kinds:
+        missing = _missing_benchmark_reason(kind, row=row, benchmarks=benchmarks, now=now)
+        if missing and missing not in reasons:
+            reasons.append(missing)
+    if not reasons:
+        reasons.append("analytics_not_yet_computed")
+    return tuple(reasons)
+
+
+def _row_analytics(
+    row: LocalAdSearchRow,
+    *,
+    benchmarks: BenchmarkRegistry | None = None,
+) -> AdAnalytics:
+    analytics = (
+        AdAnalytics.model_validate(row.analytics_payload)
+        if row.analytics_payload is not None
+        else AdAnalytics()
+    )
+    now = _utc_now()
+    has_impressions = (
+        row.impressions_min is not None or row.impressions_max is not None
+    )
     updates: dict[str, object] = {}
+
+    if row.analytics_payload is None:
+        spend_reasons = _metric_reasons_for_kind(
+            "cpm", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
+        )
+        reach_reasons = _metric_reasons_for_kind(
+            "frequency", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
+        )
+        imp_reasons = (
+            ("analytics_not_yet_computed",)
+            if has_impressions
+            else ("missing_impressions_evidence",)
+        )
+        updates["estimated_metrics"] = EstimatedMetrics(
+            estimated_total_spend=_with_unavailable_reasons(
+                analytics.estimated_metrics.estimated_total_spend, spend_reasons
+            ),
+            estimated_daily_spend=_with_unavailable_reasons(
+                analytics.estimated_metrics.estimated_daily_spend, spend_reasons
+            ),
+            estimated_impressions=_with_unavailable_reasons(
+                analytics.estimated_metrics.estimated_impressions, imp_reasons
+            ),
+            estimated_reach=_with_unavailable_reasons(
+                analytics.estimated_metrics.estimated_reach, reach_reasons
+            ),
+            estimated_frequency=_with_unavailable_reasons(
+                analytics.estimated_metrics.estimated_frequency, reach_reasons
+            ),
+        )
+        cost_reach_reasons = _metric_reasons_for_kind(
+            "cpm", "frequency", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
+        )
+        cpc_reasons = _metric_reasons_for_kind(
+            "cpm", "ctr", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
+        )
+        cp_conv_reasons = _metric_reasons_for_kind(
+            "cpm",
+            "frequency",
+            "conversation_rate",
+            row=row,
+            has_impressions=has_impressions,
+            benchmarks=benchmarks,
+            now=now,
+        )
+        updates["cost_metrics"] = CostMetrics(
+            estimated_cpm=_with_unavailable_reasons(
+                analytics.cost_metrics.estimated_cpm, spend_reasons
+            ),
+            estimated_cost_per_reach=_with_unavailable_reasons(
+                analytics.cost_metrics.estimated_cost_per_reach, cost_reach_reasons
+            ),
+            estimated_cost_per_1000_reach=_with_unavailable_reasons(
+                analytics.cost_metrics.estimated_cost_per_1000_reach, cost_reach_reasons
+            ),
+            estimated_cpc=_with_unavailable_reasons(
+                analytics.cost_metrics.estimated_cpc, cpc_reasons
+            ),
+            estimated_cost_per_conversation=_with_unavailable_reasons(
+                analytics.cost_metrics.estimated_cost_per_conversation, cp_conv_reasons
+            ),
+        )
+        ctr_reasons = _metric_reasons_for_kind(
+            "ctr", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
+        )
+        conv_reasons = _metric_reasons_for_kind(
+            "frequency",
+            "conversation_rate",
+            row=row,
+            has_impressions=has_impressions,
+            benchmarks=benchmarks,
+            now=now,
+        )
+        updates["performance_metrics"] = PerformanceMetrics(
+            estimated_ctr=_with_unavailable_reasons(
+                analytics.performance_metrics.estimated_ctr, ctr_reasons
+            ),
+            estimated_clicks=_with_unavailable_reasons(
+                analytics.performance_metrics.estimated_clicks, ctr_reasons
+            ),
+            estimated_conversations=_with_unavailable_reasons(
+                analytics.performance_metrics.estimated_conversations, conv_reasons
+            ),
+            estimated_conversation_rate=_with_unavailable_reasons(
+                analytics.performance_metrics.estimated_conversation_rate, conv_reasons
+            ),
+        )
+
     for name in ("burst_index", "scaling_score"):
         value = getattr(row, name)
         if value is not None:
-            updates[name] = exact_metric(Decimal(str(value)), unit="score_0_100",
+            updates[name] = exact_metric(
+                Decimal(str(value)),
+                unit="score_0_100",
                 reference=f"authorized_score:{row.id}:{row.scoring_algorithm_version}:{row.scoring_config_version}",
-                methodology="Persisted valid TASK 10 score from authorized history; not advertising ROI.")
+                methodology="Persisted valid TASK 10 score from authorized history; not advertising ROI.",
+            )
+        elif row.score_eligibility_reasons:
+            updates[name] = _with_unavailable_reasons(
+                getattr(analytics, name),
+                tuple(row.score_eligibility_reasons),
+            )
+
     updates["duplicate_statistics"] = DuplicateStatistics(
-        duplicate_count=row.duplicate_count, similar_creative_count=row.similar_creative_count,
+        duplicate_count=row.duplicate_count,
+        similar_creative_count=row.similar_creative_count,
         classification=row.duplicate_classification,
         status="AVAILABLE" if row.duplicate_count is not None else "INSUFFICIENT_DATA",
-        reason_codes=() if row.duplicate_count is not None else ("missing_duplicate_evidence",))
+        reason_codes=()
+        if row.duplicate_count is not None
+        else ("missing_duplicate_evidence",),
+    )
+    if (
+        row.analytics_payload is None
+        and (row.burst_index is not None or row.scaling_score is not None)
+    ):
+        updates["data_quality"] = "PARTIAL"
     return analytics.model_copy(update=updates)
+
+
+async def load_authorized_stored_ad(
+    *,
+    platform: str,
+    library_id: str,
+    policies: SourcePolicyRegistry,
+    benchmarks: BenchmarkRegistry,
+    session_factory: SessionFactory = session_transaction,
+) -> LocalSearchAd:
+    """Hydrate one authorized local ad with unified 15-metric analytics contract."""
+    permitted = policies.storable_providers()
+    if not permitted:
+        raise NotFoundError()
+    now = _utc_now()
+    scoring = _default_scoring_config()
+    async with session_factory() as session:
+        rows = await FavoriteAdHydrationRepository(session).hydrate_authorized_ads(
+            platform_library_pairs=[(platform, library_id)],
+            permitted_providers=permitted,
+            provider_allowed_countries=policies.allowed_countries_by_provider(),
+            evaluated_at=now,
+            analytics_benchmark_fingerprint=benchmarks.fingerprint,
+            scoring_algorithm_version=scoring.algorithm_version,
+            scoring_config_version=scoring.config_version,
+        )
+    if not rows:
+        raise NotFoundError()
+    return row_to_local_search_ad(
+        rows[0],
+        policy_registry=policies,
+        query=LocalSearchQuery(page_size=1),
+        benchmarks=benchmarks,
+    )
 
 
 def _build_relevance_score(

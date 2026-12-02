@@ -44,6 +44,14 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _host_matches_grant(host: str, allowed_hosts: frozenset[str]) -> bool:
+    normalized = host.strip().casefold().rstrip(".")
+    return any(
+        normalized == allowed or normalized.endswith(f".{allowed}")
+        for allowed in allowed_hosts
+    )
+
+
 class AdMediaDownloadService:
     """Authorize ultra-lightweight CDN downloads and HTTP 302 redirects without VPS proxying.
 
@@ -226,7 +234,9 @@ class AdMediaDownloadService:
                 selected.unsafe_reason or "Media URL cannot be downloaded directly.",
             )
 
-        if selected.host is None or selected.host not in grant.allowed_media_hosts:
+        if selected.host is None or not _host_matches_grant(
+            selected.host, grant.allowed_media_hosts
+        ):
             reason_code = "CDN_HOST_NOT_ALLOWED"
             await self.ledger.record_pre_auth_rejection(
                 reason_code=reason_code, provider=ad.provider, recorded_at=now
@@ -393,7 +403,9 @@ class AdMediaDownloadService:
                 "Source provider does not have an approved CDN direct-download or redirect grant.",
                 (),
             )
-        if asset.host is None or asset.host not in grant.allowed_media_hosts:
+        if asset.host is None or not _host_matches_grant(
+            asset.host, grant.allowed_media_hosts
+        ):
             return (
                 "CDN_HOST_NOT_ALLOWED",
                 "Media CDN hostname is outside the approved host allowlist.",

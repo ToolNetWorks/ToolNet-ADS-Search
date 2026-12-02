@@ -143,6 +143,40 @@ class DuplicateRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
+    async def list_due_duplicate_ids(
+        self,
+        *,
+        permitted_providers: frozenset[str],
+        provider_allowed_countries: Mapping[str, frozenset[str] | None],
+        evaluated_at: datetime,
+        limit: int = 25,
+    ) -> list[UUID]:
+        """Select a bounded batch of authorized ads missing or stale on duplicate evaluation."""
+        if not permitted_providers or limit < 1:
+            return []
+        policy_pred = advertisement_source_policy_predicate(
+            permitted_providers=permitted_providers,
+            evaluated_at=evaluated_at,
+            provider_allowed_countries=provider_allowed_countries,
+        )
+        rows = await self.session.scalars(
+            select(Advertisement.id)
+            .where(
+                policy_pred,
+                or_(
+                    Advertisement.duplicate_checked_at.is_(None),
+                    Advertisement.duplicate_checked_at < Advertisement.last_seen_at,
+                ),
+            )
+            .order_by(
+                Advertisement.duplicate_checked_at.asc().nulls_first(),
+                Advertisement.last_seen_at.desc(),
+                Advertisement.id.desc(),
+            )
+            .limit(limit)
+        )
+        return list(rows)
+
     async def load_subjects_and_candidates(
         self,
         *,

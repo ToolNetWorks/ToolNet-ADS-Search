@@ -50,3 +50,57 @@ async def test_customer_search_only_supplements_after_server_quota_gates(gate):
     assert result.items == []
     if gate == "replay":
         assert result.upstream_status == "skipped_duplicate_submission"
+
+
+def test_media_download_suffix_grant_and_analytics_missing_reasons():
+    from backend.app.repositories.ad_search import LocalAdSearchRow
+    from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
+    from backend.app.services.media.downloads.service import _host_matches_grant
+    from backend.app.services.search.local import row_to_local_search_ad
+
+    assert _host_matches_grant(
+        "scontent.fpoa23-1.fna.fbcdn.net", frozenset({"fbcdn.net"})
+    )
+    assert not _host_matches_grant(
+        "notfbcdn.net", frozenset({"fbcdn.net"})
+    )
+
+    now = datetime.now(UTC)
+    row = LocalAdSearchRow(
+        id=uuid4(),
+        platform="meta",
+        library_id="lib-reason-1",
+        page_id="p1",
+        page_name="Page 1",
+        page_url=None,
+        title="Test",
+        body="Body",
+        description=None,
+        cta=None,
+        landing_url=None,
+        status="active",
+        start_date=None,
+        end_date=None,
+        publisher_platforms=("facebook",),
+        country_code="VN",
+        language=None,
+        category=None,
+        impressions_min=None,
+        impressions_max=None,
+        first_seen_at=now,
+        last_seen_at=now,
+        running_days=None,
+        running_days_basis=None,
+        running_days_cutoff=None,
+        relevance_bp=None,
+        score_eligibility_reasons=("insufficient_baseline_window_coverage",),
+    )
+    ad = row_to_local_search_ad(
+        row,
+        policy_registry=make_policy_registry(make_storable_policy()),
+        query=make_local_query(),
+        benchmarks=BenchmarkRegistry(),
+    )
+    assert "missing_impressions_evidence" in ad.analytics.estimated_metrics.estimated_total_spend.reason_codes
+    assert "missing_verified_cpm_benchmark" in ad.analytics.estimated_metrics.estimated_total_spend.reason_codes
+    assert ad.analytics.burst_index.reason_codes == ("insufficient_baseline_window_coverage",)

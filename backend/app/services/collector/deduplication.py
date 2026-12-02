@@ -23,7 +23,11 @@ from backend.app.services.collector.provenance import (
 )
 from backend.app.services.collector.schemas import SkippedRecord
 from backend.app.utils.domain_normalization import normalize_product_domain
-from backend.app.utils.url_safety import public_url_for_storage
+from backend.app.utils.url_safety import (
+    cdn_media_url_for_storage,
+    is_approved_cdn_media_url,
+    public_url_for_storage,
+)
 
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 _PHASH_RE = re.compile(r"^[a-f0-9]{16}$")
@@ -711,7 +715,10 @@ def _is_temporary_or_signed_url(url: Any) -> bool:
 
 
 def _classify_creative_url(
-    raw_url: str | None, *, allow_creative_urls: bool
+    raw_url: str | None,
+    *,
+    allow_creative_urls: bool,
+    allow_cdn_media_urls: bool = False,
 ) -> tuple[str | None, str]:
     if not raw_url or not raw_url.strip():
         return None, "unknown"
@@ -719,10 +726,17 @@ def _classify_creative_url(
     if candidate.casefold().startswith("data:"):
         return None, "unknown"
     if _is_temporary_or_signed_url(candidate):
+        if allow_creative_urls and allow_cdn_media_urls and is_approved_cdn_media_url(candidate):
+            try:
+                safe_cdn = cdn_media_url_for_storage(candidate)
+            except ValueError:
+                return None, "temporary"
+            if safe_cdn is not None and len(safe_cdn) <= 4096:
+                return safe_cdn, "cdn_signed"
         return None, "temporary"
     if not allow_creative_urls:
         return None, "unknown"
-    safe = _safe_optional_url(candidate, max_len=2048)
+    safe = _safe_optional_url(candidate, max_len=4096)
     if safe is None:
         return None, "unknown"
     return safe, "public"
@@ -767,15 +781,21 @@ def _prepare_one_creative(
 ) -> PreparedCreative:
     extras = media.model_extra or {}
     media_url, media_url_kind = _classify_creative_url(
-        media.url, allow_creative_urls=policy.allow_creative_urls
+        media.url,
+        allow_creative_urls=policy.allow_creative_urls,
+        allow_cdn_media_urls=policy.allow_cdn_media_urls,
     )
     thumbnail_url = None
-    if (
-        policy.allow_creative_urls
-        and media.thumbnail_url
-        and not _is_temporary_or_signed_url(media.thumbnail_url)
-    ):
-        thumbnail_url = _safe_optional_url(media.thumbnail_url)
+    if policy.allow_creative_urls and media.thumbnail_url:
+        if not _is_temporary_or_signed_url(media.thumbnail_url):
+            thumbnail_url = _safe_optional_url(media.thumbnail_url, max_len=4096)
+        elif policy.allow_cdn_media_urls and is_approved_cdn_media_url(media.thumbnail_url):
+            try:
+                safe_thumb = cdn_media_url_for_storage(media.thumbnail_url)
+            except ValueError:
+                safe_thumb = None
+            if safe_thumb is not None and len(safe_thumb) <= 4096:
+                thumbnail_url = safe_thumb
 
     explicit_id = _clean_short_str(
         extras.get("creative_id") or extras.get("id"), max_len=255

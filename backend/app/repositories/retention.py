@@ -222,7 +222,7 @@ class RetentionRepository:
                     select(Creative.id)
                     .where(
                         Creative.media_url.is_not(None),
-                        Creative.media_url_kind != "public",
+                        Creative.media_url_kind.not_in(("public", "cdn_signed")),
                     )
                     .order_by(Creative.id.asc())
                     .limit(batch_size + 1)

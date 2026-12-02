@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Bookmark,
   Check,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -24,6 +26,7 @@ import {
   formatRangeDisplay,
   formatShortDate,
   safeExternalHref,
+  translateMissingReasons,
 } from "@/lib/format";
 import { PlatformBadgeList } from "@/components/ads/PlatformBadge";
 import type { LocalSearchAd } from "@/types/api";
@@ -50,11 +53,32 @@ export function AdCard({
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [playingVideo, setPlayingVideo] = useState(false);
+  const [mediaLoadError, setMediaLoadError] = useState(false);
   const [dlState, setDlState] = useState<DownloadUiState>({ status: "idle" });
 
   const primaryMedia = ad.media[0];
   const hasVideo = ad.media.some((m) => m.type === "video");
   const hasImage = ad.media.some((m) => m.type === "image");
+
+  useEffect(() => {
+    setMediaLoadError(false);
+    setPlayingVideo(false);
+  }, [ad.library_id, primaryMedia?.url, primaryMedia?.thumbnail_url]);
+
+  const safePrimaryUrl = safeExternalHref(primaryMedia?.url);
+  const safeThumbUrl = safeExternalHref(primaryMedia?.thumbnail_url);
+
+  const spendReasons = ad.analytics.estimated_metrics.estimated_total_spend.reason_codes;
+  const burstReasons = ad.analytics.burst_index.reason_codes;
+  const dupReasons = ad.analytics.duplicate_statistics.reason_codes;
+  const analyticsNote =
+    ad.estimated_spend_min == null
+      ? translateMissingReasons(spendReasons, "Thiếu impressions nguồn")
+      : null;
+  const growthNote =
+    ad.burst_index == null
+      ? translateMissingReasons(burstReasons, "Chưa đủ lịch sử nhiều ngày")
+      : null;
 
   const safePageHref = safeExternalHref(ad.page_url);
   const safeLandingHref = safeExternalHref(ad.landing_url);
@@ -62,10 +86,10 @@ export function AdCard({
 
   const statusBadge =
     ad.status === "active"
-      ? { label: "Active", cls: "border-green-200 bg-green-50 text-green-700" }
+      ? { label: "Đang chạy", cls: "border-emerald-200 bg-emerald-50 text-emerald-700" }
       : ad.status === "paused" || ad.status === "inactive"
-        ? { label: "Paused / Inactive", cls: "border-amber-200 bg-amber-50 text-amber-700" }
-        : { label: "Unknown", cls: "border-zinc-200 bg-white text-zinc-500" };
+        ? { label: "Tạm dừng", cls: "border-amber-200 bg-amber-50 text-amber-700" }
+        : { label: "Không rõ", cls: "border-zinc-200 bg-zinc-50 text-zinc-600" };
 
   const handleCopyLibraryId = async () => {
     try {
@@ -143,29 +167,37 @@ export function AdCard({
   };
 
   return (
-    <article className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-4 shadow-xs hover:border-zinc-300">
-      <div className="space-y-3">
+    <article className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-3.5 shadow-xs transition-colors hover:border-[#0866FF]/40">
+      <div className="space-y-2.5">
         {/* Top Meta Header */}
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-zinc-100 text-zinc-600">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-[#0866FF]/10 text-[#0866FF]">
               <Store className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-zinc-950">
                 {ad.page_name || "Fanpage chưa rõ tên"}
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-zinc-500 font-mono">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500 font-mono">
                 <span>ID: {ad.library_id}</span>
                 {ad.country_code && <span>• {ad.country_code}</span>}
               </div>
             </div>
           </div>
-          <span
-            className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusBadge.cls}`}
-          >
-            {statusBadge.label}
-          </span>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusBadge.cls}`}
+            >
+              {statusBadge.label}
+            </span>
+            {ad.running_days !== null && ad.running_days !== undefined && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#0866FF]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0866FF] tabular-nums">
+                <Clock className="h-2.5 w-2.5" />
+                {ad.running_days} ngày
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Distribution Platforms vs CTA destination */}
@@ -175,35 +207,28 @@ export function AdCard({
           messageDestinationApp={ad.message_destination_app}
         />
 
-        {/* Text Preview */}
-        <div className="space-y-1">
-          {ad.title && (
-            <h3 className="line-clamp-1 text-sm font-semibold text-zinc-900">{ad.title}</h3>
-          )}
-          <p className="line-clamp-3 text-xs leading-relaxed text-zinc-600">
-            {ad.body || ad.description || "Không có nội dung văn bản đi kèm."}
-          </p>
-        </div>
-
         {/* Lazy Creative Viewer (Manual video playback only, no autoplay) */}
-        <div className="relative overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 aspect-video flex items-center justify-center">
-          {primaryMedia ? (
+        <div className="relative overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 aspect-[4/3] flex items-center justify-center">
+          {primaryMedia && safePrimaryUrl && !mediaLoadError ? (
             primaryMedia.type === "video" ? (
-              playingVideo && safeExternalHref(primaryMedia.url) ? (
+              playingVideo ? (
                 <video
-                  src={safeExternalHref(primaryMedia.url) ?? undefined}
+                  src={safePrimaryUrl}
                   controls
                   playsInline
                   preload="metadata"
+                  onError={() => setMediaLoadError(true)}
                   className="h-full w-full object-contain bg-black"
                 />
               ) : (
-                <div className="relative flex h-full w-full items-center justify-center">
-                  {primaryMedia.thumbnail_url && safeExternalHref(primaryMedia.thumbnail_url) ? (
+                <div className="relative flex h-full w-full items-center justify-center bg-zinc-900">
+                  {safeThumbUrl ? (
                     <img
-                      src={safeExternalHref(primaryMedia.thumbnail_url) ?? undefined}
+                      src={safeThumbUrl}
                       alt={ad.title || `Thumbnail ${ad.library_id}`}
                       loading="lazy"
+                      referrerPolicy="no-referrer"
+                      onError={() => setMediaLoadError(true)}
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -212,35 +237,61 @@ export function AdCard({
                   <button
                     type="button"
                     onClick={() => setPlayingVideo(true)}
-                    className="absolute flex items-center gap-1.5 rounded-full bg-zinc-950/85 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-950"
+                    className="absolute flex items-center gap-1.5 rounded-full bg-zinc-950/85 px-3.5 py-1.5 text-xs font-semibold text-white shadow hover:bg-[#0866FF]"
                   >
                     <Play className="h-3.5 w-3.5" />
                     Phát video
                   </button>
                 </div>
               )
-            ) : safeExternalHref(primaryMedia.url) ? (
+            ) : (
               <img
-                src={safeExternalHref(primaryMedia.url) ?? undefined}
+                src={safePrimaryUrl}
                 alt={ad.title || `Creative ${ad.library_id}`}
                 loading="lazy"
+                referrerPolicy="no-referrer"
+                onError={() => setMediaLoadError(true)}
                 className="h-full w-full object-cover"
               />
-            ) : (
-              <ImageIcon className="h-8 w-8 text-zinc-400" />
             )
+          ) : mediaLoadError ? (
+            <div className="flex flex-col items-center gap-1.5 px-4 text-center text-amber-700">
+              <AlertTriangle className="h-6 w-6" />
+              <span className="text-[11px] font-medium">
+                URL CDN đã hết hạn hoặc trình duyệt không tải được trực tiếp
+              </span>
+            </div>
           ) : (
             <div className="flex flex-col items-center gap-1 text-zinc-400">
               <ImageIcon className="h-7 w-7" />
-              <span className="text-[11px]">Không có media công khai</span>
+              <span className="text-[11px]">
+                {ad.creative_media_types.length > 0
+                  ? "Media chưa được phép hiển thị"
+                  : "Nguồn không cung cấp media"}
+              </span>
             </div>
           )}
 
           {ad.category && (
-            <span className="absolute left-2 top-2 rounded bg-white/90 px-2 py-0.5 text-[10px] font-medium text-zinc-800 border border-zinc-200">
+            <span className="absolute left-2 top-2 rounded bg-white/95 px-2 py-0.5 text-[10px] font-medium text-zinc-800 border border-zinc-200 shadow-xs">
               {ad.category}
             </span>
           )}
+          {ad.media.length > 1 && (
+            <span className="absolute right-2 top-2 rounded bg-zinc-950/75 px-2 py-0.5 text-[10px] font-medium text-white tabular-nums">
+              {ad.media.length} media
+            </span>
+          )}
+        </div>
+
+        {/* Text Preview */}
+        <div className="space-y-1">
+          {ad.title && (
+            <h3 className="line-clamp-1 text-sm font-semibold text-zinc-900">{ad.title}</h3>
+          )}
+          <p className="line-clamp-3 text-xs leading-relaxed text-zinc-600">
+            {ad.body || ad.description || "Không có nội dung văn bản đi kèm."}
+          </p>
         </div>
 
         {/* Observed & Estimated Metrics Summary */}
@@ -257,16 +308,18 @@ export function AdCard({
           </div>
           <div>
             <div className="text-[11px] text-zinc-500">Tiếp cận ước tính</div>
-            <div className="font-semibold text-green-700 tabular-nums truncate">
+            <div className="font-semibold text-emerald-700 tabular-nums truncate">
               {formatRangeDisplay(ad.estimated_reach_min, ad.estimated_reach_max)}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-zinc-500">Creative tương đồng</div>
-            <div className="font-semibold text-zinc-900 tabular-nums">
-              {ad.similar_creative_count !== null && ad.similar_creative_count !== undefined
-                ? formatNumeric(ad.similar_creative_count)
-                : "Chưa đủ dữ liệu"}
+            <div className="text-[11px] text-zinc-500">Creative trùng / tương đồng</div>
+            <div className="font-semibold text-zinc-900 tabular-nums truncate">
+              {ad.duplicate_count !== null && ad.duplicate_count !== undefined
+                ? `${formatNumeric(ad.duplicate_count)} trùng${ad.similar_creative_count ? ` • ${formatNumeric(ad.similar_creative_count)} tương đồng` : ""}`
+                : ad.similar_creative_count !== null && ad.similar_creative_count !== undefined
+                  ? formatNumeric(ad.similar_creative_count)
+                  : translateMissingReasons(dupReasons, "Chưa quét creative")}
             </div>
           </div>
           <div>
@@ -276,35 +329,42 @@ export function AdCard({
             <div className="font-semibold text-zinc-900 tabular-nums">
               {ad.running_days !== null && ad.running_days !== undefined
                 ? `${ad.running_days} ngày`
-                : "Chưa rõ ngày chạy"}
+                : "Chưa rõ ngày bắt đầu"}
             </div>
           </div>
         </div>
 
-        {/* Growth Signals */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 tabular-nums">
-          <span className="inline-flex items-center gap-1">
-            <Activity className="h-3.5 w-3.5 text-purple-600" />
-            Burst:{" "}
-            <strong className="text-zinc-900">
-              {ad.burst_index !== null && ad.burst_index !== undefined
-                ? ad.burst_index.toFixed(1)
-                : "N/A"}
-            </strong>
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-            Scaling:{" "}
-            <strong className="text-zinc-900">
-              {ad.scaling_score !== null && ad.scaling_score !== undefined
-                ? ad.scaling_score.toFixed(1)
-                : "N/A"}
-            </strong>
-          </span>
-          {ad.cta_text && (
-            <span className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-zinc-800">
-              {ad.cta_text}
+        {/* Growth Signals + Explicit Missing Reason Note */}
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 tabular-nums">
+            <span className="inline-flex items-center gap-1" title={growthNote ?? undefined}>
+              <Activity className="h-3.5 w-3.5 text-purple-600" />
+              Burst:{" "}
+              <strong className="text-zinc-900">
+                {ad.burst_index !== null && ad.burst_index !== undefined
+                  ? ad.burst_index.toFixed(1)
+                  : "Chưa đủ dữ liệu"}
+              </strong>
             </span>
+            <span className="inline-flex items-center gap-1" title={growthNote ?? undefined}>
+              <Sparkles className="h-3.5 w-3.5 text-[#0866FF]" />
+              Scaling:{" "}
+              <strong className="text-zinc-900">
+                {ad.scaling_score !== null && ad.scaling_score !== undefined
+                  ? ad.scaling_score.toFixed(1)
+                  : "Chưa đủ dữ liệu"}
+              </strong>
+            </span>
+            {ad.cta_text && (
+              <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-800">
+                {ad.cta_text}
+              </span>
+            )}
+          </div>
+          {(analyticsNote || growthNote) && (
+            <div className="truncate text-[10px] text-zinc-500" title={`${analyticsNote ?? ""} ${growthNote ?? ""}`}>
+              Lý do thiếu: {analyticsNote ?? growthNote}
+            </div>
           )}
         </div>
       </div>
@@ -371,7 +431,7 @@ export function AdCard({
 
           <Link
             href={`/ads/${encodeURIComponent(ad.library_id)}?platform=${encodeURIComponent(ad.platform)}`}
-            className="inline-flex items-center gap-1 rounded-md bg-zinc-950 px-2.5 py-1 text-xs font-medium text-white hover:bg-zinc-800"
+            className="inline-flex items-center gap-1 rounded-md bg-[#0866FF] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#0758d6]"
           >
             <BarChart3 className="h-3.5 w-3.5" />
             Phân tích quảng cáo
