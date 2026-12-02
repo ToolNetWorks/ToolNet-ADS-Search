@@ -46,6 +46,11 @@ from backend.app.services.analytics.fanpage.schemas import (
     FanpageSummary,
 )
 from backend.app.services.analytics.fanpage.service import FanpageAnalyzerService
+from backend.app.services.campaign.calibration import (
+    BenchmarkCalibrationRequest,
+    BenchmarkCalibrationResult,
+    calibrate_benchmarks_from_observations,
+)
 from backend.app.services.campaign.exceptions import (
     CampaignDraftAccessDeniedError,
     CampaignDraftConflictError,
@@ -61,6 +66,7 @@ from backend.app.services.campaign.export import (
 from backend.app.services.campaign.planner import calculate_budget_plan
 from backend.app.services.campaign.schemas import (
     AdGroupAllocationOverride,
+    BenchmarkSnapshotParameter,
     BudgetPlanGoalMetric,
     BudgetPlanRequest,
     BudgetPlanResult,
@@ -149,6 +155,162 @@ class CampaignBuilderService:
             reference_analytics=reference_analytics,
             reference_evidence=reference_evidence,
             retention_expires_at=retention_expires_at,
+        )
+
+    def calibrate_benchmarks(
+        self, request: BenchmarkCalibrationRequest
+    ) -> BenchmarkCalibrationResult:
+        """Calibrate weighted CPM/CTR/CPC/Frequency/CVR from owned campaign observations."""
+
+        return calibrate_benchmarks_from_observations(request)
+
+    def suggest_benchmarks(
+        self,
+        *,
+        context: MetricComparisonContext,
+        publisher_platform: str | None = None,
+    ) -> dict[str, BenchmarkSnapshotParameter]:
+        """Suggest verified benchmarks from active BenchmarkRegistry without inventing missing metrics."""
+
+        now = self._now()
+        resolved = self.benchmarks.suggest_active(
+            context=context, evaluated_at=now, publisher_platform=publisher_platform
+        )
+        scope = context.metric_scope
+        country = (
+            "EU"
+            if scope.geographic_scope == "region:EU"
+            else (
+                scope.geographic_scope.removeprefix("country:")
+                if scope.geographic_scope.startswith("country:")
+                else scope.geographic_scope
+            )
+        )
+        out: dict[str, BenchmarkSnapshotParameter] = {}
+        from decimal import Decimal
+
+        unit_map = {
+            "cpm": ("currency_per_1000_impressions", True),
+            "frequency": ("ratio", False),
+            "ctr": ("fraction", False),
+            "conversation_rate": ("fraction", False),
+            "cpc": ("currency_per_click", True),
+            "cost_per_conversation": ("currency_per_conversation", True),
+        }
+        for kind, (bm, reason) in resolved.items():
+            unit, is_money = unit_map[kind]
+            curr = context.currency if is_money else None
+            if bm is None:
+                out[kind] = BenchmarkSnapshotParameter(
+                    parameter_name=kind,  # type: ignore[arg-type]
+                    classification="UNAVAILABLE",
+                    unit=unit,
+                    currency=curr,
+                    country=country,
+                    industry=scope.industry,
+                    publisher_platform=publisher_platform or scope.platform,
+                    campaign_objective=scope.ad_objective,
+                    confidence_level="unavailable",
+                    note=reason,
+                )
+                continue
+            divisor = Decimal(100) if bm.rate_unit == "percent" else Decimal(1)
+            out[kind] = BenchmarkSnapshotParameter(
+                parameter_name=kind,  # type: ignore[arg-type]
+                classification=bm.data_source_type,
+                unit=unit,
+                currency=curr,
+                conservative_value=(bm.conservative_value / divisor).quantize(Decimal("0.000001")),
+                base_value=(bm.scenario_base / divisor).quantize(Decimal("0.000001")),
+                optimistic_value=(bm.optimistic_value / divisor).quantize(Decimal("0.000001")),
+                country=country,
+                industry=bm.industry or scope.industry,
+                publisher_platform=bm.publisher_platform or publisher_platform or scope.platform,
+                campaign_objective=bm.ad_objective or scope.ad_objective,
+                sample_size=bm.sample_size,
+                data_source=bm.source_reference,
+                confidence_level=bm.confidence_level or ("medium" if bm.verified else "low"),
+                observation_period_start=bm.observation_period_start,
+                observation_period_end=bm.observation_period_end,
+                last_updated=bm.last_updated,
+                version=bm.benchmark_version,
+                configuration_version=bm.configuration_version,
+                note=bm.methodology,
+            )
+        return out
+
+    def reproduce_plan_from_snapshot(self, plan: CampaignPlan) -> CampaignPlan:
+        """Reproduce saved calculation results strictly from stored benchmark_snapshot and inputs."""
+
+        now = self._now()
+        raw_prev = dict(plan.created_from_plan_input or {})
+        raw_manual = raw_prev.get("manual_assumptions")
+        manual = (
+            ManualSimulationAssumptions.model_validate(raw_manual)
+            if raw_manual is not None
+            else None
+        )
+        duration_days = plan.campaign_duration_days
+        has_budget = (
+            plan.target_results is not None
+            or plan.total_budget_input is not None
+            or plan.daily_budget_input is not None
+        )
+        snapshot = plan.benchmark_snapshot or plan.budget_plan.benchmark_snapshot
+        if not has_budget:
+            return plan
+        req = BudgetPlanRequest(
+            mode=plan.budget_mode,
+            objective=plan.objective,
+            target_metric=plan.target_metric,
+            target_results=plan.target_results,
+            total_budget=plan.total_budget_input,
+            daily_budget=plan.daily_budget_input,
+            budget_input_type=plan.budget_input_type,
+            currency=plan.currency,
+            measurement_context=plan.budget_plan.measurement_context,
+            publisher_platform=plan.publisher_platforms[0] if plan.publisher_platforms else None,
+            campaign_start_date=plan.start_date,
+            campaign_end_date=plan.end_date,
+            campaign_duration_days=duration_days,
+            manual_assumptions=manual,
+            assumption_strategy=raw_prev.get("assumption_strategy", "fallback"),
+            formula_version=plan.formula_version if plan.formula_version in {"campaign-planner-v1.0", "campaign-planner-v2.0"} else "campaign-planner-v2.0",  # type: ignore[arg-type]
+            benchmark_snapshot=snapshot or None,
+        )
+        recalculated = calculate_budget_plan(
+            req,
+            benchmarks=self.benchmarks,
+            evaluated_at=now,
+            reference_analytics=(
+                plan.budget_plan.analytics
+                if plan.budget_plan.has_verified_evidence
+                and not plan.source_redaction_applied
+                else None
+            ),
+            retention_expires_at=plan.source_refs.earliest_retention_expires_at,
+        )
+        template = build_campaign_template(
+            objective=plan.objective,
+            publisher_platforms=plan.publisher_platforms,
+            creative_format=plan.creative_format,
+            target_audience=plan.target_audience,
+            total_budget=recalculated.estimated_total_budget,
+            campaign_duration_days=duration_days,
+            currency=plan.currency,
+        )
+        return plan.model_copy(
+            update={
+                "total_budget": recalculated.estimated_total_budget,
+                "daily_budget": recalculated.estimated_daily_budget,
+                "budget_plan": recalculated,
+                "plan_status": recalculated.plan_status,
+                "missing_fields": recalculated.missing_fields,
+                "scenario_breakdown": recalculated.scenario_breakdown,
+                "benchmark_snapshot": recalculated.benchmark_snapshot,
+                "campaign_template": template,
+                "ad_group_templates": template.ad_group_templates,
+            }
         )
 
     def build_from_ad(
@@ -672,6 +834,32 @@ class CampaignBuilderService:
         ):
             creative_format = extracted.suggested_creative_format
 
+        platform_name = plan_input.platform
+        if (
+            "platform" not in plan_input.model_fields_set
+            and extracted is not None
+            and extracted.suggested_platform is not None
+        ):
+            platform_name = extracted.suggested_platform
+
+        publisher_platforms = plan_input.publisher_platforms
+        if (
+            "publisher_platforms" not in plan_input.model_fields_set
+            and extracted is not None
+            and extracted.suggested_publisher_platforms
+        ):
+            publisher_platforms = extracted.suggested_publisher_platforms
+
+        industry = plan_input.industry
+        if industry is None and extracted is not None and extracted.suggested_industry is not None:
+            industry = extracted.suggested_industry
+        if (
+            industry is None
+            and plan_input.product_input is not None
+            and plan_input.product_input.category is not None
+        ):
+            industry = plan_input.product_input.category
+
         duration_days = _resolve_duration_days(plan_input)
         ref_ctx = (
             extracted.reference_analytics.comparison_context
@@ -737,18 +925,20 @@ class CampaignBuilderService:
             source_provider=source_provider,
             metric_scope=MetricScope(
                 geographic_scope=geo_scope,
-                platform=plan_input.platform,
+                platform=platform_name,
                 media_type=media_for_scope,
                 period_start=m_start,
                 period_end=m_end,
-                industry=plan_input.industry,
+                industry=industry,
                 ad_objective=plan_input.ad_objective_label,
             ),
             currency=plan_input.currency,
         )
 
         has_budget_input = (
-            plan_input.target_results is not None or plan_input.total_budget is not None
+            plan_input.target_results is not None
+            or plan_input.total_budget is not None
+            or plan_input.daily_budget is not None
         )
         if has_budget_input:
             budget_req = BudgetPlanRequest(
@@ -757,13 +947,17 @@ class CampaignBuilderService:
                 target_metric=target_metric,
                 target_results=plan_input.target_results,
                 total_budget=plan_input.total_budget,
+                daily_budget=plan_input.daily_budget,
+                budget_input_type=plan_input.budget_input_type,
                 currency=plan_input.currency,
                 measurement_context=measurement_context,
+                publisher_platform=publisher_platforms[0] if publisher_platforms else None,
                 campaign_start_date=plan_input.start_date,
                 campaign_end_date=plan_input.end_date,
                 campaign_duration_days=duration_days,
                 manual_assumptions=plan_input.manual_assumptions,
                 assumption_strategy=plan_input.assumption_strategy,
+                formula_version=plan_input.formula_version,
             )
             budget_plan = calculate_budget_plan(
                 budget_req,
@@ -792,7 +986,7 @@ class CampaignBuilderService:
 
         template = build_campaign_template(
             objective=objective,
-            publisher_platforms=plan_input.publisher_platforms,
+            publisher_platforms=publisher_platforms,
             creative_format=creative_format,
             target_audience=plan_input.target_audience,
             total_budget=budget_plan.estimated_total_budget,
@@ -862,8 +1056,8 @@ class CampaignBuilderService:
             objective=objective,
             country_code=country_code,
             geographic_scope=geo_scope,
-            platform=plan_input.platform,
-            publisher_platforms=plan_input.publisher_platforms,
+            platform=platform_name,
+            publisher_platforms=publisher_platforms,
             currency=plan_input.currency,
             target_audience=plan_input.target_audience,
             creative_format=creative_format,
@@ -874,8 +1068,15 @@ class CampaignBuilderService:
             target_metric=target_metric,
             target_results=plan_input.target_results,
             total_budget_input=plan_input.total_budget,
+            daily_budget_input=plan_input.daily_budget,
+            budget_input_type=budget_plan.budget_input_type,
             total_budget=budget_plan.estimated_total_budget,
             daily_budget=budget_plan.estimated_daily_budget,
+            plan_status=budget_plan.plan_status,
+            missing_fields=budget_plan.missing_fields,
+            scenario_breakdown=budget_plan.scenario_breakdown,
+            benchmark_snapshot=budget_plan.benchmark_snapshot,
+            formula_version=budget_plan.formula_version,
             budget_plan=budget_plan,
             campaign_template=template,
             ad_group_templates=template.ad_group_templates,
@@ -1137,6 +1338,31 @@ class CampaignDraftService:
             return export_campaign_json(draft.plan, draft=draft, exported_at=now)
         return export_campaign_csv(draft.plan, draft=draft, exported_at=now)
 
+    async def reproduce_draft(
+        self,
+        *,
+        owner: CampaignOwnerContext,
+        draft_id: UUID,
+        check_db_revocation: bool = False,
+    ) -> CampaignDraft:
+        """Deterministically recompute a saved draft purely from its stored benchmark snapshot."""
+
+        existing = await self.get_draft(
+            owner=owner, draft_id=draft_id, check_db_revocation=check_db_revocation
+        )
+        reproduced = self.builder.reproduce_plan_from_snapshot(existing.plan)
+        return CampaignDraft(
+            draft_id=existing.draft_id,
+            tenant_id=existing.tenant_id,
+            owner_user_id=existing.owner_user_id,
+            version=existing.version,
+            status=existing.status,
+            plan=reproduced,
+            copied_from_draft_id=existing.copied_from_draft_id,
+            created_at=existing.created_at,
+            updated_at=existing.updated_at,
+        )
+
 
 def _resolve_duration_days(plan_input: CampaignPlanInput) -> int:
     if plan_input.start_date is not None and plan_input.end_date is not None:
@@ -1216,13 +1442,20 @@ def _apply_plan_update(
     target_results = (
         update.target_results
         if update.target_results is not None
-        else (None if update.budget_mode == "budget_to_results" else base_plan.target_results)
+        else (None if budget_mode == "budget_to_results" else base_plan.target_results)
     )
-    total_budget = (
-        update.total_budget
-        if update.total_budget is not None
-        else (None if update.budget_mode == "results_to_budget" else base_plan.total_budget_input)
-    )
+    if update.daily_budget is not None:
+        daily_budget = update.daily_budget
+        total_budget = None
+    elif update.total_budget is not None:
+        total_budget = update.total_budget
+        daily_budget = None
+    elif budget_mode == "results_to_budget":
+        total_budget = None
+        daily_budget = None
+    else:
+        total_budget = base_plan.total_budget_input
+        daily_budget = base_plan.daily_budget_input
 
     if update.geographic_scope is not None:
         geo_scope = update.geographic_scope
@@ -1272,12 +1505,19 @@ def _apply_plan_update(
         ),
         measurement_period_start=scope.period_start,
         measurement_period_end=scope.period_end,
-        industry=scope.industry,
-        ad_objective_label=scope.ad_objective,
+        industry=update.industry if update.industry is not None else scope.industry,
+        ad_objective_label=(
+            update.ad_objective_label
+            if update.ad_objective_label is not None
+            else scope.ad_objective
+        ),
         budget_mode=budget_mode,
         target_metric=update.target_metric or base_plan.target_metric,
         target_results=target_results,
         total_budget=total_budget,
+        daily_budget=daily_budget,
+        budget_input_type=("daily" if daily_budget is not None else "total"),
+        formula_version=base_plan.formula_version if base_plan.formula_version in {"campaign-planner-v1.0", "campaign-planner-v2.0"} else "campaign-planner-v2.0",  # type: ignore[arg-type]
         source_provider=base_plan.budget_plan.measurement_context.source_provider,
         manual_assumptions=manual_assumptions,
         assumption_strategy=(

@@ -2,6 +2,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AdminLoginPage from "@/app/login/page";
+import AdminBenchmarksPage from "@/app/benchmarks/page";
 import AdminPlansPage from "@/app/plans/page";
 import AdminPoliciesPage from "@/app/policies/page";
 import AdminUsersPage from "@/app/users/page";
@@ -13,6 +14,7 @@ const mockPush = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
+  usePathname: () => "/benchmarks",
 }));
 
 vi.mock("next/link", () => ({
@@ -254,6 +256,74 @@ describe("Admin Console Workflows & RBAC Guards", () => {
         can_export_campaign_plan: true,
         can_download_video: true,
       });
+    });
+  });
+
+  it("supports Benchmark V2 creation, inline edit, and audit history loading on AdminBenchmarksPage", async () => {
+    vi.spyOn(AdminAuthContext, "useAdminAuth").mockReturnValue({
+      loading: false,
+      admin: ADMIN_IDENTITY,
+      login: vi.fn(),
+      logout: vi.fn(),
+    });
+    const bmItem = {
+      benchmark_id: "bm-uuid-1111",
+      kind: "cpm" as const,
+      geographic_scope: "country:VN",
+      platform: "meta",
+      media_type: null,
+      currency: "VND",
+      industry: "ecommerce",
+      ad_objective: "messages",
+      publisher_platform: "facebook",
+      rate_unit: "fraction" as const,
+      lower_bound: "30000",
+      upper_bound: "55000",
+      base_value: "40000",
+      conservative_value: "55000",
+      effective_base_value: "40000",
+      optimistic_value: "30000",
+      valid_from: "2026-11-01T00:00:00Z",
+      valid_until: "2027-12-31T23:59:59Z",
+      source_reference: "admin:internal",
+      methodology: "Verified VN CPM",
+      benchmark_version: "bm-v2.0",
+      configuration_version: "cfg-v2.0",
+      verified: true,
+      is_revoked: false,
+      revoked_at: null,
+      revoked_reason: null,
+      data_source_type: "ADMIN_CONFIGURED" as const,
+      sample_size: 120,
+      confidence_level: "high" as const,
+      observation_period_start: "2026-11-01",
+      observation_period_end: "2026-11-30",
+      formula_version: "campaign-planner-v2.0",
+      updated_at: "2026-12-01T00:00:00Z",
+    };
+    vi.spyOn(adminApi, "listBenchmarks").mockResolvedValue([bmItem]);
+    vi.spyOn(adminApi, "listAuditLogs").mockResolvedValue([]);
+    const updateSpy = vi.spyOn(adminApi, "updateBenchmark").mockResolvedValueOnce({
+      benchmark: { ...bmItem, base_value: "42000", effective_base_value: "42000" },
+      estimates_invalidated: 2,
+      analytics_invalidated: 1,
+    });
+
+    render(<AdminBenchmarksPage />);
+    await waitFor(() => {
+      expect(screen.getByText(/Verified VN|ecommerce/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Sửa$/i }));
+    const baseInput = screen.getByLabelText(/Base \(Trung tâm\)/i);
+    fireEvent.change(baseInput, { target: { value: "42000" } });
+    fireEvent.click(screen.getByRole("button", { name: /Cập nhật Benchmark/i }));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        "bm-uuid-1111",
+        expect.objectContaining({ base_value: "42000" }),
+      );
     });
   });
 });

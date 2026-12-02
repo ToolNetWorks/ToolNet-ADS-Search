@@ -148,7 +148,7 @@ class AdAnalytics(BaseModel):
     updated_at: AwareDatetime | None = None
     expires_at: AwareDatetime | None = None
     benchmark_fingerprint: str | None = None
-    benchmark_configuration: tuple[dict[str, str | bool | None], ...] = ()
+    benchmark_configuration: tuple[dict[str, str | int | bool | None], ...] = ()
     limitations: tuple[str, ...] = (
         "Low/Base/High are model scenarios, not calibrated confidence intervals.",
         "Source midpoint and benchmark midpoint are explicit modelling assumptions when Base is not supplied.",

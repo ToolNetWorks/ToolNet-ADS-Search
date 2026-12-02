@@ -113,8 +113,21 @@ async def list_admin_benchmarks(
     actor: Annotated[AuthenticatedActor, Depends(require_admin_actor)],
     service: Annotated[AdminService, Depends(get_admin_service)],
     include_revoked: bool = True,
+    geographic_scope: str | None = Query(default=None, max_length=64),
+    industry: str | None = Query(default=None, max_length=120),
+    ad_objective: str | None = Query(default=None, max_length=120),
+    kind: str | None = Query(default=None, max_length=64),
+    platform: str | None = Query(default=None, max_length=32),
 ) -> tuple[BenchmarkSummary, ...]:
-    return await service.list_benchmarks(actor, include_revoked=include_revoked)
+    return await service.list_benchmarks(
+        actor,
+        include_revoked=include_revoked,
+        geographic_scope=geographic_scope,
+        industry=industry,
+        ad_objective=ad_objective,
+        kind=kind,
+        platform=platform,
+    )
 
 
 @router.post("/benchmarks", response_model=BenchmarkMutationResponse, status_code=status.HTTP_201_CREATED)
@@ -201,5 +214,9 @@ async def list_admin_audit_logs(
     actor: Annotated[AuthenticatedActor, Depends(require_admin_actor)],
     service: Annotated[AdminService, Depends(get_admin_service)],
     limit: int = Query(default=100, ge=1, le=500),
+    target_type: str | None = Query(default=None, max_length=64),
+    target_id: str | None = Query(default=None, max_length=128),
 ) -> tuple[AdminAuditLogEntry, ...]:
-    return await service.list_audit_logs(actor, limit=limit)
+    return await service.list_audit_logs(
+        actor, limit=limit, target_type=target_type, target_id=target_id
+    )

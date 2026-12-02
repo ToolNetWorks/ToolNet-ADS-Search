@@ -3,7 +3,11 @@ import type {
   AdvertisementHistory,
   ApiErrorPayload,
   AuthResponse,
+  BenchmarkCalibrationResult,
+  BenchmarkSuggestionResponse,
+  BudgetPlanResult,
   CampaignDraft,
+  CampaignPlan,
   CheckoutOrderResponse,
   DomainAnalysisResult,
   FanpageAnalysisResult,
@@ -15,6 +19,7 @@ import type {
   LocalSearchAd,
   LocalSearchQueryInput,
   MediaDownloadResolution,
+  OwnedCampaignObservationInput,
   RelatedAdsPage,
   SearchHistoryPage,
   SessionSummary,
@@ -415,11 +420,51 @@ export const customerApi = {
 
   listCampaignDrafts: () => apiRequest<CampaignDraft[]>("/campaigns/drafts"),
 
+  getCampaignDraft: (draftId: string) =>
+    apiRequest<CampaignDraft>(`/campaigns/drafts/${draftId}`),
+
+  planBudget: (payload: Record<string, unknown>) =>
+    apiRequest<BudgetPlanResult>("/campaigns/plan/budget", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  suggestBenchmarks: (payload: {
+    country_code?: string | null;
+    geographic_scope?: string | null;
+    platform?: string;
+    publisher_platform?: string | null;
+    industry?: string | null;
+    objective?: "reach" | "traffic" | "messages";
+    currency?: string;
+    creative_format?: "image" | "video" | "carousel" | "mixed";
+  }) =>
+    apiRequest<BenchmarkSuggestionResponse>("/campaigns/benchmarks/suggest", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  calibrateBenchmarks: (payload: {
+    currency: string;
+    observations: OwnedCampaignObservationInput[];
+    reported_unique_reach?: number | null;
+    reach_scope_consistent?: boolean;
+    country?: string | null;
+    industry?: string | null;
+    publisher_platform?: string | null;
+    objective?: "reach" | "traffic" | "messages" | null;
+    ownership_confirmed?: boolean;
+  }) =>
+    apiRequest<BenchmarkCalibrationResult>("/campaigns/benchmarks/calibrate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   buildPlanFromProduct: (payload: {
     product_input: Record<string, unknown>;
     plan_input: Record<string, unknown>;
   }) =>
-    apiRequest<CampaignDraft["plan"]>("/campaigns/plan/from-product", {
+    apiRequest<CampaignPlan>("/campaigns/plan/from-product", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -430,15 +475,36 @@ export const customerApi = {
     advertisement_id?: string | null;
     plan_input: Record<string, unknown>;
   }) =>
-    apiRequest<CampaignDraft["plan"]>("/campaigns/plan/from-ad", {
+    apiRequest<CampaignPlan>("/campaigns/plan/from-ad", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
-  createCampaignDraft: (plan: CampaignDraft["plan"]) =>
+  createCampaignDraft: (plan: CampaignPlan) =>
     apiRequest<CampaignDraft>("/campaigns/drafts", {
       method: "POST",
       body: JSON.stringify({ plan, status: "draft" }),
+    }),
+
+  updateCampaignDraft: (
+    draftId: string,
+    expectedVersion: number,
+    update: Record<string, unknown>,
+  ) =>
+    apiRequest<CampaignDraft>(`/campaigns/drafts/${draftId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ expected_version: expectedVersion, update }),
+    }),
+
+  duplicateCampaignDraft: (draftId: string, newPlanName?: string) =>
+    apiRequest<CampaignDraft>(`/campaigns/drafts/${draftId}/duplicate`, {
+      method: "POST",
+      body: JSON.stringify({ new_plan_name: newPlanName || null }),
+    }),
+
+  reproduceCampaignDraft: (draftId: string) =>
+    apiRequest<CampaignDraft>(`/campaigns/drafts/${draftId}/reproduce`, {
+      method: "POST",
     }),
 
   deleteCampaignDraft: (draftId: string) =>

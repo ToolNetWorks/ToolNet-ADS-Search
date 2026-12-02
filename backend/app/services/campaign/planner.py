@@ -33,24 +33,21 @@ from backend.app.services.analytics.estimation.arithmetic import (
     combine,
     unavailable,
 )
+from backend.app.services.campaign.engine_v2 import (
+    ParamName,
+    compute_v2_budget_outputs,
+)
 from backend.app.services.campaign.exceptions import CampaignBudgetError
 from backend.app.services.campaign.schemas import (
     CAMPAIGN_PLAN_FORMULA_VERSION,
     AssumptionSourceKind,
+    BenchmarkIntelligenceClassification,
+    BenchmarkSnapshotParameter,
     BudgetPlanRequest,
     BudgetPlanResult,
+    ConfidenceLevel,
     ParameterProvenance,
 )
-
-ParamName = Literal[
-    "cpm",
-    "frequency",
-    "ctr",
-    "conversation_rate",
-    "cost_per_reach",
-    "cpc",
-    "cost_per_conversation",
-]
 
 _PARAM_UNITS: dict[ParamName, tuple[str, bool]] = {
     "cpm": ("currency_per_1000_impressions", True),
@@ -124,23 +121,48 @@ def calculate_budget_plan(
     provenance_map: dict[ParamName, ParameterProvenance] = {}
     resolved_params: dict[ParamName, AnalyticsMetric] = {}
     resolved_benchmarks: list[MetricBenchmark] = []
+    snapshot_items: list[BenchmarkSnapshotParameter] = []
 
-    for param_name in _PARAM_UNITS:
-        prov, metric, bm = _resolve_parameter(
-            param_name=param_name,
-            request=request,
-            base_analytics=base_analytics,
-            benchmarks=benchmarks,
-            now=now,
-        )
-        provenance_map[param_name] = prov
-        resolved_params[param_name] = metric
-        if bm is not None and prov.source_kind == "VERIFIED_BENCHMARK":
-            resolved_benchmarks.append(bm)
-        if prov.source_kind == "USER_ASSUMPTION":
-            assumptions.append(
-                f"{param_name} uses caller-supplied USER_ASSUMPTION (not saved as a verified benchmark)."
+    if request.benchmark_snapshot:
+        by_name = {item.parameter_name: item for item in request.benchmark_snapshot}
+        for param_name in _PARAM_UNITS:
+            snap = by_name.get(param_name)
+            prov, metric = _provenance_from_snapshot(param_name, snap, request=request)
+            provenance_map[param_name] = prov
+            resolved_params[param_name] = metric
+            if snap is not None:
+                snapshot_items.append(snap)
+            if prov.source_kind == "USER_ASSUMPTION":
+                assumptions.append(
+                    f"{param_name} uses caller-supplied USER_ASSUMPTION (replayed from snapshot)."
+                )
+    else:
+        for param_name in _PARAM_UNITS:
+            prov, metric, bm = _resolve_parameter(
+                param_name=param_name,
+                request=request,
+                base_analytics=base_analytics,
+                benchmarks=benchmarks,
+                now=now,
             )
+            provenance_map[param_name] = prov
+            resolved_params[param_name] = metric
+            if bm is not None and prov.source_kind == "VERIFIED_BENCHMARK":
+                resolved_benchmarks.append(bm)
+            snapshot_items.append(
+                _build_snapshot_param(
+                    param_name=param_name,
+                    prov=prov,
+                    metric=metric,
+                    bm=bm,
+                    request=request,
+                    updated_at=now,
+                )
+            )
+            if prov.source_kind == "USER_ASSUMPTION":
+                assumptions.append(
+                    f"{param_name} uses caller-supplied USER_ASSUMPTION (not saved as a verified benchmark)."
+                )
 
     if request.manual_assumptions is not None and request.manual_assumptions.note:
         assumptions.append(f"User simulation note: {request.manual_assumptions.note}")
@@ -164,158 +186,233 @@ def calculate_budget_plan(
         methodology="Inclusive planned campaign duration days.",
     )
 
-    if request.mode == "results_to_budget":
-        spend, impressions, reach, clicks, conversations, expected_results = _plan_results_to_budget(
-            request=request,
-            now=now,
-            compatible_analytics=compatible_analytics,
-            provenance_map=provenance_map,
-            cpm_in=cpm_in,
-            freq_in=freq_in,
-            ctr_in=ctr_in,
-            conv_in=conv_in,
-            cpr_in=cpr_in,
-            cpc_in=cpc_in,
-            cpconv_in=cpconv_in,
+    scenario_breakdown = None
+    missing_fields: tuple[str, ...] = ()
+    plan_status: Literal["AVAILABLE", "PARTIAL", "INSUFFICIENT_DATA"] = "INSUFFICIENT_DATA"
+
+    if request.formula_version == "campaign-planner-v1.0":
+        legacy_total = request.resolved_total_budget_input
+        legacy_req = (
+            request.model_copy(update={"total_budget": legacy_total, "daily_budget": None})
+            if request.mode == "budget_to_results" and legacy_total is not None
+            else request
+        )
+        if legacy_req.mode == "results_to_budget":
+            spend, impressions, reach, clicks, conversations, expected_results = _plan_results_to_budget(
+                request=legacy_req,
+                now=now,
+                compatible_analytics=compatible_analytics,
+                provenance_map=provenance_map,
+                cpm_in=cpm_in,
+                freq_in=freq_in,
+                ctr_in=ctr_in,
+                conv_in=conv_in,
+                cpr_in=cpr_in,
+                cpc_in=cpc_in,
+                cpconv_in=cpconv_in,
+            )
+        else:
+            spend, impressions, reach, clicks, conversations, expected_results = _plan_budget_to_results(
+                request=legacy_req,
+                provenance_map=provenance_map,
+                cpm_in=cpm_in,
+                freq_in=freq_in,
+                ctr_in=ctr_in,
+                conv_in=conv_in,
+                cpr_in=cpr_in,
+                cpc_in=cpc_in,
+                cpconv_in=cpconv_in,
+            )
+
+        if spend.status == "AVAILABLE":
+            spend = spend.model_copy(update={"classification": "SIMULATED_BUDGET"})
+
+        if eu_scope_mismatch:
+            spend = _append_reason_if_unavailable(spend, "eu_reach_scope_mismatch")
+            reach = _append_reason_if_unavailable(reach, "eu_reach_scope_mismatch")
+            expected_results = _append_reason_if_unavailable(
+                expected_results, "eu_reach_scope_mismatch"
+            )
+
+        daily_spend = combine(
+            spend,
+            days_metric,
+            operation="divide",
+            unit="currency_per_day",
+            currency=request.currency,
+            methodology="Average Daily Budget = Total Planned Budget / Campaign Duration Days; Meta daily spend fluctuates.",
+        )
+        if daily_spend.status == "AVAILABLE":
+            daily_spend = daily_spend.model_copy(
+                update={"classification": "SIMULATED_BUDGET"}
+            )
+
+        out_cpm = _choose(
+            cpm_in,
+            combine(
+                spend,
+                impressions,
+                operation="divide",
+                scale=Decimal(1000),
+                unit="currency_per_1000_impressions",
+                currency=request.currency,
+                methodology="CPM = Spend / Impressions × 1000.",
+            ),
+        )
+        out_freq = _choose(
+            freq_in,
+            combine(
+                impressions,
+                reach,
+                operation="divide",
+                unit="ratio",
+                methodology="Frequency = Impressions / Reach.",
+            ),
+        )
+        out_ctr = _choose(
+            ctr_in,
+            combine(
+                clicks,
+                impressions,
+                operation="divide",
+                unit="fraction",
+                methodology="CTR = Clicks / Impressions.",
+            ),
+        )
+        out_conv = _choose(
+            conv_in,
+            combine(
+                conversations,
+                reach,
+                operation="divide",
+                unit="fraction",
+                methodology="Conversation Conversion Rate = Conversations / Reach.",
+            ),
+        )
+        out_cpr = _choose(
+            combine(
+                spend,
+                reach,
+                operation="divide",
+                unit="currency_per_person",
+                currency=request.currency,
+                methodology="Cost Per Reach = Spend / Reach.",
+            ),
+            cpr_in,
+        )
+        thousand = available(
+            Decimal(1000),
+            Decimal(1000),
+            Decimal(1000),
+            unit="scale",
+            references=("constant_1000",),
+            methodology="Scale factor 1,000 reached people.",
+        )
+        out_cp1k_reach = _choose(
+            combine(
+                spend,
+                reach,
+                operation="divide",
+                scale=Decimal(1000),
+                unit="currency_per_1000_people",
+                currency=request.currency,
+                methodology="Cost Per 1,000 Reach = Spend / Reach × 1000.",
+            ),
+            combine(
+                out_cpr,
+                thousand,
+                operation="multiply",
+                unit="currency_per_1000_people",
+                currency=request.currency,
+                methodology="Cost Per 1,000 Reach = Cost Per Reach × 1000.",
+            ),
+        )
+        out_cpc = _choose(
+            combine(
+                spend,
+                clicks,
+                operation="divide",
+                unit="currency_per_click",
+                currency=request.currency,
+                methodology="CPC = Spend / Clicks.",
+            ),
+            cpc_in,
+        )
+        out_cpconv = _choose(
+            combine(
+                spend,
+                conversations,
+                operation="divide",
+                unit="currency_per_conversation",
+                currency=request.currency,
+                methodology="Cost Per Conversation = Spend / Conversations.",
+            ),
+            cpconv_in,
+        )
+        core_labels: tuple[tuple[ParamName, str], ...] = (
+            ("cpm", "cpm"),
+            ("frequency", "frequency"),
+            ("ctr", "ctr"),
+            ("conversation_rate", "cvr"),
+        )
+        if spend.status == "AVAILABLE" and expected_results.status == "AVAILABLE":
+            plan_status = "AVAILABLE" if all(resolved_params[pkey].status == "AVAILABLE" for pkey, _ in core_labels) else "PARTIAL"
+        missing_fields = tuple(
+            label
+            for pkey, label in core_labels
+            if resolved_params[pkey].status != "AVAILABLE"
         )
     else:
-        spend, impressions, reach, clicks, conversations, expected_results = _plan_budget_to_results(
+        direct_projected: AnalyticsMetric | None = None
+        if (
+            request.mode == "results_to_budget"
+            and request.target_metric in {"reach", "clicks", "conversations"}
+            and request.target_results is not None
+            and compatible_analytics is not None
+            and not _user_overrode_cost_path(request, provenance_map)
+        ):
+            proj = project_budget(
+                compatible_analytics,
+                target=BudgetTarget(
+                    metric=cast(Literal["reach", "clicks", "conversations"], request.target_metric),
+                    amount=Decimal(request.target_results),
+                ),
+                evaluated_at=now,
+            )
+            if proj.projected_budget.status == "AVAILABLE":
+                direct_projected = proj.projected_budget
+
+        v2 = compute_v2_budget_outputs(
             request=request,
+            resolved_params=resolved_params,
             provenance_map=provenance_map,
-            cpm_in=cpm_in,
-            freq_in=freq_in,
-            ctr_in=ctr_in,
-            conv_in=conv_in,
-            cpr_in=cpr_in,
-            cpc_in=cpc_in,
-            cpconv_in=cpconv_in,
+            direct_projected=direct_projected,
         )
+        spend = v2.spend
+        daily_spend = v2.daily_spend
+        impressions = v2.impressions
+        reach = v2.reach
+        out_freq = v2.frequency
+        out_ctr = v2.ctr
+        clicks = v2.clicks
+        out_conv = v2.cvr
+        conversations = v2.conversations
+        out_cpm = v2.cpm
+        out_cpc = v2.cpc
+        out_cpr = v2.cost_per_reach
+        out_cp1k_reach = v2.cost_per_1000_reach
+        out_cpconv = v2.cost_per_conversation
+        expected_results = v2.expected_results
+        scenario_breakdown = v2.scenario_breakdown
+        plan_status = v2.plan_status
+        missing_fields = v2.missing_fields
 
-    if spend.status == "AVAILABLE":
-        spend = spend.model_copy(update={"classification": "SIMULATED_BUDGET"})
-
-    if eu_scope_mismatch:
-        spend = _append_reason_if_unavailable(spend, "eu_reach_scope_mismatch")
-        reach = _append_reason_if_unavailable(reach, "eu_reach_scope_mismatch")
-        expected_results = _append_reason_if_unavailable(
-            expected_results, "eu_reach_scope_mismatch"
-        )
-
-    daily_spend = combine(
-        spend,
-        days_metric,
-        operation="divide",
-        unit="currency_per_day",
-        currency=request.currency,
-        methodology="Average Daily Budget = Total Planned Budget / Campaign Duration Days; Meta daily spend fluctuates.",
-    )
-    if daily_spend.status == "AVAILABLE":
-        daily_spend = daily_spend.model_copy(
-            update={"classification": "SIMULATED_BUDGET"}
-        )
-
-    out_cpm = _choose(
-        cpm_in,
-        combine(
-            spend,
-            impressions,
-            operation="divide",
-            scale=Decimal(1000),
-            unit="currency_per_1000_impressions",
-            currency=request.currency,
-            methodology="CPM = Spend / Impressions × 1000.",
-        ),
-    )
-    out_freq = _choose(
-        freq_in,
-        combine(
-            impressions,
-            reach,
-            operation="divide",
-            unit="ratio",
-            methodology="Frequency = Impressions / Reach.",
-        ),
-    )
-    out_ctr = _choose(
-        ctr_in,
-        combine(
-            clicks,
-            impressions,
-            operation="divide",
-            unit="fraction",
-            methodology="CTR = Clicks / Impressions.",
-        ),
-    )
-    out_conv = _choose(
-        conv_in,
-        combine(
-            conversations,
-            reach,
-            operation="divide",
-            unit="fraction",
-            methodology="Conversation Conversion Rate = Conversations / Reach.",
-        ),
-    )
-    out_cpr = _choose(
-        combine(
-            spend,
-            reach,
-            operation="divide",
-            unit="currency_per_person",
-            currency=request.currency,
-            methodology="Cost Per Reach = Spend / Reach.",
-        ),
-        cpr_in,
-    )
-    thousand = available(
-        Decimal(1000),
-        Decimal(1000),
-        Decimal(1000),
-        unit="scale",
-        references=("constant_1000",),
-        methodology="Scale factor 1,000 reached people.",
-    )
-    out_cp1k_reach = _choose(
-        combine(
-            spend,
-            reach,
-            operation="divide",
-            scale=Decimal(1000),
-            unit="currency_per_1000_people",
-            currency=request.currency,
-            methodology="Cost Per 1,000 Reach = Spend / Reach × 1000.",
-        ),
-        combine(
-            out_cpr,
-            thousand,
-            operation="multiply",
-            unit="currency_per_1000_people",
-            currency=request.currency,
-            methodology="Cost Per 1,000 Reach = Cost Per Reach × 1000.",
-        ),
-    )
-    out_cpc = _choose(
-        combine(
-            spend,
-            clicks,
-            operation="divide",
-            unit="currency_per_click",
-            currency=request.currency,
-            methodology="CPC = Spend / Clicks.",
-        ),
-        cpc_in,
-    )
-    out_cpconv = _choose(
-        combine(
-            spend,
-            conversations,
-            operation="divide",
-            unit="currency_per_conversation",
-            currency=request.currency,
-            methodology="Cost Per Conversation = Spend / Conversations.",
-        ),
-        cpconv_in,
-    )
+        if eu_scope_mismatch:
+            spend = _append_reason_if_unavailable(spend, "eu_reach_scope_mismatch")
+            reach = _append_reason_if_unavailable(reach, "eu_reach_scope_mismatch")
+            expected_results = _append_reason_if_unavailable(
+                expected_results, "eu_reach_scope_mismatch"
+            )
 
     budget_target: BudgetTarget | None = None
     if (
@@ -390,14 +487,17 @@ def calculate_budget_plan(
     )
 
     provenances = tuple(provenance_map[name] for name in _PARAM_UNITS)
+    snapshot_tuple = tuple(snapshot_items)
     benchmark_versions = tuple(
         sorted(
             {
-                f"{bm.kind}:{bm.benchmark_version}/{bm.configuration_version}"
-                for bm in resolved_benchmarks
+                f"{item.parameter_name}:{item.version}/{item.configuration_version}"
+                for item in snapshot_tuple
+                if item.version and item.configuration_version
             }
         )
     )
+    overall_confidence = _resolve_overall_confidence(plan_status=plan_status, snapshots=snapshot_tuple)
     return BudgetPlanResult(
         mode=request.mode,
         objective=request.objective,
@@ -419,10 +519,180 @@ def calculate_budget_plan(
         has_verified_evidence=any(
             p.source_kind == "VERIFIED_EVIDENCE" for p in provenances
         ),
+        formula_version=request.formula_version,
+        plan_status=plan_status,
+        missing_fields=missing_fields,
+        budget_input_type=request.resolved_budget_input_type,
+        input_daily_budget=request.daily_budget,
+        scenario_breakdown=scenario_breakdown,
+        benchmark_snapshot=snapshot_tuple,
+        confidence_level=overall_confidence,
         benchmark_fingerprint=benchmarks.fingerprint,
         benchmark_versions=benchmark_versions,
         assumptions=tuple(dict.fromkeys(assumptions)),
         data_limitations=tuple(dict.fromkeys(limitations)),
+    )
+
+
+def _confidence_rank(level: ConfidenceLevel) -> int:
+    return {"unavailable": 0, "low": 1, "medium": 2, "high": 3}[level]
+
+
+def _resolve_overall_confidence(
+    *,
+    plan_status: Literal["AVAILABLE", "PARTIAL", "INSUFFICIENT_DATA"],
+    snapshots: tuple[BenchmarkSnapshotParameter, ...],
+) -> ConfidenceLevel:
+    if plan_status == "INSUFFICIENT_DATA":
+        return "unavailable"
+    active = [s.confidence_level for s in snapshots if s.classification != "UNAVAILABLE"]
+    if not active:
+        return "unavailable"
+    return min(active, key=_confidence_rank)
+
+
+def _build_snapshot_param(
+    *,
+    param_name: ParamName,
+    prov: ParameterProvenance,
+    metric: AnalyticsMetric,
+    bm: MetricBenchmark | None,
+    request: BudgetPlanRequest,
+    updated_at: datetime,
+) -> BenchmarkSnapshotParameter:
+    unit, is_money = _PARAM_UNITS[param_name]
+    currency = request.currency if is_money else None
+    scope = request.measurement_context.metric_scope
+    country = (
+        "EU"
+        if scope.geographic_scope == "region:EU"
+        else (scope.geographic_scope.removeprefix("country:") if scope.geographic_scope.startswith("country:") else scope.geographic_scope)
+    )
+    if metric.status != "AVAILABLE" or metric.scenarios is None:
+        return BenchmarkSnapshotParameter(
+            parameter_name=param_name,
+            classification="UNAVAILABLE",
+            unit=unit,
+            currency=currency,
+            country=country,
+            industry=scope.industry,
+            publisher_platform=request.publisher_platform or scope.platform,
+            campaign_objective=scope.ad_objective or request.objective,
+            confidence_level="unavailable",
+            note=prov.note,
+        )
+
+    is_rate = param_name in {"ctr", "conversation_rate"}
+    cons_val = metric.scenarios.low if is_rate else metric.scenarios.high
+    opt_val = metric.scenarios.high if is_rate else metric.scenarios.low
+
+    data_source: str | None
+    if prov.source_kind == "USER_ASSUMPTION":
+        classification: BenchmarkIntelligenceClassification = "USER_PROVIDED"
+        conf: ConfidenceLevel = "low"
+        data_source = prov.reference or "user_manual_input"
+    elif prov.source_kind == "VERIFIED_BENCHMARK" and bm is not None:
+        classification = bm.data_source_type
+        conf = bm.confidence_level or ("medium" if bm.verified else "low")
+        data_source = bm.source_reference
+    elif metric.classification == "SOURCE_REPORTED":
+        classification = "OBSERVED"
+        conf = "high"
+        data_source = prov.reference
+    else:
+        classification = "ESTIMATED"
+        conf = "medium"
+        data_source = prov.reference
+
+    return BenchmarkSnapshotParameter(
+        parameter_name=param_name,
+        classification=classification,
+        unit=unit,
+        currency=currency,
+        conservative_value=cons_val,
+        base_value=metric.scenarios.base,
+        optimistic_value=opt_val,
+        country=country,
+        industry=(bm.industry if bm is not None and bm.industry is not None else scope.industry),
+        publisher_platform=(bm.publisher_platform if bm is not None and bm.publisher_platform is not None else (request.publisher_platform or scope.platform)),
+        campaign_objective=(bm.ad_objective if bm is not None and bm.ad_objective is not None else (scope.ad_objective or request.objective)),
+        sample_size=bm.sample_size if bm is not None else None,
+        data_source=data_source,
+        confidence_level=conf,
+        observation_period_start=bm.observation_period_start if bm is not None else scope.period_start,
+        observation_period_end=bm.observation_period_end if bm is not None else scope.period_end,
+        last_updated=(bm.last_updated if bm is not None and bm.last_updated is not None else updated_at),
+        version=prov.benchmark_version or (bm.benchmark_version if bm is not None else None),
+        configuration_version=prov.configuration_version or (bm.configuration_version if bm is not None else None),
+        note=prov.note,
+    )
+
+
+def _provenance_from_snapshot(
+    param_name: ParamName,
+    snap: BenchmarkSnapshotParameter | None,
+    *,
+    request: BudgetPlanRequest,
+) -> tuple[ParameterProvenance, AnalyticsMetric]:
+    unit, is_money = _PARAM_UNITS[param_name]
+    currency = request.currency if is_money else None
+    if (
+        snap is None
+        or snap.classification == "UNAVAILABLE"
+        or snap.conservative_value is None
+        or snap.base_value is None
+        or snap.optimistic_value is None
+    ):
+        metric = unavailable((snap.note if snap and snap.note else f"missing_snapshot_{param_name}"), unit=unit, currency=currency)
+        return (
+            ParameterProvenance(
+                parameter_name=param_name,
+                source_kind="UNAVAILABLE",
+                metric=metric,
+                is_user_assumption=False,
+                note=snap.note if snap else "snapshot_missing",
+            ),
+            metric,
+        )
+
+    low = min(snap.conservative_value, snap.base_value, snap.optimistic_value)
+    high = max(snap.conservative_value, snap.base_value, snap.optimistic_value)
+    mid = min(high, max(low, snap.base_value))
+    if snap.classification == "USER_PROVIDED":
+        kind: AssumptionSourceKind = "USER_ASSUMPTION"
+        cls_name: Literal["SOURCE_REPORTED", "SOURCE_ESTIMATED", "TOOLNET_ESTIMATED"] = "TOOLNET_ESTIMATED"
+    elif snap.classification == "OBSERVED" and snap.version is None:
+        kind = "VERIFIED_EVIDENCE"
+        cls_name = "SOURCE_REPORTED"
+    elif snap.classification == "ESTIMATED" and snap.version is None:
+        kind = "VERIFIED_EVIDENCE"
+        cls_name = "SOURCE_ESTIMATED"
+    else:
+        kind = "VERIFIED_BENCHMARK"
+        cls_name = "TOOLNET_ESTIMATED"
+
+    metric = available(
+        low,
+        mid,
+        high,
+        unit=unit,
+        currency=currency,
+        classification=cls_name,
+        references=(snap.data_source or f"snapshot:{param_name}",),
+        methodology=f"Replayed from stored {snap.classification} benchmark snapshot ({snap.version or 'snapshot'}).",
+    )
+    return (
+        ParameterProvenance(
+            parameter_name=param_name,
+            source_kind=kind,
+            metric=metric,
+            is_user_assumption=(kind == "USER_ASSUMPTION"),
+            reference=snap.data_source,
+            benchmark_version=snap.version,
+            configuration_version=snap.configuration_version,
+            note=snap.note,
+        ),
+        metric,
     )
 
 
@@ -523,8 +793,11 @@ def _resolve_parameter(
     )
     resolved_bm: MetricBenchmark | None = None
     if param_name != "cost_per_reach":
-        resolved_bm, _ = benchmarks.resolve(
-            kind=bm_kind, context=request.measurement_context, calculated_at=now
+        resolved_bm, _ = benchmarks.resolve_for_planner(
+            kind=bm_kind,
+            context=request.measurement_context,
+            evaluated_at=now,
+            publisher_platform=request.publisher_platform,
         )
 
     verified_kind = _classify_verified_metric(
@@ -566,8 +839,11 @@ def _resolve_parameter(
         and verified_metric.reason_codes == ("incomplete_measurement_period",)
         and not base_analytics.source_metrics
     ):
-        _, bm_reason = benchmarks.resolve(
-            kind=bm_kind, context=request.measurement_context, calculated_at=now
+        _, bm_reason = benchmarks.resolve_for_planner(
+            kind=bm_kind,
+            context=request.measurement_context,
+            evaluated_at=now,
+            publisher_platform=request.publisher_platform,
         )
         verified_metric = unavailable(bm_reason, unit=unit, currency=currency)
 
@@ -1068,9 +1344,12 @@ def _user_overrode_cost_path(
     request: BudgetPlanRequest,
     provenance_map: dict[ParamName, ParameterProvenance],
 ) -> bool:
-    if request.assumption_strategy != "override":
-        return False
-    return any(prov.source_kind == "USER_ASSUMPTION" for prov in provenance_map.values())
+    if request.manual_assumptions is not None:
+        return (
+            request.assumption_strategy == "override"
+            and any(prov.source_kind == "USER_ASSUMPTION" for prov in provenance_map.values())
+        )
+    return False
 
 
 def _choose(primary: AnalyticsMetric, fallback: AnalyticsMetric) -> AnalyticsMetric:

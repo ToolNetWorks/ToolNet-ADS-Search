@@ -36,6 +36,15 @@ export interface SubscriptionPlanSummary {
   fair_use_rpm: number;
 }
 
+export type BenchmarkDataSourceType =
+  | "OBSERVED"
+  | "USER_PROVIDED"
+  | "ADMIN_CONFIGURED"
+  | "ESTIMATED"
+  | "UNAVAILABLE";
+
+export type BenchmarkConfidenceLevel = "high" | "medium" | "low" | "unavailable";
+
 export interface BenchmarkSummary {
   benchmark_id: string;
   kind: "cpm" | "frequency" | "ctr" | "conversation_rate" | "cpc" | "cost_per_conversation";
@@ -45,10 +54,14 @@ export interface BenchmarkSummary {
   currency: string | null;
   industry: string | null;
   ad_objective: string | null;
+  publisher_platform: string | null;
   rate_unit: "fraction" | "percent";
   lower_bound: string | number;
   upper_bound: string | number;
   base_value: string | number | null;
+  conservative_value: string | number | null;
+  effective_base_value: string | number | null;
+  optimistic_value: string | number | null;
   valid_from: string;
   valid_until: string;
   source_reference: string;
@@ -59,6 +72,12 @@ export interface BenchmarkSummary {
   is_revoked: boolean;
   revoked_at: string | null;
   revoked_reason: string | null;
+  data_source_type: BenchmarkDataSourceType;
+  sample_size: number | null;
+  confidence_level: BenchmarkConfidenceLevel | null;
+  observation_period_start: string | null;
+  observation_period_end: string | null;
+  formula_version: string;
   updated_at: string;
 }
 

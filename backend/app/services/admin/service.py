@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
 from uuid import UUID
@@ -22,6 +22,10 @@ from backend.app.repositories.admin import (
 )
 from backend.app.repositories.subscriptions import PostgresMediaDownloadLedger
 from backend.app.schemas.auth import AuthenticatedActor
+from backend.app.services.admin.benchmark_meta import (
+    encode_benchmark_metadata,
+    parse_benchmark_metadata,
+)
 from backend.app.services.admin.exceptions import (
     AdminBenchmarkNotFoundError,
     AdminBenchmarkValidationError,
@@ -45,7 +49,11 @@ from backend.app.services.admin.schemas import (
     BenchmarkUpdateRequest,
 )
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
-from backend.app.services.analytics.estimation.schemas import MetricBenchmark
+from backend.app.services.analytics.estimation.schemas import (
+    BenchmarkConfidenceLevel,
+    BenchmarkDataSourceType,
+    MetricBenchmark,
+)
 from backend.app.services.auth.exceptions import InsufficientRoleError
 from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.collector.retention import (
@@ -73,7 +81,54 @@ def _require_admin(actor: AuthenticatedActor) -> None:
         raise InsufficientRoleError()
 
 
+def _parse_optional_date(raw: Any) -> date | None:
+    if isinstance(raw, str) and raw:
+        try:
+            return date.fromisoformat(raw)
+        except ValueError:
+            return None
+    return None
+
+
+def _scenario_triplet(
+    *,
+    kind: str,
+    lower_bound: Decimal,
+    upper_bound: Decimal,
+    base_value: Decimal | None,
+) -> tuple[Decimal, Decimal, Decimal]:
+    effective_base = (
+        base_value
+        if base_value is not None
+        else (lower_bound + upper_bound) / Decimal(2)
+    )
+    if kind in {"ctr", "conversation_rate"}:
+        return lower_bound, effective_base, upper_bound
+    return upper_bound, effective_base, lower_bound
+
+
 def _benchmark_to_summary(row: BenchmarkRecordRow) -> BenchmarkSummary:
+    clean_methodology, meta = parse_benchmark_metadata(row.methodology)
+    lower = Decimal(row.lower_bound)
+    upper = Decimal(row.upper_bound)
+    base = Decimal(row.base_value) if row.base_value is not None else None
+    conservative, effective_base, optimistic = _scenario_triplet(
+        kind=row.kind, lower_bound=lower, upper_bound=upper, base_value=base
+    )
+    data_source_raw = meta.get("data_source_type")
+    data_source_type: BenchmarkDataSourceType = (
+        cast(BenchmarkDataSourceType, data_source_raw)
+        if data_source_raw in {"OBSERVED", "USER_PROVIDED", "ADMIN_CONFIGURED", "ESTIMATED", "UNAVAILABLE"}
+        else "ADMIN_CONFIGURED"
+    )
+    conf_raw = meta.get("confidence_level")
+    confidence_level: BenchmarkConfidenceLevel | None = (
+        cast(BenchmarkConfidenceLevel, conf_raw)
+        if conf_raw in {"high", "medium", "low", "unavailable"}
+        else None
+    )
+    sample_raw = meta.get("sample_size")
+    sample_size = int(sample_raw) if isinstance(sample_raw, int) and sample_raw >= 1 else None
     return BenchmarkSummary(
         benchmark_id=row.id,
         kind=cast(
@@ -93,20 +148,30 @@ def _benchmark_to_summary(row: BenchmarkRecordRow) -> BenchmarkSummary:
         currency=row.currency,
         industry=row.industry,
         ad_objective=row.ad_objective,
+        publisher_platform=cast(str | None, meta.get("publisher_platform")),
         rate_unit=cast(Literal["fraction", "percent"], row.rate_unit),
-        lower_bound=Decimal(row.lower_bound),
-        upper_bound=Decimal(row.upper_bound),
-        base_value=Decimal(row.base_value) if row.base_value is not None else None,
+        lower_bound=lower,
+        upper_bound=upper,
+        base_value=base,
+        conservative_value=conservative,
+        effective_base_value=effective_base,
+        optimistic_value=optimistic,
         valid_from=row.valid_from,
         valid_until=row.valid_until,
         source_reference=row.source_reference,
-        methodology=row.methodology,
+        methodology=clean_methodology,
         benchmark_version=row.benchmark_version,
         configuration_version=row.configuration_version,
         verified=row.verified,
         is_revoked=row.is_revoked,
         revoked_at=row.revoked_at,
         revoked_reason=row.revoked_reason,
+        data_source_type=data_source_type,
+        sample_size=sample_size,
+        confidence_level=confidence_level,
+        observation_period_start=_parse_optional_date(meta.get("observation_period_start")),
+        observation_period_end=_parse_optional_date(meta.get("observation_period_end")),
+        formula_version=str(meta.get("formula_version") or "campaign-planner-v2.0"),
         updated_at=row.updated_at,
     )
 
@@ -142,29 +207,53 @@ async def load_active_benchmark_registry(
     factory = session_factory or session_transaction
     async with factory() as session:
         rows = await AdminBenchmarkRepository(session).list_benchmarks(include_revoked=False)
-    items = [
-        MetricBenchmark(
-            kind=cast(Any, r.kind),
-            geographic_scope=r.geographic_scope,
-            platform=r.platform,
-            media_type=cast(Any, r.media_type),
-            currency=r.currency,
-            industry=r.industry,
-            ad_objective=r.ad_objective,
-            rate_unit=cast(Any, r.rate_unit),
-            lower_bound=Decimal(r.lower_bound),
-            upper_bound=Decimal(r.upper_bound),
-            base_value=Decimal(r.base_value) if r.base_value is not None else None,
-            valid_from=r.valid_from,
-            valid_until=r.valid_until,
-            source_reference=r.source_reference,
-            methodology=r.methodology,
-            benchmark_version=r.benchmark_version,
-            configuration_version=r.configuration_version,
-            verified=r.verified,
+    items: list[MetricBenchmark] = []
+    for r in rows:
+        clean_methodology, meta = parse_benchmark_metadata(r.methodology)
+        data_source_raw = meta.get("data_source_type")
+        data_source_type: BenchmarkDataSourceType = (
+            cast(BenchmarkDataSourceType, data_source_raw)
+            if data_source_raw in {"OBSERVED", "USER_PROVIDED", "ADMIN_CONFIGURED", "ESTIMATED", "UNAVAILABLE"}
+            else "ADMIN_CONFIGURED"
         )
-        for r in rows
-    ]
+        conf_raw = meta.get("confidence_level")
+        confidence_level: BenchmarkConfidenceLevel | None = (
+            cast(BenchmarkConfidenceLevel, conf_raw)
+            if conf_raw in {"high", "medium", "low", "unavailable"}
+            else None
+        )
+        sample_raw = meta.get("sample_size")
+        sample_size = int(sample_raw) if isinstance(sample_raw, int) and sample_raw >= 1 else None
+        items.append(
+            MetricBenchmark(
+                kind=cast(Any, r.kind),
+                geographic_scope=r.geographic_scope,
+                platform=r.platform,
+                media_type=cast(Any, r.media_type),
+                currency=r.currency,
+                industry=r.industry,
+                ad_objective=r.ad_objective,
+                publisher_platform=cast(str | None, meta.get("publisher_platform")),
+                rate_unit=cast(Any, r.rate_unit),
+                lower_bound=Decimal(r.lower_bound),
+                upper_bound=Decimal(r.upper_bound),
+                base_value=Decimal(r.base_value) if r.base_value is not None else None,
+                valid_from=r.valid_from,
+                valid_until=r.valid_until,
+                source_reference=r.source_reference,
+                methodology=clean_methodology,
+                benchmark_version=r.benchmark_version,
+                configuration_version=r.configuration_version,
+                verified=r.verified,
+                data_source_type=data_source_type,
+                sample_size=sample_size,
+                confidence_level=confidence_level,
+                observation_period_start=_parse_optional_date(meta.get("observation_period_start")),
+                observation_period_end=_parse_optional_date(meta.get("observation_period_end")),
+                last_updated=r.updated_at,
+                formula_version=cast(str | None, meta.get("formula_version")),
+            )
+        )
     return BenchmarkRegistry(items)
 
 
@@ -355,12 +444,25 @@ class AdminService:
         return sub
 
     async def list_benchmarks(
-        self, actor: AuthenticatedActor, *, include_revoked: bool = True
+        self,
+        actor: AuthenticatedActor,
+        *,
+        include_revoked: bool = True,
+        geographic_scope: str | None = None,
+        industry: str | None = None,
+        ad_objective: str | None = None,
+        kind: str | None = None,
+        platform: str | None = None,
     ) -> tuple[BenchmarkSummary, ...]:
         _require_admin(actor)
         async with self._session_factory() as session:
             rows = await AdminBenchmarkRepository(session).list_benchmarks(
-                include_revoked=include_revoked
+                include_revoked=include_revoked,
+                geographic_scope=geographic_scope,
+                industry=industry,
+                ad_objective=ad_objective,
+                kind=kind,
+                platform=platform,
             )
         return tuple(_benchmark_to_summary(r) for r in rows)
 
@@ -369,11 +471,34 @@ class AdminService:
     ) -> BenchmarkMutationResponse:
         _require_admin(actor)
         now = self._clock().astimezone(UTC)
+        encoded_methodology = encode_benchmark_metadata(
+            payload.methodology,
+            publisher_platform=payload.publisher_platform,
+            data_source_type=payload.data_source_type,
+            sample_size=payload.sample_size,
+            confidence_level=payload.confidence_level,
+            observation_period_start=payload.observation_period_start,
+            observation_period_end=payload.observation_period_end,
+            formula_version=payload.formula_version,
+        )
+        db_values = payload.model_dump(
+            exclude={
+                "conservative_value",
+                "optimistic_value",
+                "publisher_platform",
+                "data_source_type",
+                "sample_size",
+                "confidence_level",
+                "observation_period_start",
+                "observation_period_end",
+                "formula_version",
+            }
+        )
+        db_values["methodology"] = encoded_methodology
+        db_values["updated_by_user_id"] = actor.user_id
         async with self._session_factory() as session:
             repo = AdminBenchmarkRepository(session)
-            row = await repo.create_benchmark(
-                {**payload.model_dump(), "updated_by_user_id": actor.user_id}
-            )
+            row = await repo.create_benchmark(db_values)
             est_inv, ana_inv = await repo.invalidate_dependent_results()
             summary = _benchmark_to_summary(row)
             await AdminAuditRepository(session).record_event(
@@ -405,15 +530,68 @@ class AdminService:
             if existing is None:
                 raise AdminBenchmarkNotFoundError()
             before = _benchmark_to_summary(existing)
+
+            # Handle V2 scenario updates cleanly when conservative/optimistic values are submitted
+            cons_in = updates.pop("conservative_value", None)
+            opt_in = updates.pop("optimistic_value", None)
+            if cons_in is not None or opt_in is not None:
+                cons_val = Decimal(cons_in) if cons_in is not None else before.conservative_value
+                opt_val = Decimal(opt_in) if opt_in is not None else before.optimistic_value
+                assert cons_val is not None and opt_val is not None
+                if existing.kind in {"ctr", "conversation_rate"}:
+                    updates.setdefault("lower_bound", cons_val)
+                    updates.setdefault("upper_bound", opt_val)
+                else:
+                    updates.setdefault("lower_bound", opt_val)
+                    updates.setdefault("upper_bound", cons_val)
+
+            meta_updates: dict[str, Any] = {}
+            for meta_key in (
+                "publisher_platform",
+                "data_source_type",
+                "sample_size",
+                "confidence_level",
+                "observation_period_start",
+                "observation_period_end",
+                "formula_version",
+            ):
+                if meta_key in updates:
+                    meta_updates[meta_key] = updates.pop(meta_key)
+
+            clean_meth_base = updates.pop("methodology", before.methodology)
+            if meta_updates or clean_meth_base != before.methodology or any(
+                getattr(before, mk) is not None
+                for mk in ("publisher_platform", "sample_size", "confidence_level", "observation_period_start")
+            ) or before.data_source_type != "ADMIN_CONFIGURED" or before.formula_version != "campaign-planner-v2.0":
+                updates["methodology"] = encode_benchmark_metadata(
+                    clean_meth_base,
+                    publisher_platform=meta_updates.get("publisher_platform", before.publisher_platform),
+                    data_source_type=meta_updates.get("data_source_type", before.data_source_type),
+                    sample_size=meta_updates.get("sample_size", before.sample_size),
+                    confidence_level=meta_updates.get("confidence_level", before.confidence_level),
+                    observation_period_start=meta_updates.get("observation_period_start", before.observation_period_start),
+                    observation_period_end=meta_updates.get("observation_period_end", before.observation_period_end),
+                    formula_version=meta_updates.get("formula_version", before.formula_version),
+                )
+
+            merged_pub = meta_updates.get("publisher_platform", before.publisher_platform) or None
+            merged_ds = meta_updates.get("data_source_type", before.data_source_type)
+            merged_sample = meta_updates.get("sample_size", before.sample_size)
+            merged_conf = meta_updates.get("confidence_level", before.confidence_level)
+            merged_obs_s = meta_updates.get("observation_period_start", before.observation_period_start)
+            merged_obs_e = meta_updates.get("observation_period_end", before.observation_period_end)
+            merged_fv = meta_updates.get("formula_version", before.formula_version)
+
             candidate_dict = {
                 "kind": existing.kind,
-                "geographic_scope": existing.geographic_scope,
-                "platform": existing.platform,
-                "media_type": existing.media_type,
-                "currency": existing.currency,
-                "industry": existing.industry,
-                "ad_objective": existing.ad_objective,
-                "rate_unit": existing.rate_unit,
+                "geographic_scope": updates.get("geographic_scope", existing.geographic_scope),
+                "platform": updates.get("platform", existing.platform),
+                "media_type": updates.get("media_type", existing.media_type),
+                "currency": updates.get("currency", existing.currency),
+                "industry": updates.get("industry", existing.industry) or None,
+                "ad_objective": updates.get("ad_objective", existing.ad_objective) or None,
+                "publisher_platform": merged_pub,
+                "rate_unit": updates.get("rate_unit", existing.rate_unit),
                 "lower_bound": updates.get("lower_bound", Decimal(existing.lower_bound)),
                 "upper_bound": updates.get("upper_bound", Decimal(existing.upper_bound)),
                 "base_value": updates.get(
@@ -423,18 +601,27 @@ class AdminService:
                 "valid_from": updates.get("valid_from", existing.valid_from),
                 "valid_until": updates.get("valid_until", existing.valid_until),
                 "source_reference": updates.get("source_reference", existing.source_reference),
-                "methodology": updates.get("methodology", existing.methodology),
+                "methodology": clean_meth_base,
                 "benchmark_version": updates.get("benchmark_version", existing.benchmark_version),
                 "configuration_version": updates.get(
                     "configuration_version", existing.configuration_version
                 ),
                 "verified": updates.get("verified", existing.verified),
+                "data_source_type": merged_ds,
+                "sample_size": merged_sample,
+                "confidence_level": merged_conf,
+                "observation_period_start": merged_obs_s,
+                "observation_period_end": merged_obs_e,
+                "formula_version": merged_fv,
             }
             try:
                 MetricBenchmark.model_validate(candidate_dict)
             except Exception as exc:
                 raise AdminBenchmarkValidationError() from exc
 
+            for nullable_col in ("industry", "ad_objective"):
+                if nullable_col in updates and updates[nullable_col] == "":
+                    updates[nullable_col] = None
             updates["updated_by_user_id"] = actor.user_id
             updated_row = await repo.update_benchmark(benchmark_id, updates)
             assert updated_row is not None
@@ -643,11 +830,18 @@ class AdminService:
         return report
 
     async def list_audit_logs(
-        self, actor: AuthenticatedActor, *, limit: int = 100
+        self,
+        actor: AuthenticatedActor,
+        *,
+        limit: int = 100,
+        target_type: str | None = None,
+        target_id: str | None = None,
     ) -> tuple[AdminAuditLogEntry, ...]:
         _require_admin(actor)
         async with self._session_factory() as session:
-            rows = await AdminAuditRepository(session).list_events(limit=limit)
+            rows = await AdminAuditRepository(session).list_events(
+                limit=limit, target_type=target_type, target_id=target_id
+            )
         return tuple(
             AdminAuditLogEntry(
                 audit_id=r.id,

@@ -396,3 +396,118 @@ async def test_pg_admin_governance_benchmarks_invalidation_and_audit(
         "retention_run",
         "user_status_updated",
     } <= actions
+
+
+@pytest.mark.asyncio
+async def test_pg_admin_benchmark_v2_metadata_scenarios_filters_and_audit(
+    pg_session_factory,
+) -> None:
+    from datetime import date
+
+    factory = pg_session_factory
+    tx = tx_factory(factory)
+    now = datetime(2026, 12, 2, 18, 0, 0, tzinfo=UTC)
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    policies = make_policy_registry(make_storable_policy("meta_official"))
+
+    auth = AuthService(
+        settings=settings,
+        session_factory=tx,
+        rate_limiter=PostgresRateLimiter(session_factory=tx),
+        explicit_jwt_secret=TEST_JWT_SECRET,
+        clock=lambda: now,
+    )
+    admin_reg = await auth.register(
+        RegisterRequest(
+            email="bm-v2-admin@example.com",
+            password="StrongPass123!",
+            full_name="BM V2 Admin",
+            workspace_name="Ops",
+        )
+    )
+    admin_actor = AuthenticatedActor(
+        tenant_id=admin_reg.user.tenant_id,
+        user_id=admin_reg.user.user_id,
+        session_id=admin_reg.session_id,
+        role="admin",
+        email=admin_reg.user.email,
+        full_name=admin_reg.user.full_name,
+    )
+    admin_svc = AdminService(
+        settings=settings,
+        session_factory=tx,
+        policy_registry=policies,
+        clock=lambda: now,
+    )
+
+    created = await admin_svc.create_benchmark(
+        admin_actor,
+        BenchmarkCreateRequest(
+            kind="cpm",
+            geographic_scope="country:VN",
+            platform="meta",
+            publisher_platform="facebook",
+            industry="ecommerce",
+            ad_objective="messages",
+            currency="VND",
+            conservative_value=Decimal(55000),
+            base_value=Decimal(40000),
+            optimistic_value=Decimal(30000),
+            valid_from=now - timedelta(days=1),
+            valid_until=now + timedelta(days=90),
+            source_reference="internal:vn-ecom-2026",
+            methodology="Admin verified VN ecommerce messaging CPM",
+            benchmark_version="bm-v2.0",
+            configuration_version="cfg-v2.0",
+            formula_version="campaign-planner-v2.0",
+            data_source_type="OBSERVED",
+            sample_size=120,
+            confidence_level="high",
+            observation_period_start=date(2026, 11, 1),
+            observation_period_end=date(2026, 11, 30),
+            verified=True,
+        ),
+    )
+    bm = created.benchmark
+    assert bm.lower_bound == Decimal(30000)
+    assert bm.upper_bound == Decimal(55000)
+    assert bm.conservative_value == Decimal(55000)
+    assert bm.optimistic_value == Decimal(30000)
+    assert bm.data_source_type == "OBSERVED"
+    assert bm.sample_size == 120
+    assert bm.confidence_level == "high"
+    assert bm.publisher_platform == "facebook"
+    assert bm.methodology == "Admin verified VN ecommerce messaging CPM"
+
+    # Update benchmark bounds & industry filter check
+    updated = await admin_svc.update_benchmark(
+        admin_actor,
+        bm.benchmark_id,
+        BenchmarkUpdateRequest(
+            base_value=Decimal(42000),
+            sample_size=180,
+            benchmark_version="bm-v2.1",
+        ),
+    )
+    assert updated.benchmark.base_value == Decimal(42000)
+    assert updated.benchmark.sample_size == 180
+
+    filtered = await admin_svc.list_benchmarks(
+        admin_actor,
+        geographic_scope="country:VN",
+        industry="ecommerce",
+        ad_objective="messages",
+    )
+    assert any(item.benchmark_id == bm.benchmark_id for item in filtered)
+
+    active_reg = await load_active_benchmark_registry(tx)
+    loaded = [b for b in active_reg.benchmarks if b.benchmark_version == "bm-v2.1"]
+    assert len(loaded) == 1
+    assert loaded[0].data_source_type == "OBSERVED"
+    assert loaded[0].sample_size == 180
+    assert loaded[0].confidence_level == "high"
+
+    bm_audit = await admin_svc.list_audit_logs(
+        admin_actor, target_type="benchmark", target_id=str(bm.benchmark_id)
+    )
+    assert {entry.action for entry in bm_audit} >= {"benchmark_created", "benchmark_updated"}

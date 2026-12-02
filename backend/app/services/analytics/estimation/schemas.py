@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
+
+BenchmarkDataSourceType = Literal[
+    "OBSERVED",
+    "USER_PROVIDED",
+    "ADMIN_CONFIGURED",
+    "ESTIMATED",
+    "UNAVAILABLE",
+]
+BenchmarkConfidenceLevel = Literal["high", "medium", "low", "unavailable"]
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -39,6 +49,7 @@ class MetricBenchmark(BaseModel):
     currency: Currency | None = None
     industry: str | None = Field(default=None, min_length=1, max_length=120)
     ad_objective: str | None = Field(default=None, min_length=1, max_length=120)
+    publisher_platform: str | None = Field(default=None, min_length=1, max_length=64)
     rate_unit: Literal["fraction", "percent"] = "fraction"
     lower_bound: MetricAmount
     upper_bound: MetricAmount
@@ -50,11 +61,26 @@ class MetricBenchmark(BaseModel):
     benchmark_version: str = Field(min_length=1, max_length=64)
     configuration_version: str = Field(min_length=1, max_length=64)
     verified: bool = Field(default=False, strict=True)
+    data_source_type: BenchmarkDataSourceType = "ADMIN_CONFIGURED"
+    sample_size: int | None = Field(default=None, ge=1)
+    confidence_level: BenchmarkConfidenceLevel | None = None
+    observation_period_start: date | None = None
+    observation_period_end: date | None = None
+    last_updated: AwareDatetime | None = None
+    formula_version: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def validate_benchmark(self) -> MetricBenchmark:
         if self.upper_bound < self.lower_bound or self.valid_until <= self.valid_from:
             raise ValueError("Benchmark range or validity period is reversed.")
+        if (self.observation_period_start is None) != (self.observation_period_end is None):
+            raise ValueError("Observation period must define both start and end dates, or neither.")
+        if (
+            self.observation_period_start is not None
+            and self.observation_period_end is not None
+            and self.observation_period_end < self.observation_period_start
+        ):
+            raise ValueError("Observation period end cannot precede start.")
         if self.kind == "frequency" and (self.lower_bound < 1 or self.currency is not None):
             raise ValueError("Frequency must be >= 1 and has no currency.")
         if self.kind in {"cpm", "cpc", "cost_per_conversation"} and self.currency is None:
@@ -74,6 +100,20 @@ class MetricBenchmark(BaseModel):
     def scenario_base(self) -> Decimal:
         """An unprovided base is a disclosed midpoint assumption, never market data."""
         return self.base_value if self.base_value is not None else (self.lower_bound + self.upper_bound) / Decimal(2)
+
+    @property
+    def conservative_value(self) -> Decimal:
+        """Conservative assumes weaker efficiency: lower CTR/CVR or higher cost/frequency."""
+        if self.kind in {"ctr", "conversation_rate"}:
+            return self.lower_bound
+        return self.upper_bound
+
+    @property
+    def optimistic_value(self) -> Decimal:
+        """Optimistic assumes stronger efficiency: higher CTR/CVR or lower cost/frequency."""
+        if self.kind in {"ctr", "conversation_rate"}:
+            return self.upper_bound
+        return self.lower_bound
 
 
 class MetricEstimationResult(BaseModel):

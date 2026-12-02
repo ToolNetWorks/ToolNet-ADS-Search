@@ -79,6 +79,12 @@ def build_export_payload(
                 if plan.total_budget_input is not None
                 else None
             ),
+            "daily_budget_input": (
+                str(plan.daily_budget_input)
+                if plan.daily_budget_input is not None
+                else None
+            ),
+            "budget_input_type": plan.budget_input_type,
             "measurement_context": bp.measurement_context.model_dump(mode="json"),
             "target_audience": plan.target_audience.model_dump(mode="json"),
             "source_origin": plan.source_origin,
@@ -119,8 +125,20 @@ def build_export_payload(
             "conversations": _metric_dict(
                 ad_analytics.performance_metrics.estimated_conversations
             ),
+            "plan_status": plan.plan_status,
+            "missing_fields": list(plan.missing_fields),
+            "cvr_definition": plan.cvr_definition,
+            "confidence_level": bp.confidence_level,
             "daily_budget_disclaimer": bp.daily_budget_disclaimer,
         },
+        "scenario_breakdown": (
+            plan.scenario_breakdown.model_dump(mode="json")
+            if plan.scenario_breakdown is not None
+            else None
+        ),
+        "benchmark_snapshot": [
+            item.model_dump(mode="json") for item in plan.benchmark_snapshot
+        ],
         "scenarios": {
             "total_budget": _scenario_dict(plan.total_budget),
             "daily_budget": _scenario_dict(plan.daily_budget),

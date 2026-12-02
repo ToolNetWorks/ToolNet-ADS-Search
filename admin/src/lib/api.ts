@@ -138,10 +138,32 @@ export const adminApi = {
       body: JSON.stringify(payload),
     }),
 
-  listBenchmarks: () => request<BenchmarkSummary[]>("/admin/benchmarks"),
+  listBenchmarks: (filters?: {
+    include_revoked?: boolean;
+    geographic_scope?: string;
+    industry?: string;
+    ad_objective?: string;
+    kind?: string;
+  }) => {
+    const sp = new URLSearchParams();
+    if (filters?.include_revoked !== undefined) {
+      sp.set("include_revoked", String(filters.include_revoked));
+    }
+    if (filters?.geographic_scope) sp.set("geographic_scope", filters.geographic_scope);
+    if (filters?.industry) sp.set("industry", filters.industry);
+    if (filters?.ad_objective) sp.set("ad_objective", filters.ad_objective);
+    if (filters?.kind) sp.set("kind", filters.kind);
+    const qs = sp.toString();
+    return request<BenchmarkSummary[]>(`/admin/benchmarks${qs ? `?${qs}` : ""}`);
+  },
   createBenchmark: (payload: Record<string, unknown>) =>
     request<BenchmarkMutationResponse>("/admin/benchmarks", {
       method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateBenchmark: (benchmarkId: string, payload: Record<string, unknown>) =>
+    request<BenchmarkMutationResponse>(`/admin/benchmarks/${benchmarkId}`, {
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
   revokeBenchmark: (benchmarkId: string, reason: string) =>
@@ -165,5 +187,12 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify({ dry_run: dryRun }),
     }),
-  listAuditLogs: () => request<AdminAuditLogEntry[]>("/admin/audit-logs"),
+  listAuditLogs: (filters?: { target_type?: string; target_id?: string; limit?: number }) => {
+    const sp = new URLSearchParams();
+    if (filters?.target_type) sp.set("target_type", filters.target_type);
+    if (filters?.target_id) sp.set("target_id", filters.target_id);
+    if (filters?.limit) sp.set("limit", String(filters.limit));
+    const qs = sp.toString();
+    return request<AdminAuditLogEntry[]>(`/admin/audit-logs${qs ? `?${qs}` : ""}`);
+  },
 };

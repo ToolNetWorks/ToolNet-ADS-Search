@@ -119,7 +119,8 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   │   │   ├── fanpage/            # FanpageAnalyzerService & offline URL/ID/name parser
 │   │   │   │   ├── history/            # AdGrowthHistoryService, running duration & timeline
 │   │   │   │   └── scoring/            # AdScoringService, Burst Index & Scaling Score (TASK 10)
-│   │   │   ├── campaign/               # CampaignBuilderService, Budget Planner, Templates, Drafts & Export (TASK 13)
+│   │   │   ├── admin/                  # AdminService, benchmark_meta, policies & audit (TASK 18 + TASK 13 V2)
+│   │   │   ├── campaign/               # CampaignBuilderService, Budget Planner V2 (currency, calibration, engine_v2, planner), Templates, Drafts & Export (TASK 13)
 │   │   │   ├── collector/              # ingestion, policy, provenance, sync, lifecycle, retention
 │   │   │   │   ├── lifecycle.py        # atomic queued claim, lease & crash recovery
 │   │   │   │   ├── retention.py        # batched dry-run/cleanup & fail-closed quarantine
@@ -218,7 +219,7 @@ backend/app/
 │   │   ├── history/                    # existing (TASK 09 — Neon verified de0a6b6edd30)
 │   │   ├── scoring/                    # existing (TASK 10 — Neon verified f8b5ec856d8c)
 │   │   └── estimation/                 # existing (TASK 11 — Neon verified 3488a1c99641)
-│   ├── campaign/                       # existing (TASK 13 offline — schema 9e61a1f84c20 reused)
+│   ├── campaign/                       # existing (TASK 13 V2 — schema c72a1fb32644 reused; currency, calibration, engine_v2, planner)
 │   ├── history_favorites/              # existing (TASK 14 offline — schema 9e61a1f84c20 reused)
 │   ├── auth/                           # existing (TASK 15 — Neon schema verified 4f799bf2c318)
 │   ├── subscriptions/                  # existing (TASK 16 — Neon schema verified 661b47270aac; includes SePay payments)
@@ -336,6 +337,7 @@ Existing fields are grouped by Application, Database, ADS Gateway, Vision, Media
 - TASK 15 User Management & Persistent Customer Data (**DONE — Neon schema verified** `4f799bf2c318`): 33 `services.auth` exports verified; 229 `backend.app.*` offline imports & static DAG across 238 modules (`0` cycles excluding `TYPE_CHECKING`); `create_app()` exposes 54 `/api/v1` OpenAPI paths with zero startup DB/network I/O. Alembic roundtrip `9e61a1f84c20 ↔ 4f799bf2c318` clean on local PG17 and synced with Neon. Ruff passed (`backend tests migrations`); Mypy passed (`28 source files`); targeted TASK 14/15 PG17 suite passed (**30 passed in 12.27s**). Report: `docs/TASK_15_USER_MANAGEMENT_AND_API.md`.
 - TASK 16 Subscriptions, Usage Metering & SePay Payments (**DONE — Neon schema verified** `661b47270aac`): Alembic `661b47270aac` verified `upgrade ↔ downgrade ↔ upgrade` & `alembic check` on local PG17, `MediaDownloadConcurrencyError` moved to `schemas/media_download.py` (preserving backward re-export in `services/media/downloads/exceptions.py`) so `repositories/` has zero service imports; `create_app()` exposes 59 `/api/v1` OpenAPI paths. Ruff (`backend tests migrations`) clean, Mypy clean (`14 source files`), targeted TASK 15/16 unit & PG17 suite passed (**51 passed, 1 warning in 12.10s**). Neon upgraded direct `9e61a1f84c20 → 4f799bf2c318 → 661b47270aac (head)`, `alembic check` clean; pooled `SET TRANSACTION READ ONLY` verified all `37` ORM tables at `0` rows, `SubscriptionService.list_plans()` returned `()`, and all live flags (`ads_live`, `vision_live`, `collector_live`, `video_source_live`) stayed `False`. Report: `docs/TASK_16_SUBSCRIPTIONS_AND_PAYMENTS.md`.
 - TASK 17 Customer Dashboard & v0.3 Multi-Platform ADS Search (**DONE OFFLINE**): completed canonical 6-platform vocabulary (`META_PUBLISHER_PLATFORMS` incl. `whatsapp`), distinct optional `message_destination_app` field stored via allowlisted provenance `source_metadata` (reusing `661b47270aac`), shared `load_authorized_stored_ad`, and `/api/v1/search/{platforms,ads/detail,image,video,url}` (`64` OpenAPI paths). Built independent Next.js App Router app in `frontend/` (`tsc --noEmit` 0 errors, `eslint --max-warnings=0` 0 warnings, `vitest run` 2/2 passed, `next build` 12/12 routes clean); backend Ruff/Mypy (12 files)/targeted PG17 tests (**10 passed**) & Neon `alembic check` clean. Report: `docs/TASK_17_CUSTOMER_DASHBOARD.md`.
+- TASK 13 Upgrade Campaign Budget Planner V2 (**DONE & VERIFIED**): added `services/campaign/{currency,calibration,engine_v2}.py`, `services/admin/benchmark_meta.py`, active DB benchmark wiring in `api/v1/deps.py`, Customer Meta Business Suite Planner V2 (`frontend/src/components/campaigns/*`, `frontend/src/lib/plannerMath.ts`, `Lập kế hoạch chiến dịch tương tự` ADS Detail handoff), and Admin Benchmark V2 governance UI (`admin/src/app/benchmarks/page.tsx`) without schema migrations (reusing `c72a1fb32644`). Scoped backend unit tests (**82 passed, 0 failed**), isolated clean PG17 integration tests (**22 passed, 0 failed**), Ruff/Mypy (31 source files clean), and `scripts/dev/verify_offline.sh` (**84 OpenAPI paths, 263 modules AST DAG 0 cycles/0 violations, 471 files 0 secret findings, Frontend Vitest 9/9 + Next build 11 routes, Admin Vitest 8/8 + Next build 10 routes**) all passed cleanly. Report: `docs/TASK_13_CAMPAIGN_BUDGET_PLANNER_V2.md`.
 
 ## Deployment strategy
 

@@ -42,11 +42,29 @@ class AdminBenchmarkRepository:
         self.session = session
 
     async def list_benchmarks(
-        self, *, include_revoked: bool = True, limit: int = 200
+        self,
+        *,
+        include_revoked: bool = True,
+        geographic_scope: str | None = None,
+        industry: str | None = None,
+        ad_objective: str | None = None,
+        kind: str | None = None,
+        platform: str | None = None,
+        limit: int = 200,
     ) -> list[BenchmarkRecordRow]:
         stmt = select(BenchmarkRecordRow)
         if not include_revoked:
             stmt = stmt.where(BenchmarkRecordRow.is_revoked.is_(False))
+        if geographic_scope:
+            stmt = stmt.where(BenchmarkRecordRow.geographic_scope == geographic_scope)
+        if industry:
+            stmt = stmt.where(BenchmarkRecordRow.industry == industry)
+        if ad_objective:
+            stmt = stmt.where(BenchmarkRecordRow.ad_objective == ad_objective)
+        if kind:
+            stmt = stmt.where(BenchmarkRecordRow.kind == kind)
+        if platform:
+            stmt = stmt.where(BenchmarkRecordRow.platform == platform)
         rows = await self.session.scalars(
             stmt.order_by(
                 BenchmarkRecordRow.kind.asc(),
@@ -176,10 +194,21 @@ class AdminAuditRepository:
         await self.session.flush()
         return row
 
-    async def list_events(self, *, limit: int = 100, offset: int = 0) -> list[AdminAuditLogRow]:
+    async def list_events(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> list[AdminAuditLogRow]:
+        stmt = select(AdminAuditLogRow)
+        if target_type:
+            stmt = stmt.where(AdminAuditLogRow.target_type == target_type)
+        if target_id:
+            stmt = stmt.where(AdminAuditLogRow.target_id == target_id)
         rows = await self.session.scalars(
-            select(AdminAuditLogRow)
-            .order_by(AdminAuditLogRow.created_at.desc(), AdminAuditLogRow.id.desc())
+            stmt.order_by(AdminAuditLogRow.created_at.desc(), AdminAuditLogRow.id.desc())
             .offset(offset)
             .limit(limit)
         )

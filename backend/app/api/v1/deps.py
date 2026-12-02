@@ -24,7 +24,7 @@ from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.schemas.campaign import CampaignEntitlementSpec
 from backend.app.schemas.history_favorites import UserActivityEntitlementSpec
 from backend.app.schemas.media_download import MediaDownloadEntitlementSpec
-from backend.app.services.admin import AdminService
+from backend.app.services.admin import AdminService, load_active_benchmark_registry
 from backend.app.services.analytics.domain import DomainAnalyzerService
 from backend.app.services.analytics.estimation import BenchmarkRegistry
 from backend.app.services.analytics.fanpage import FanpageAnalyzerService
@@ -95,6 +95,17 @@ def get_source_policy_registry() -> SourcePolicyRegistry:
 
 def get_benchmark_registry() -> BenchmarkRegistry:
     return BenchmarkRegistry()
+
+
+async def get_active_benchmark_registry(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    fallback: Annotated[BenchmarkRegistry, Depends(get_benchmark_registry)],
+) -> BenchmarkRegistry:
+    if fallback.benchmarks:
+        return fallback
+    if settings.search_database_url is None:
+        return fallback
+    return await load_active_benchmark_registry(session_factory=session_transaction)
 
 
 def get_subscription_service(
@@ -266,7 +277,7 @@ def get_winning_product_service(
 def get_campaign_builder_service(
     settings: Annotated[Settings, Depends(get_app_settings)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
-    benchmarks: Annotated[BenchmarkRegistry, Depends(get_benchmark_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
 ) -> CampaignBuilderService:
     return CampaignBuilderService(
         settings=settings,

@@ -487,42 +487,276 @@ export interface HydratedFavoriteItem {
   download_capabilities: AdDownloadCapabilities | null;
 }
 
+export type BenchmarkIntelligenceClassification =
+  | "OBSERVED"
+  | "USER_PROVIDED"
+  | "ADMIN_CONFIGURED"
+  | "ESTIMATED"
+  | "UNAVAILABLE";
+
+export type ConfidenceLevel = "high" | "medium" | "low" | "unavailable";
+export type BudgetPlanStatus = "AVAILABLE" | "PARTIAL" | "INSUFFICIENT_DATA";
+export type ScenarioName = "conservative" | "base" | "optimistic";
+
+export interface ScenarioPlanMetrics {
+  scenario: ScenarioName;
+  status: BudgetPlanStatus;
+  missing_fields: string[];
+  cpm: string | number | null;
+  frequency: string | number | null;
+  ctr: string | number | null;
+  cvr: string | number | null;
+  total_budget: string | number | null;
+  daily_budget: string | number | null;
+  impressions: number | null;
+  reach: number | null;
+  clicks: number | null;
+  conversations: number | null;
+  cpc: string | number | null;
+  cost_per_conversation: string | number | null;
+  cost_per_reach: string | number | null;
+  cost_per_1000_reach: string | number | null;
+}
+
+export interface CampaignScenarioBreakdown {
+  conservative: ScenarioPlanMetrics;
+  base: ScenarioPlanMetrics;
+  optimistic: ScenarioPlanMetrics;
+  disclaimer: string;
+}
+
+export interface BenchmarkSnapshotParameter {
+  parameter_name:
+    | "cpm"
+    | "frequency"
+    | "ctr"
+    | "conversation_rate"
+    | "cost_per_reach"
+    | "cpc"
+    | "cost_per_conversation";
+  classification: BenchmarkIntelligenceClassification;
+  unit: string;
+  currency: string | null;
+  conservative_value: string | number | null;
+  base_value: string | number | null;
+  optimistic_value: string | number | null;
+  country: string | null;
+  industry: string | null;
+  publisher_platform: string | null;
+  campaign_objective: string | null;
+  sample_size: number | null;
+  data_source: string | null;
+  confidence_level: ConfidenceLevel;
+  observation_period_start: string | null;
+  observation_period_end: string | null;
+  last_updated: string | null;
+  version: string | null;
+  configuration_version: string | null;
+  note: string | null;
+}
+
+export interface BudgetPlanResult {
+  mode: "results_to_budget" | "budget_to_results";
+  objective: "reach" | "traffic" | "messages";
+  target_metric: "reach" | "impressions" | "clicks" | "conversations";
+  currency: string;
+  campaign_duration_days: number;
+  measurement_context: {
+    source_provider: string;
+    metric_scope: {
+      geographic_scope: string;
+      platform: string;
+      media_type: string | null;
+      industry: string | null;
+      ad_objective: string | null;
+    };
+    currency: string | null;
+  };
+  estimated_total_budget: AnalyticsMetric;
+  estimated_daily_budget: AnalyticsMetric;
+  expected_results: AnalyticsMetric;
+  analytics: AdAnalytics;
+  parameter_provenance: Array<{
+    parameter_name: string;
+    source_kind: string;
+    metric: AnalyticsMetric;
+    is_user_assumption: boolean;
+    reference: string | null;
+    benchmark_version: string | null;
+    configuration_version: string | null;
+    note: string | null;
+  }>;
+  has_user_assumptions: boolean;
+  has_verified_benchmarks: boolean;
+  has_verified_evidence: boolean;
+  formula_version: string;
+  analytics_version: string;
+  plan_status: BudgetPlanStatus;
+  missing_fields: string[];
+  budget_input_type: "total" | "daily";
+  input_daily_budget: string | number | null;
+  scenario_breakdown: CampaignScenarioBreakdown | null;
+  benchmark_snapshot: BenchmarkSnapshotParameter[];
+  cvr_definition: string;
+  confidence_level: ConfidenceLevel;
+  benchmark_fingerprint: string;
+  benchmark_versions: string[];
+  assumptions: string[];
+  data_limitations: string[];
+  daily_budget_disclaimer: string;
+}
+
+export interface CampaignPlan {
+  contract_version?: string;
+  plan_name: string;
+  objective: "reach" | "traffic" | "messages";
+  country_code?: string | null;
+  geographic_scope: string;
+  platform?: string;
+  publisher_platforms: string[];
+  currency: string;
+  creative_format: string;
+  start_date?: string | null;
+  end_date?: string | null;
+  campaign_duration_days: number;
+  budget_mode: "results_to_budget" | "budget_to_results";
+  target_metric: "reach" | "impressions" | "clicks" | "conversations";
+  target_results?: number | null;
+  total_budget_input?: string | number | null;
+  daily_budget_input?: string | number | null;
+  budget_input_type?: "total" | "daily";
+  total_budget: AnalyticsMetric;
+  daily_budget: AnalyticsMetric;
+  plan_status?: BudgetPlanStatus;
+  missing_fields?: string[];
+  scenario_breakdown?: CampaignScenarioBreakdown | null;
+  benchmark_snapshot?: BenchmarkSnapshotParameter[];
+  cvr_definition?: string;
+  formula_version?: string;
+  benchmark_version?: string[];
+  budget_plan: BudgetPlanResult;
+  ad_group_templates: Array<{
+    group_key: string;
+    name: string;
+    role: string;
+    allocation_percent: string | number;
+    allocated_total_budget: AnalyticsMetric;
+    allocated_daily_budget: AnalyticsMetric;
+    recommended_placements: string[];
+  }>;
+  source_origin?: string;
+  product_input?: {
+    product_name: string;
+    brand?: string | null;
+    category?: string | null;
+    price_point?: string | number | null;
+    currency?: string | null;
+    landing_url?: string | null;
+  } | null;
+  product_profile?: {
+    name?: string | null;
+    brand?: string | null;
+    model?: string | null;
+    category?: string | null;
+  } | null;
+  reference_ad_copy?: Array<{
+    provider: string;
+    library_id: string;
+    page_id?: string | null;
+    page_name?: string | null;
+    title?: string | null;
+    body?: string | null;
+    description?: string | null;
+    cta_text?: string | null;
+    landing_url?: string | null;
+    redacted?: boolean;
+    redacted_reason?: string | null;
+  }>;
+  editable_copy?: {
+    headline?: string | null;
+    primary_text?: string | null;
+    description?: string | null;
+    cta_text?: string | null;
+    landing_url?: string | null;
+  };
+  assumptions?: string[];
+  data_limitations?: string[];
+  created_from_plan_input?: Record<string, unknown>;
+  disclaimer: string;
+}
+
 export interface CampaignDraft {
   draft_id: string;
+  tenant_id?: string;
+  owner_user_id?: string;
   version: number;
   status: "draft" | "ready" | "archived";
+  copied_from_draft_id?: string | null;
+  created_at?: string;
   updated_at: string;
-  plan: {
-    plan_name: string;
-    objective: "reach" | "traffic" | "messages";
-    geographic_scope: string;
-    publisher_platforms: string[];
-    currency: string;
-    creative_format: string;
-    campaign_duration_days: number;
-    budget_mode: "results_to_budget" | "budget_to_results";
-    target_metric: "reach" | "impressions" | "clicks" | "conversations";
-    total_budget: AnalyticsMetric;
-    daily_budget: AnalyticsMetric;
-    budget_plan: {
-      estimated_total_budget: AnalyticsMetric;
-      estimated_daily_budget: AnalyticsMetric;
-      expected_results: AnalyticsMetric;
-      has_user_assumptions: boolean;
-      has_verified_benchmarks: boolean;
-      assumptions: string[];
-      data_limitations: string[];
-      daily_budget_disclaimer: string;
-    };
-    ad_group_templates: Array<{
-      group_key: string;
-      name: string;
-      role: string;
-      allocation_percent: string | number;
-      allocated_total_budget: AnalyticsMetric;
-      allocated_daily_budget: AnalyticsMetric;
-      recommended_placements: string[];
-    }>;
-    disclaimer: string;
-  };
+  plan: CampaignPlan;
+}
+
+export interface BenchmarkSuggestionResponse {
+  geographic_scope: string;
+  currency: string;
+  platform: string;
+  publisher_platform: string | null;
+  industry: string | null;
+  objective: "reach" | "traffic" | "messages";
+  benchmarks: Record<string, BenchmarkSnapshotParameter>;
+  benchmark_fingerprint: string;
+  disclaimer: string;
+}
+
+export interface OwnedCampaignObservationInput {
+  campaign_id?: string | null;
+  campaign_name?: string | null;
+  date_start: string;
+  date_end: string;
+  currency: string;
+  spend: string | number;
+  impressions: number;
+  reach?: number | null;
+  clicks?: number | null;
+  conversations?: number | null;
+  scope_type: "campaign_aggregate" | "daily_rows";
+}
+
+export interface CalibratedMetricSummary {
+  metric_name: string;
+  classification: BenchmarkIntelligenceClassification;
+  value: string | number | null;
+  unit: string;
+  currency: string | null;
+  formula: string;
+  numerator: string | number | null;
+  denominator: string | number | null;
+  unavailable_reason: string | null;
+}
+
+export interface BenchmarkCalibrationResult {
+  currency: string;
+  observation_count: number;
+  observation_days: number;
+  observation_start: string;
+  observation_end: string;
+  early_calibration_window: boolean;
+  confidence_level: ConfidenceLevel;
+  formula_version: string;
+  total_spend: string | number;
+  total_impressions: number;
+  valid_unique_reach: number | null;
+  total_clicks: number | null;
+  total_conversations: number | null;
+  cpm: CalibratedMetricSummary;
+  frequency: CalibratedMetricSummary;
+  ctr: CalibratedMetricSummary;
+  conversation_rate: CalibratedMetricSummary;
+  cpc: CalibratedMetricSummary;
+  cost_per_conversation: CalibratedMetricSummary;
+  suggested_assumptions: Record<string, unknown> | null;
+  warnings: string[];
+  methodology: string[];
+  cvr_definition: string;
 }

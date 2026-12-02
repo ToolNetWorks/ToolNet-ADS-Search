@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
@@ -11,7 +11,11 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from backend.app.schemas.media_download import MediaDownloadUsageStats
 from backend.app.schemas.metrics import Currency, GeographicScope, MetricAmount
-from backend.app.services.analytics.estimation.schemas import MetricBenchmark
+from backend.app.services.analytics.estimation.schemas import (
+    BenchmarkConfidenceLevel,
+    BenchmarkDataSourceType,
+    MetricBenchmark,
+)
 
 
 class BenchmarkCreateRequest(BaseModel):
@@ -26,9 +30,12 @@ class BenchmarkCreateRequest(BaseModel):
     currency: Currency | None = None
     industry: str | None = Field(default=None, min_length=1, max_length=120)
     ad_objective: str | None = Field(default=None, min_length=1, max_length=120)
+    publisher_platform: str | None = Field(default=None, min_length=1, max_length=64)
     rate_unit: Literal["fraction", "percent"] = "fraction"
-    lower_bound: MetricAmount
-    upper_bound: MetricAmount
+    lower_bound: MetricAmount | None = None
+    upper_bound: MetricAmount | None = None
+    conservative_value: MetricAmount | None = None
+    optimistic_value: MetricAmount | None = None
     base_value: MetricAmount | None = None
     valid_from: AwareDatetime
     valid_until: AwareDatetime
@@ -37,19 +44,55 @@ class BenchmarkCreateRequest(BaseModel):
     benchmark_version: str = Field(min_length=1, max_length=64)
     configuration_version: str = Field(min_length=1, max_length=64)
     verified: bool = False
+    data_source_type: BenchmarkDataSourceType = "ADMIN_CONFIGURED"
+    sample_size: int | None = Field(default=None, ge=1)
+    confidence_level: BenchmarkConfidenceLevel | None = None
+    observation_period_start: date | None = None
+    observation_period_end: date | None = None
+    formula_version: str | None = Field(default="campaign-planner-v2.0", min_length=1, max_length=64)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_scenario_bounds(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        copied = dict(data)
+        kind = copied.get("kind")
+        cons = copied.get("conservative_value")
+        opt = copied.get("optimistic_value")
+        if copied.get("lower_bound") is None and copied.get("upper_bound") is None and cons is not None and opt is not None:
+            if kind in {"ctr", "conversation_rate"}:
+                copied["lower_bound"] = cons
+                copied["upper_bound"] = opt
+            else:
+                copied["lower_bound"] = opt
+                copied["upper_bound"] = cons
+        return copied
 
     @model_validator(mode="after")
     def validate_via_task11_contract(self) -> BenchmarkCreateRequest:
-        # Delegate invariant checks strictly to the authoritative TASK 11.1 schema.
-        MetricBenchmark.model_validate(self.model_dump())
+        if self.lower_bound is None or self.upper_bound is None:
+            raise ValueError("Provide either (lower_bound, upper_bound) or (conservative_value, optimistic_value).")
+        payload = self.model_dump(exclude={"conservative_value", "optimistic_value"})
+        MetricBenchmark.model_validate(payload)
         return self
 
 
 class BenchmarkUpdateRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
+    geographic_scope: GeographicScope | None = None
+    platform: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")
+    media_type: Literal["image", "video", "mixed"] | None = None
+    currency: Currency | None = None
+    industry: str | None = Field(default=None, max_length=120)
+    ad_objective: str | None = Field(default=None, max_length=120)
+    publisher_platform: str | None = Field(default=None, max_length=64)
+    rate_unit: Literal["fraction", "percent"] | None = None
     lower_bound: MetricAmount | None = None
     upper_bound: MetricAmount | None = None
+    conservative_value: MetricAmount | None = None
+    optimistic_value: MetricAmount | None = None
     base_value: MetricAmount | None = None
     valid_from: AwareDatetime | None = None
     valid_until: AwareDatetime | None = None
@@ -58,6 +101,12 @@ class BenchmarkUpdateRequest(BaseModel):
     benchmark_version: str | None = Field(default=None, min_length=1, max_length=64)
     configuration_version: str | None = Field(default=None, min_length=1, max_length=64)
     verified: bool | None = None
+    data_source_type: BenchmarkDataSourceType | None = None
+    sample_size: int | None = Field(default=None, ge=1)
+    confidence_level: BenchmarkConfidenceLevel | None = None
+    observation_period_start: date | None = None
+    observation_period_end: date | None = None
+    formula_version: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class BenchmarkRevokeRequest(BaseModel):
@@ -79,10 +128,14 @@ class BenchmarkSummary(BaseModel):
     currency: str | None = None
     industry: str | None = None
     ad_objective: str | None = None
+    publisher_platform: str | None = None
     rate_unit: Literal["fraction", "percent"]
     lower_bound: Decimal
     upper_bound: Decimal
     base_value: Decimal | None = None
+    conservative_value: Decimal | None = None
+    effective_base_value: Decimal | None = None
+    optimistic_value: Decimal | None = None
     valid_from: AwareDatetime
     valid_until: AwareDatetime
     source_reference: str
@@ -93,6 +146,12 @@ class BenchmarkSummary(BaseModel):
     is_revoked: bool
     revoked_at: AwareDatetime | None = None
     revoked_reason: str | None = None
+    data_source_type: BenchmarkDataSourceType = "ADMIN_CONFIGURED"
+    sample_size: int | None = None
+    confidence_level: BenchmarkConfidenceLevel | None = None
+    observation_period_start: date | None = None
+    observation_period_end: date | None = None
+    formula_version: str = "campaign-planner-v2.0"
     updated_at: AwareDatetime
 
 

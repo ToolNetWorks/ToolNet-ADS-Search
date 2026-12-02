@@ -36,10 +36,22 @@ from backend.app.schemas.metrics import (
 from backend.app.services.matching.schemas import ProductProfile
 from backend.app.utils.url_safety import public_url_for_storage
 
-CAMPAIGN_PLAN_FORMULA_VERSION = "campaign-planner-v1.0"
+CAMPAIGN_PLAN_FORMULA_VERSION = "campaign-planner-v2.0"
 CAMPAIGN_TEMPLATE_VERSION = "campaign-template-v1.0"
-CAMPAIGN_DRAFT_CONTRACT_VERSION = "campaign-draft-v1.0"
+CAMPAIGN_DRAFT_CONTRACT_VERSION = "campaign-draft-v2.0"
 
+FormulaVersion = Literal["campaign-planner-v1.0", "campaign-planner-v2.0"]
+BenchmarkIntelligenceClassification = Literal[
+    "OBSERVED",
+    "USER_PROVIDED",
+    "ADMIN_CONFIGURED",
+    "ESTIMATED",
+    "UNAVAILABLE",
+]
+ConfidenceLevel = Literal["high", "medium", "low", "unavailable"]
+BudgetInputType = Literal["total", "daily"]
+ScenarioName = Literal["conservative", "base", "optimistic"]
+BudgetPlanStatus = Literal["AVAILABLE", "PARTIAL", "INSUFFICIENT_DATA"]
 CampaignObjective = Literal["reach", "traffic", "messages"]
 BudgetPlanMode = Literal["results_to_budget", "budget_to_results"]
 BudgetPlanGoalMetric = Literal["reach", "impressions", "clicks", "conversations"]
@@ -174,6 +186,18 @@ class ManualSimulationAssumptions(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     persisted_as_verified_benchmark: Literal[False] = False
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_cvr_alias(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        copied = dict(data)
+        if "cvr" in copied and "conversation_rate" not in copied:
+            copied["conversation_rate"] = copied.pop("cvr")
+        if "cvr_rate_unit" in copied and "conversation_rate_unit" not in copied:
+            copied["conversation_rate_unit"] = copied.pop("cvr_rate_unit")
+        return copied
+
     @field_validator(
         "cpm",
         "frequency",
@@ -243,6 +267,79 @@ class AdGroupAllocationOverride(BaseModel):
     allocated_budget_override: MetricAmount | None = Field(default=None, gt=0)
 
 
+class ScenarioPlanMetrics(BaseModel):
+    """Single scenario output (Conservative, Base, or Optimistic) rounded only at output."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    scenario: ScenarioName
+    status: BudgetPlanStatus
+    missing_fields: tuple[str, ...] = ()
+    cpm: MetricAmount | None = None
+    frequency: MetricAmount | None = None
+    ctr: MetricAmount | None = None
+    cvr: MetricAmount | None = None
+    total_budget: MetricAmount | None = None
+    daily_budget: MetricAmount | None = None
+    impressions: int | None = None
+    reach: int | None = None
+    clicks: int | None = None
+    conversations: int | None = None
+    cpc: MetricAmount | None = None
+    cost_per_conversation: MetricAmount | None = None
+    cost_per_reach: MetricAmount | None = None
+    cost_per_1000_reach: MetricAmount | None = None
+
+
+class CampaignScenarioBreakdown(BaseModel):
+    """Explicit three-scenario comparison following directional efficiency assumptions."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    conservative: ScenarioPlanMetrics
+    base: ScenarioPlanMetrics
+    optimistic: ScenarioPlanMetrics
+    disclaimer: str = (
+        "Conservative (high CPM/Frequency, low CTR/CVR), Base, and Optimistic (low CPM/Frequency, "
+        "high CTR/CVR) are deterministic scenarios; never guaranteed actual results."
+    )
+
+
+class BenchmarkSnapshotParameter(BaseModel):
+    """Complete immutable benchmark/assumption snapshot saved inside a plan for reproducibility."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    parameter_name: Literal[
+        "cpm",
+        "frequency",
+        "ctr",
+        "conversation_rate",
+        "cost_per_reach",
+        "cpc",
+        "cost_per_conversation",
+    ]
+    classification: BenchmarkIntelligenceClassification
+    unit: str
+    currency: Currency | None = None
+    conservative_value: MetricAmount | None = None
+    base_value: MetricAmount | None = None
+    optimistic_value: MetricAmount | None = None
+    country: str | None = None
+    industry: str | None = None
+    publisher_platform: str | None = None
+    campaign_objective: str | None = None
+    sample_size: int | None = None
+    data_source: str | None = None
+    confidence_level: ConfidenceLevel = "unavailable"
+    observation_period_start: date | None = None
+    observation_period_end: date | None = None
+    last_updated: AwareDatetime | None = None
+    version: str | None = None
+    configuration_version: str | None = None
+    note: str | None = None
+
+
 class BudgetPlanRequest(BaseModel):
     """Validated input contract for Budget Planner (Modes A & B)."""
 
@@ -253,24 +350,33 @@ class BudgetPlanRequest(BaseModel):
     target_metric: BudgetPlanGoalMetric
     target_results: PositiveCount | None = None
     total_budget: MetricAmount | None = Field(default=None, gt=0)
+    daily_budget: MetricAmount | None = Field(default=None, gt=0)
+    budget_input_type: BudgetInputType | None = None
     currency: Currency
     measurement_context: MetricComparisonContext
+    publisher_platform: str | None = Field(default=None, min_length=1, max_length=64)
     campaign_start_date: date | None = None
     campaign_end_date: date | None = None
     campaign_duration_days: int | None = Field(default=None, ge=1, le=3650)
     manual_assumptions: ManualSimulationAssumptions | None = None
     assumption_strategy: AssumptionStrategy = "fallback"
+    formula_version: FormulaVersion = "campaign-planner-v2.0"
+    benchmark_snapshot: tuple[BenchmarkSnapshotParameter, ...] | None = None
 
     @model_validator(mode="after")
     def validate_request(self) -> BudgetPlanRequest:
         if self.mode == "results_to_budget":
             if self.target_results is None or self.target_results <= 0:
                 raise ValueError("results_to_budget mode requires positive target_results.")
-            if self.total_budget is not None:
-                raise ValueError("results_to_budget mode must not pass total_budget.")
+            if self.total_budget is not None or self.daily_budget is not None:
+                raise ValueError("results_to_budget mode must not pass total_budget or daily_budget.")
         else:
-            if self.total_budget is None or self.total_budget <= 0:
-                raise ValueError("budget_to_results mode requires positive total_budget.")
+            has_total = self.total_budget is not None
+            has_daily = self.daily_budget is not None
+            if not has_total and not has_daily:
+                raise ValueError("budget_to_results mode requires positive total_budget or daily_budget.")
+            if has_total and has_daily:
+                raise ValueError("Provide either total_budget or daily_budget, not both.")
             if self.target_results is not None:
                 raise ValueError("budget_to_results mode must not pass target_results.")
 
@@ -312,6 +418,20 @@ class BudgetPlanRequest(BaseModel):
         scope = self.measurement_context.metric_scope
         assert scope.period_start is not None and scope.period_end is not None
         return (scope.period_end - scope.period_start).days + 1
+
+    @property
+    def resolved_budget_input_type(self) -> BudgetInputType:
+        if self.budget_input_type is not None:
+            return self.budget_input_type
+        return "daily" if self.daily_budget is not None else "total"
+
+    @property
+    def resolved_total_budget_input(self) -> Decimal | None:
+        if self.total_budget is not None:
+            return self.total_budget
+        if self.daily_budget is not None:
+            return self.daily_budget * Decimal(self.resolved_duration_days)
+        return None
 
 
 class ParameterProvenance(BaseModel):
@@ -358,6 +478,16 @@ class BudgetPlanResult(BaseModel):
     has_verified_evidence: bool = False
     formula_version: str = CAMPAIGN_PLAN_FORMULA_VERSION
     analytics_version: str = ANALYTICS_VERSION
+    plan_status: BudgetPlanStatus = "INSUFFICIENT_DATA"
+    missing_fields: tuple[str, ...] = ()
+    budget_input_type: BudgetInputType = "total"
+    input_daily_budget: MetricAmount | None = None
+    scenario_breakdown: CampaignScenarioBreakdown | None = None
+    benchmark_snapshot: tuple[BenchmarkSnapshotParameter, ...] = ()
+    cvr_definition: str = (
+        "CVR = Conversations / Reach (defined on Reached People, NOT on Clicks)."
+    )
+    confidence_level: ConfidenceLevel = "unavailable"
     benchmark_fingerprint: str
     benchmark_versions: tuple[str, ...] = ()
     assumptions: tuple[str, ...] = ()
@@ -536,6 +666,9 @@ class CampaignPlanInput(BaseModel):
     target_metric: BudgetPlanGoalMetric | None = None
     target_results: PositiveCount | None = None
     total_budget: MetricAmount | None = Field(default=None, gt=0)
+    daily_budget: MetricAmount | None = Field(default=None, gt=0)
+    budget_input_type: BudgetInputType | None = None
+    formula_version: FormulaVersion = "campaign-planner-v2.0"
     source_provider: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
     manual_assumptions: ManualSimulationAssumptions | None = None
     assumption_strategy: AssumptionStrategy = "fallback"
@@ -576,10 +709,13 @@ class CampaignPlanInput(BaseModel):
             and self.measurement_period_end < self.measurement_period_start
         ):
             raise ValueError("measurement_period_end cannot precede measurement_period_start.")
-        if self.budget_mode == "results_to_budget" and self.total_budget is not None:
-            raise ValueError("results_to_budget mode must not pass total_budget.")
-        if self.budget_mode == "budget_to_results" and self.target_results is not None:
-            raise ValueError("budget_to_results mode must not pass target_results.")
+        if self.budget_mode == "results_to_budget" and (self.total_budget is not None or self.daily_budget is not None):
+            raise ValueError("results_to_budget mode must not pass total_budget or daily_budget.")
+        if self.budget_mode == "budget_to_results":
+            if self.total_budget is not None and self.daily_budget is not None:
+                raise ValueError("Provide either total_budget or daily_budget, not both.")
+            if self.target_results is not None:
+                raise ValueError("budget_to_results mode must not pass target_results.")
         if (
             self.manual_assumptions is not None
             and self.manual_assumptions.currency is not None
@@ -621,8 +757,17 @@ class CampaignPlan(BaseModel):
     target_metric: BudgetPlanGoalMetric
     target_results: PositiveCount | None = None
     total_budget_input: MetricAmount | None = None
+    daily_budget_input: MetricAmount | None = None
+    budget_input_type: BudgetInputType = "total"
     total_budget: AnalyticsMetric
     daily_budget: AnalyticsMetric
+    plan_status: BudgetPlanStatus = "INSUFFICIENT_DATA"
+    missing_fields: tuple[str, ...] = ()
+    scenario_breakdown: CampaignScenarioBreakdown | None = None
+    benchmark_snapshot: tuple[BenchmarkSnapshotParameter, ...] = ()
+    cvr_definition: str = (
+        "CVR = Conversations / Reach (defined on Reached People, NOT on Clicks)."
+    )
     budget_plan: BudgetPlanResult
     campaign_template: CampaignTemplatePlan
     ad_group_templates: tuple[AdGroupTemplate, ...]
@@ -688,6 +833,9 @@ class CampaignDraftUpdate(BaseModel):
     target_metric: BudgetPlanGoalMetric | None = None
     target_results: PositiveCount | None = None
     total_budget: MetricAmount | None = Field(default=None, gt=0)
+    daily_budget: MetricAmount | None = Field(default=None, gt=0)
+    industry: str | None = Field(default=None, min_length=1, max_length=120)
+    ad_objective_label: str | None = Field(default=None, min_length=1, max_length=120)
     manual_assumptions: ManualSimulationAssumptions | None = None
     clear_manual_assumptions: bool = False
     assumption_strategy: AssumptionStrategy | None = None

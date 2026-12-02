@@ -61,6 +61,9 @@ class ExtractedCampaignContext:
     reference_analytics: AdAnalytics | None
     reference_evidence: tuple[SourceMetric, ...]
     retention_expires_at: datetime | None
+    suggested_industry: str | None = None
+    suggested_platform: str | None = None
+    suggested_publisher_platforms: tuple[str, ...] = ()
     extra_assumptions: tuple[str, ...] = ()
     extra_limitations: tuple[str, ...] = ()
 
@@ -170,6 +173,13 @@ def extract_from_ad_dto(
         if item.status == "AVAILABLE"
     )
     creative_format = _infer_creative_format([item.type for item in ad.media])
+    suggested_industry = ad.category if isinstance(ad, LocalSearchAd) and ad.category else None
+    suggested_platform = ad.platform if isinstance(ad, LocalSearchAd) and ad.platform else None
+    suggested_pubs = (
+        tuple(p.strip().casefold() for p in ad.platforms if p and p.strip())
+        if isinstance(ad, LocalSearchAd) and ad.platforms
+        else ()
+    )
     return ExtractedCampaignContext(
         origin="advertisement",
         source_refs=CampaignDraftSourceRef(
@@ -186,6 +196,9 @@ def extract_from_ad_dto(
         reference_analytics=ad.analytics,
         reference_evidence=source_metrics,
         retention_expires_at=expires_at,
+        suggested_industry=suggested_industry,
+        suggested_platform=suggested_platform,
+        suggested_publisher_platforms=suggested_pubs,
         extra_limitations=(
             "Public advertisement reference only; competitor Campaign, Ad Set, targeting, and configured budget are unknown.",
         ),
@@ -221,6 +234,9 @@ def extract_from_ad_rows(
     chosen_analytics: AdAnalytics | None = None
     chosen_evidence: tuple[SourceMetric, ...] = ()
     suggested_country: str | None = None
+    suggested_industry: str | None = product_profile.category if product_profile is not None else None
+    suggested_platform: str | None = None
+    suggested_pub_platforms: list[str] = []
 
     for row in ads:
         providers = row.providers or ()
@@ -242,6 +258,14 @@ def extract_from_ad_rows(
             expiries.append(row.earliest_retention_expires_at)
         if suggested_country is None and row.country_code is not None:
             suggested_country = row.country_code
+        if suggested_industry is None and row.category:
+            suggested_industry = row.category
+        if suggested_platform is None and row.platform:
+            suggested_platform = row.platform
+        for pub in row.publisher_platforms:
+            clean_pub = pub.strip().casefold()
+            if clean_pub and clean_pub not in suggested_pub_platforms:
+                suggested_pub_platforms.append(clean_pub)
 
         for creative in row.creatives:
             policy = policy_registry.get(creative.source_provider)
@@ -337,6 +361,9 @@ def extract_from_ad_rows(
         reference_analytics=chosen_analytics,
         reference_evidence=chosen_evidence,
         retention_expires_at=earliest_expiry,
+        suggested_industry=suggested_industry,
+        suggested_platform=suggested_platform,
+        suggested_publisher_platforms=tuple(suggested_pub_platforms),
         extra_limitations=tuple(extra_limitations),
     )
 
@@ -526,6 +553,9 @@ def extract_from_winning_product_dto(
         reference_analytics=chosen_analytics,
         reference_evidence=chosen_evidence,
         retention_expires_at=min(expiries) if expiries else None,
+        suggested_industry=product.profile.category if product.profile is not None else next((ctx.suggested_industry for ctx in sub_contexts if ctx.suggested_industry), None),
+        suggested_platform=next((ctx.suggested_platform for ctx in sub_contexts if ctx.suggested_platform), None),
+        suggested_publisher_platforms=tuple(dict.fromkeys(p for ctx in sub_contexts for p in ctx.suggested_publisher_platforms)),
         extra_limitations=(
             "Winning Product signal reflects observed local ad activity only; never guarantees sales, profit, or ROAS.",
         ),

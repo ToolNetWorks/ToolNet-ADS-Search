@@ -479,3 +479,129 @@ async def test_pg_source_revocation_and_retention_expiry_redact_campaign_drafts(
         )
     with pytest.raises(CampaignSourceNotFoundError):
         await builder.build_from_advertisement_id(advertisement_id=ctx["ad2_id"])
+
+
+@pytest.mark.asyncio
+async def test_pg_v2_draft_saves_snapshot_and_reproduces_after_benchmark_change(
+    pg_session_factory,
+):
+    from backend.app.services.analytics.estimation.schemas import MetricBenchmark
+    from backend.app.services.campaign import CampaignDraftService, CustomerProductInput
+
+    factory = pg_session_factory
+    tx = tx_factory(factory)
+    benchmarks_initial = BenchmarkRegistry(
+        (
+            MetricBenchmark(
+                kind="cpm",
+                geographic_scope="country:VN",
+                platform="meta",
+                currency="VND",
+                lower_bound=Decimal(40000),
+                base_value=Decimal(40000),
+                upper_bound=Decimal(40000),
+                valid_from=ESTIMATION_NOW - timedelta(days=10),
+                valid_until=ESTIMATION_NOW + timedelta(days=90),
+                source_reference="admin:pg-v2-cpm",
+                methodology="PG V2 VND CPM",
+                benchmark_version="pg-v2-1",
+                configuration_version="cfg-1",
+                verified=True,
+                sample_size=200,
+                confidence_level="high",
+            ),
+            MetricBenchmark(
+                kind="frequency",
+                geographic_scope="country:VN",
+                platform="meta",
+                lower_bound=Decimal("1.5"),
+                base_value=Decimal("1.5"),
+                upper_bound=Decimal("1.5"),
+                valid_from=ESTIMATION_NOW - timedelta(days=10),
+                valid_until=ESTIMATION_NOW + timedelta(days=90),
+                source_reference="admin:pg-v2-freq",
+                methodology="PG V2 Freq",
+                benchmark_version="pg-v2-1",
+                configuration_version="cfg-1",
+                verified=True,
+            ),
+            MetricBenchmark(
+                kind="conversation_rate",
+                geographic_scope="country:VN",
+                platform="meta",
+                lower_bound=Decimal("0.008"),
+                base_value=Decimal("0.008"),
+                upper_bound=Decimal("0.008"),
+                valid_from=ESTIMATION_NOW - timedelta(days=10),
+                valid_until=ESTIMATION_NOW + timedelta(days=90),
+                source_reference="admin:pg-v2-cvr",
+                methodology="PG V2 CVR",
+                benchmark_version="pg-v2-1",
+                configuration_version="cfg-1",
+                verified=True,
+            ),
+        )
+    )
+    builder = CampaignBuilderService(
+        policy_registry=make_policy_registry(make_storable_policy("meta_official")),
+        benchmarks=benchmarks_initial,
+        session_factory=tx,
+        clock=lambda: ESTIMATION_NOW,
+    )
+    from backend.app.core.config import Settings
+    from backend.app.repositories.campaign import PostgresCampaignDraftStore
+    from backend.app.services.auth import AuthService, PostgresRateLimiter, RegisterRequest
+
+    auth_svc = AuthService(
+        settings=Settings(_env_file=None),  # type: ignore[call-arg]
+        session_factory=tx,
+        rate_limiter=PostgresRateLimiter(session_factory=tx),
+        explicit_jwt_secret="task13-v2-pg17-integration-test-jwt-secret-32chars",
+        clock=lambda: ESTIMATION_NOW,
+    )
+    reg = await auth_svc.register(
+        RegisterRequest(
+            email=f"planner-v2-{uuid4().hex[:8]}@example.com",
+            password="StrongPass123!",
+            full_name="Planner V2 Owner",
+            workspace_name="Planner Workspace",
+        )
+    )
+    draft_service = CampaignDraftService(
+        builder=builder,
+        draft_store=PostgresCampaignDraftStore(session_factory=tx),
+        clock=lambda: ESTIMATION_NOW,
+    )
+    owner = CampaignOwnerContext(tenant_id=reg.user.tenant_id, user_id=reg.user.user_id)
+    plan = builder.build_from_product_input(
+        CustomerProductInput(product_name="VND V2 Test", currency="VND"),
+        plan_input=CampaignPlanInput(
+            objective="messages",
+            target_metric="conversations",
+            target_results=200,
+            country_code="VN",
+            currency="VND",
+            campaign_duration_days=10,
+        ),
+    )
+    assert plan.total_budget.value == Decimal(1500000)
+    assert plan.daily_budget.value == Decimal(150000)
+
+    saved = await draft_service.create_draft(owner=owner, plan=plan)
+
+    # Even if live benchmarks change later, reproducing saved draft from DB uses stored snapshot!
+    mutated_builder = CampaignBuilderService(
+        policy_registry=make_policy_registry(make_storable_policy("meta_official")),
+        benchmarks=BenchmarkRegistry(),
+        session_factory=tx,
+        clock=lambda: ESTIMATION_NOW,
+    )
+    repro_svc = CampaignDraftService(
+        builder=mutated_builder,
+        draft_store=PostgresCampaignDraftStore(session_factory=tx),
+        clock=lambda: ESTIMATION_NOW,
+    )
+    reproduced = await repro_svc.reproduce_draft(owner=owner, draft_id=saved.draft_id)
+    assert reproduced.plan.total_budget.value == Decimal(1500000)
+    assert reproduced.plan.daily_budget.value == Decimal(150000)
+    assert reproduced.plan.formula_version == "campaign-planner-v2.0"
