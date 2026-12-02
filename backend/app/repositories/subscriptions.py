@@ -205,6 +205,15 @@ class SubscriptionRepository:
         )
 
 
+def _normalize_idempotency_key(idempotency_key: str) -> str:
+    cleaned = idempotency_key.strip()
+    if not cleaned:
+        return uuid4().hex
+    if len(cleaned) <= 128:
+        return cleaned
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
+
+
 class UsageMeteringRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -264,8 +273,11 @@ class UsageMeteringRepository:
         Returns ``(allowed, duplicate_replayed, new_used_count)``.
         """
         # Serialize the idempotency check and write across API/worker processes.
+        normalized_key = _normalize_idempotency_key(idempotency_key)
         lock_key = int.from_bytes(
-            hashlib.sha256(f"{tenant_id}:{operation_kind}:{idempotency_key}".encode()).digest()[:8],
+            hashlib.sha256(
+                f"{tenant_id}:{operation_kind}:{normalized_key}".encode()
+            ).digest()[:8],
             signed=True,
         )
         await self.session.execute(select(func.pg_advisory_xact_lock(lock_key)))
@@ -273,7 +285,7 @@ class UsageMeteringRepository:
             select(UsageLedgerEntryRow).where(
                 UsageLedgerEntryRow.tenant_id == tenant_id,
                 UsageLedgerEntryRow.operation_kind == operation_kind,
-                UsageLedgerEntryRow.idempotency_key == idempotency_key,
+                UsageLedgerEntryRow.idempotency_key == normalized_key,
             )
         )
         if existing is not None:
@@ -344,7 +356,7 @@ class UsageMeteringRepository:
             user_id=user_id,
             usage_day_utc=usage_day_utc,
             operation_kind=operation_kind,
-            idempotency_key=idempotency_key[:128],
+            idempotency_key=normalized_key,
             units_consumed=units,
             upstream_requests_made=upstream_requests_made,
             ai_requests_made=ai_requests_made,

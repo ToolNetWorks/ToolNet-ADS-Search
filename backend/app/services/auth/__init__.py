@@ -36,8 +36,10 @@ from backend.app.services.auth.schemas import (
 from backend.app.services.auth.security import (
     decode_access_token,
     hash_password,
+    hash_password_async,
     issue_access_token,
     verify_password,
+    verify_password_async,
 )
 from backend.app.services.auth.service import AuthService, UserManagementService
 
@@ -73,6 +75,8 @@ __all__ = [
     "decode_access_token",
     "enforce_rate_limit",
     "hash_password",
+    "hash_password_async",
     "issue_access_token",
     "verify_password",
+    "verify_password_async",
 ]

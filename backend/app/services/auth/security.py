@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import secrets
@@ -36,6 +37,16 @@ def verify_password(password: str, password_hash: str) -> bool:
         return _PASSWORD_HASHER.verify(password, password_hash)
     except (PwdlibError, ValueError, TypeError):
         return False
+
+
+async def hash_password_async(password: str) -> str:
+    """Run CPU-intensive Argon2id hashing off the asyncio event loop."""
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def verify_password_async(password: str, password_hash: str) -> bool:
+    """Run CPU-intensive Argon2id verification off the asyncio event loop."""
+    return await asyncio.to_thread(verify_password, password, password_hash)
 
 
 def generate_refresh_token() -> str:

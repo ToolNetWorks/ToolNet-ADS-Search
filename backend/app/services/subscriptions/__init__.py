@@ -1,6 +1,7 @@
 """Public exports for configurable Subscriptions, Quota Metering, and SePay Payments (TASK 16)."""
 
 from backend.app.services.subscriptions.exceptions import (
+    DuplicateIdempotencyKeyError,
     ImageRecognitionQuotaExceededError,
     PaymentOrderInvalidError,
     PaymentWebhookVerificationError,
@@ -35,6 +36,7 @@ from backend.app.services.subscriptions.service import SubscriptionService
 __all__ = [
     "CheckoutIntentRequest",
     "CheckoutOrderResponse",
+    "DuplicateIdempotencyKeyError",
     "ImageRecognitionQuotaExceededError",
     "OperationUsageSummary",
     "PaymentOrderInvalidError",

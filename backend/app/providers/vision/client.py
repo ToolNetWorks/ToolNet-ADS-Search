@@ -28,6 +28,19 @@ class OpenAICompatibleVisionProvider:
     ) -> None:
         self._transport = transport
 
+    def ensure_available(self, settings: Settings) -> tuple[str, str]:
+        """Verify live-request policy before validating provider endpoint/key."""
+        if not settings.vision_live_requests_enabled and not isinstance(
+            self._transport, httpx.MockTransport
+        ):
+            raise LiveRequestsDisabledError()
+        endpoint = self._endpoint(settings)
+        api_key = self._api_key(settings)
+        model = settings.vision_model.strip()
+        if not model or settings.vision_max_attempts != 1:
+            raise ConfigurationError()
+        return endpoint, api_key
+
     async def chat_completion(
         self,
         system_prompt: str,
@@ -35,16 +48,8 @@ class OpenAICompatibleVisionProvider:
         *,
         settings: Settings,
     ) -> Any:
-        endpoint = self._endpoint(settings)
-        api_key = self._api_key(settings)
-        if not settings.vision_live_requests_enabled and not isinstance(
-            self._transport, httpx.MockTransport
-        ):
-            raise LiveRequestsDisabledError()
-
+        endpoint, api_key = self.ensure_available(settings)
         model = settings.vision_model.strip()
-        if not model or settings.vision_max_attempts != 1:
-            raise ConfigurationError()
 
         payload = {
             "model": model,

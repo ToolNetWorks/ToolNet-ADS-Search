@@ -34,7 +34,9 @@ jobs:
       VISION_LIVE_REQUESTS_ENABLED: "false"
       COLLECTOR_ENABLED: "false"
       COLLECTOR_LIVE_REQUESTS_ENABLED: "false"
+      VIDEO_URL_ENABLED: "false"
       VIDEO_SOURCE_LIVE_REQUESTS_ENABLED: "false"
+      ADS_SYNC_ENABLED: "false"
       ADS_RETENTION_CLEANUP_ENABLED: "false"
     steps:
       - name: Checkout repository
@@ -74,6 +76,11 @@ jobs:
           backend/app/services/auth
           backend/app/services/subscriptions
           backend/app/services/admin
+          backend/app/providers/vision
+          backend/app/services/vision
+          backend/app/services/media/recognition.py
+          backend/app/services/media/sources/service.py
+          backend/app/services/media/sources/pipeline.py
 
       - name: Run offline startup, AST DAG & secret scan
         run: bash scripts/dev/verify_offline.sh --backend-only

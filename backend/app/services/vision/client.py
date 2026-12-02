@@ -58,6 +58,15 @@ class OpenAICompatibleVisionClient:
         self.settings = settings or get_settings()
         self.provider = provider or OpenAICompatibleVisionProvider(transport)
 
+    def ensure_available(self) -> None:
+        """Fail closed when live Vision requests are disabled or misconfigured."""
+        try:
+            self.provider.ensure_available(self.settings)
+        except ConfigurationError:
+            raise VisionConfigurationError() from None
+        except LiveRequestsDisabledError:
+            raise VisionLiveRequestsDisabledError() from None
+
     async def analyze(self, image: PreparedImage) -> ProductRecognition:
         return await self._analyze(
             PRODUCT_RECOGNITION_SYSTEM_PROMPT,

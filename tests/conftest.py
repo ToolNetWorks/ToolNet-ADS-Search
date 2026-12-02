@@ -9,6 +9,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def offline_only(monkeypatch):
     """All tests fail closed if a real socket is attempted, even with credentials."""
+    from backend.app.core.config import get_settings
 
     def blocked(*args, **kwargs):
         raise AssertionError("Real network access is forbidden in offline tests")
@@ -17,10 +18,13 @@ def offline_only(monkeypatch):
     monkeypatch.setenv("VISION_LIVE_REQUESTS_ENABLED", "false")
     monkeypatch.setenv("VIDEO_URL_ENABLED", "false")
     monkeypatch.setenv("VIDEO_SOURCE_LIVE_REQUESTS_ENABLED", "false")
+    get_settings.cache_clear()
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket.socket, "connect_ex", blocked)
     monkeypatch.setattr(socket, "create_connection", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture

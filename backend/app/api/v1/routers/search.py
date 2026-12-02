@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, UploadFile
@@ -74,7 +74,10 @@ from backend.app.services.search.local_schemas import (
     LocalSortDirection,
     LocalSortField,
 )
-from backend.app.services.subscriptions import SubscriptionService
+from backend.app.services.subscriptions import (
+    DuplicateIdempotencyKeyError,
+    SubscriptionService,
+)
 from backend.app.services.vision import (
     ProductRecognition,
     ProductRecognitionResult,
@@ -201,6 +204,29 @@ async def get_authorized_ad_detail(
     )
 
 
+def _resolve_idempotency_key(idempotency_key: str | None) -> str:
+    cleaned = (idempotency_key or "").strip()
+    return cleaned or uuid4().hex
+
+
+async def _reserve_ai_quota(
+    subscriptions: SubscriptionService,
+    actor: AuthenticatedActor,
+    *,
+    operation_kind: Literal["image_recognition", "video_recognition"],
+    idempotency_key: str,
+) -> None:
+    quota_result = await subscriptions.consume_customer_quota(
+        actor,
+        operation_kind=operation_kind,
+        idempotency_key=idempotency_key,
+        ai_requests_made=1,
+        reject_duplicate=True,
+    )
+    if getattr(quota_result, "duplicate_replayed", False):
+        raise DuplicateIdempotencyKeyError()
+
+
 @search_router.post("/local", response_model=LocalFirstSearchResponse)
 async def execute_local_search(
     query: LocalSearchQuery,
@@ -215,7 +241,7 @@ async def execute_local_search(
     await subscriptions.consume_customer_quota(
         actor,
         operation_kind="search",
-        idempotency_key=(idempotency_key or uuid4().hex),
+        idempotency_key=_resolve_idempotency_key(idempotency_key),
         upstream_requests_made=0,
         ai_requests_made=0,
     )
@@ -232,7 +258,9 @@ async def execute_customer_search(
 ) -> LocalFirstSearchResponse:
     """Submit local-first search; Gateway supplementation and ingestion are quota gated."""
     _enforce_advanced_filter_entitlement(query, entitlements)
-    return await service.search(actor, query, idempotency_key=idempotency_key or uuid4().hex)
+    return await service.search(
+        actor, query, idempotency_key=_resolve_idempotency_key(idempotency_key)
+    )
 
 
 @search_router.post("/image", response_model=ImageSearchResponse)
@@ -250,18 +278,28 @@ async def search_by_product_image(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> ImageSearchResponse:
     """Bounded image product recognition (TASK 03) + local search + matching (TASK 05)."""
-    await subscriptions.ensure_quota_available(actor, operation_kind="image_recognition")
     max_bytes = settings.vision_max_image_bytes
     raw = await file.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise VisionImageTooLargeError()
-    result = await recognition_service.recognize(raw, country=country)
-    await subscriptions.consume_customer_quota(
-        actor,
-        operation_kind="image_recognition",
-        idempotency_key=(idempotency_key or uuid4().hex),
-        ai_requests_made=1,
-    )
+    resolved_key = _resolve_idempotency_key(idempotency_key)
+    if isinstance(recognition_service, ProductRecognitionService):
+        prepared = recognition_service.preflight(raw, country=country)
+        await _reserve_ai_quota(
+            subscriptions,
+            actor,
+            operation_kind="image_recognition",
+            idempotency_key=resolved_key,
+        )
+        result = await recognition_service.recognize_prepared(prepared, country=country)
+    else:
+        await _reserve_ai_quota(
+            subscriptions,
+            actor,
+            operation_kind="image_recognition",
+            idempotency_key=resolved_key,
+        )
+        result = await recognition_service.recognize(raw, country=country)
     profile = _profile_from_recognition(result.recognition, origin="image_recognition")
     local_resp, matching = await _run_primary_query_and_match(
         queries=result.search_queries,
@@ -289,12 +327,14 @@ async def search_by_product_video(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> VideoUploadSearchResponse:
     """Bounded video upload recognition (TASK 04.1/04.2) + local search + matching."""
-    await subscriptions.ensure_quota_available(actor, operation_kind="video_recognition")
+    if isinstance(video_service, VideoProductRecognitionService):
+        video_service.preflight(country=country)
     max_bytes = settings.video_max_bytes
     temp_path: Path | None = None
     suffix = Path(file.filename or "upload.mp4").suffix.casefold()
     if suffix not in {".mp4", ".mov", ".webm"}:
         suffix = ".mp4"
+    resolved_key = _resolve_idempotency_key(idempotency_key)
     try:
         total = 0
         with NamedTemporaryFile(delete=False, suffix=suffix) as handle:
@@ -309,18 +349,18 @@ async def search_by_product_video(
                 handle.write(chunk)
         if total == 0:
             raise VideoValidationError()
+        await _reserve_ai_quota(
+            subscriptions,
+            actor,
+            operation_kind="video_recognition",
+            idempotency_key=resolved_key,
+        )
         result = await video_service.recognize(temp_path, country=country)
     finally:
         await file.close()
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
 
-    await subscriptions.consume_customer_quota(
-        actor,
-        operation_kind="video_recognition",
-        idempotency_key=(idempotency_key or uuid4().hex),
-        ai_requests_made=1,
-    )
     profile = _profile_from_recognition(result.recognition, origin="video_recognition")
     local_resp, matching = await _run_primary_query_and_match(
         queries=result.search_queries,
@@ -345,20 +385,22 @@ async def search_by_video_url(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> VideoSearchPipelineResult:
     """Bounded social/video URL pipeline (TASK 04.3) honoring fail-closed flags."""
-    await subscriptions.ensure_quota_available(actor, operation_kind="video_recognition")
-    result = await pipeline.search_by_url(
+    if isinstance(pipeline, VideoSearchPipelineService):
+        pipeline.preflight_url(
+            payload.url, country=payload.country, query_index=payload.query_index
+        )
+    await _reserve_ai_quota(
+        subscriptions,
+        actor,
+        operation_kind="video_recognition",
+        idempotency_key=_resolve_idempotency_key(idempotency_key),
+    )
+    return await pipeline.search_by_url(
         payload.url,
         country=payload.country,
         local_search_service=local_search,
         query_index=payload.query_index,
     )
-    await subscriptions.consume_customer_quota(
-        actor,
-        operation_kind="video_recognition",
-        idempotency_key=(idempotency_key or uuid4().hex),
-        ai_requests_made=1,
-    )
-    return result
 
 
 @discovery_router.get("/library", response_model=LibraryResponse)

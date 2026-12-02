@@ -33,13 +33,20 @@ class VideoProductRecognitionService:
         self.client = client or OpenAICompatibleVisionClient(self.settings)
         self.keyword_generator = keyword_generator or KeywordGenerator()
 
+    def preflight(self, *, country: str | None = None) -> str:
+        """Validate country and Vision availability before processing or charging quota."""
+        context = GatewayRequest(
+            country=self.settings.default_country if country is None else country
+        )
+        if isinstance(self.client, OpenAICompatibleVisionClient):
+            self.client.ensure_available()
+        return context.country
+
     async def recognize(
         self, source: Path | str, *, country: str | None = None
     ) -> VideoProductRecognitionResult:
         # Reuse the engine's country contract before spending work or an AI request.
-        context = GatewayRequest(
-            country=self.settings.default_country if country is None else country
-        )
+        resolved_country = self.preflight(country=country)
         started = time.monotonic()
         video = await self.processor.process(source)
         if not video.selected_frames:
@@ -62,7 +69,7 @@ class VideoProductRecognitionService:
             )
         )
         queries = self.keyword_generator.to_search_queries(
-            keywords, country=context.country
+            keywords, country=resolved_country
         )
         return VideoProductRecognitionResult(
             video_sha256=video.video_sha256,

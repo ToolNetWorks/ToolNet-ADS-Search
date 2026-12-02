@@ -24,7 +24,7 @@ def test_security_headers_applied_on_health_and_sensitive_routes():
         assert admin_res.headers["Pragma"] == "no-cache"
 
 
-def test_cors_allows_configured_origins_and_rejects_untrusted_or_wildcard():
+def test_cors_allows_configured_origins_and_rejects_untrusted_or_wildcard(monkeypatch):
     settings = Settings(
         _env_file=None,
         cors_allowed_origins="https://app.toolnet.vn, *, invalid-origin, https://admin.toolnet.vn/",
@@ -34,6 +34,7 @@ def test_cors_allows_configured_origins_and_rejects_untrusted_or_wildcard():
         "https://admin.toolnet.vn",
     ]
 
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001")
     get_settings.cache_clear()
     try:
         with TestClient(create_app()) as client:

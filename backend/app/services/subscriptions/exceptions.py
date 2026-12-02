@@ -23,6 +23,12 @@ class SubscriptionPlanConflictError(ToolNetError):
     message = "Subscription plan code already exists"
 
 
+class DuplicateIdempotencyKeyError(ToolNetError):
+    code = "DUPLICATE_IDEMPOTENCY_KEY"
+    status_code = 409
+    message = "Request with this Idempotency-Key has already been processed"
+
+
 class SubscriptionFeatureDisabledError(PermissionDeniedError):
     code = "SUBSCRIPTION_FEATURE_DISABLED"
     status_code = 403

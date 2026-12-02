@@ -23,8 +23,10 @@ from backend.app.services.auth import (
     decode_access_token,
     enforce_rate_limit,
     hash_password,
+    hash_password_async,
     issue_access_token,
     verify_password,
+    verify_password_async,
 )
 from backend.app.services.history_favorites import SearchHistoryPage
 
@@ -38,6 +40,91 @@ def test_argon2_password_hash_and_fail_closed_verify() -> None:
     assert verify_password("StrongPass123!", hashed) is True
     assert verify_password("WrongPass", hashed) is False
     assert verify_password("StrongPass123!", "corrupt-hash") is False
+
+
+@pytest.mark.asyncio
+async def test_argon2_async_helpers_roundtrip_without_blocking_loop() -> None:
+    import asyncio
+
+    ticks = 0
+
+    async def ticker() -> None:
+        nonlocal ticks
+        for _ in range(5):
+            ticks += 1
+            await asyncio.sleep(0.001)
+
+    ticker_task = asyncio.create_task(ticker())
+    hashed = await hash_password_async("StrongPass123!")
+    assert await verify_password_async("StrongPass123!", hashed) is True
+    assert await verify_password_async("WrongPass123!", hashed) is False
+    await ticker_task
+    assert ticks == 5
+
+
+@pytest.mark.asyncio
+async def test_proxy_headers_isolate_rate_limits_across_docker_nginx_bridge() -> None:
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    limiter = InMemoryRateLimiter()
+    trusted = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
+    async def echo_client_app(scope, receive, send):
+        client_host = scope.get("client", ("", 0))[0]
+        body = client_host.encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-type", b"text/plain")],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+    wrapped = ProxyHeadersMiddleware(echo_client_app, trusted_hosts=trusted)
+
+    # Simulate Docker nginx bridge peer IP 172.18.0.5 forwarding two distinct client IPs
+    async def call_via_peer(peer_ip: str, forwarded_for: str) -> str:
+        captured: list[bytes] = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                captured.append(message["body"])
+
+        await wrapped(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/api/v1/auth/register",
+                "headers": [(b"x-forwarded-for", forwarded_for.encode("ascii"))],
+                "client": (peer_ip, 54321),
+                "scheme": "http",
+            },
+            receive,
+            send,
+        )
+        return b"".join(captured).decode("utf-8")
+
+    # Trusted Docker bridge proxy preserves real client IPs
+    ip_a = await call_via_peer("172.18.0.5", "203.0.113.10")
+    ip_b = await call_via_peer("172.18.0.5", "198.51.100.22")
+    assert ip_a == "203.0.113.10"
+    assert ip_b == "198.51.100.22"
+
+    # Untrusted external IP cannot spoof X-Forwarded-For
+    untrusted_ip = await call_via_peer("198.51.100.99", "203.0.113.10")
+    assert untrusted_ip == "198.51.100.99"
+
+    # Register policy per resolved IP allows separate users independently
+    reg_policy = RateLimitPolicy(scope_prefix="auth_register", limit=1, window_seconds=3600)
+    await enforce_rate_limit(limiter, policy=reg_policy, subject_key=ip_a, now=FIXED_NOW)
+    with pytest.raises(AuthRateLimitExceededError):
+        await enforce_rate_limit(limiter, policy=reg_policy, subject_key=ip_a, now=FIXED_NOW)
+    res_b = await enforce_rate_limit(limiter, policy=reg_policy, subject_key=ip_b, now=FIXED_NOW)
+    assert res_b.allowed is True
 
 
 def test_jwt_issue_decode_expiry_and_fail_closed_secret() -> None:

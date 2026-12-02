@@ -69,10 +69,10 @@ from backend.app.services.auth.security import (
     decode_access_token,
     generate_refresh_token,
     hash_ip_address,
-    hash_password,
+    hash_password_async,
     hash_refresh_token,
     issue_access_token,
-    verify_password,
+    verify_password_async,
 )
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
@@ -160,7 +160,7 @@ class AuthService:
         refresh_hash = hash_refresh_token(refresh_token)
         workspace_name = data.workspace_name or f"{data.full_name.strip()} Workspace"
         slug = build_tenant_slug(workspace_name, tenant_id.hex)
-        pwd_hash = hash_password(data.password)
+        pwd_hash = await hash_password_async(data.password)
 
         async with self._session_factory() as session:
             users_repo = UserRepository(session)
@@ -239,7 +239,7 @@ class AuthService:
                 tenant_id=tenant_id,
                 email=data.email,
                 full_name=data.full_name,
-                password_hash=hash_password(data.password),
+                password_hash=await hash_password_async(data.password),
                 role="admin",
                 status="active",
             )
@@ -261,7 +261,9 @@ class AuthService:
         async with self._session_factory() as session:
             users_repo = UserRepository(session)
             user = await users_repo.get_by_email(data.email)
-            if user is None or not verify_password(data.password, user.password_hash):
+            if user is None or not await verify_password_async(
+                data.password, user.password_hash
+            ):
                 raise InvalidCredentialsError()
             tenant = await TenantRepository(session).get_by_id(user.tenant_id)
             if tenant is None or user.status != "active" or tenant.status != "active":
@@ -466,10 +468,13 @@ class UserManagementService:
             user = await users_repo.get_by_id(actor.user_id)
             if user is None:
                 raise UserNotFoundError()
-            if not verify_password(data.current_password, user.password_hash):
+            if not await verify_password_async(
+                data.current_password, user.password_hash
+            ):
                 raise InvalidCredentialsError()
             await users_repo.update_password(
-                actor.user_id, password_hash=hash_password(data.new_password)
+                actor.user_id,
+                password_hash=await hash_password_async(data.new_password),
             )
             return await SessionRepository(session).revoke_all_for_user(
                 user_id=actor.user_id,
@@ -536,7 +541,7 @@ class UserManagementService:
         self, actor: AuthenticatedActor
     ) -> PersonalDataDeletionSummary:
         now = self._clock().astimezone(UTC)
-        random_unusable = hash_password(secrets.token_urlsafe(32) + "A1!")
+        random_unusable = await hash_password_async(secrets.token_urlsafe(32) + "A1!")
         async with self._session_factory() as session:
             counts = await UserRepository(session).delete_personal_data_and_anonymize(
                 tenant_id=actor.tenant_id,

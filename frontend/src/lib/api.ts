@@ -258,6 +258,7 @@ export const customerApi = {
       local_search: LocalFirstSearchResponse | null;
     }>("/search/image", {
       method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
       body: form,
     });
   },
@@ -274,6 +275,7 @@ export const customerApi = {
       local_search: LocalFirstSearchResponse | null;
     }>("/search/video", {
       method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
       body: form,
     });
   },
@@ -284,6 +286,7 @@ export const customerApi = {
       search_items: LocalSearchAd[];
     }>("/search/url", {
       method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify({ url, country }),
     }),
 

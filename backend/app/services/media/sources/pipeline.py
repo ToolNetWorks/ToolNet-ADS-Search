@@ -139,6 +139,18 @@ class VideoSearchPipelineService:
             matching_service=matching_service,
         )
 
+    def preflight_url(
+        self,
+        url: str,
+        *,
+        country: str | None = None,
+        query_index: int = 0,
+    ) -> None:
+        """Validate URL pipeline prerequisites offline before reserving quota."""
+        if query_index < 0:
+            raise VideoValidationError()
+        self.url_recognizer.preflight(url, country=country)
+
     async def search_by_url(
         self,
         url: str,

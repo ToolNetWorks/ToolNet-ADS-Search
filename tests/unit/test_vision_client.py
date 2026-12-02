@@ -186,6 +186,12 @@ async def test_unmocked_request_fails_closed_when_live_requests_disabled():
     with pytest.raises(VisionLiveRequestsDisabledError):
         await client.analyze(prepared_image())
 
+    unconfigured = OpenAICompatibleVisionClient(Settings(_env_file=None))
+    with pytest.raises(VisionLiveRequestsDisabledError):
+        unconfigured.ensure_available()
+    with pytest.raises(VisionLiveRequestsDisabledError):
+        await unconfigured.analyze(prepared_image())
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(

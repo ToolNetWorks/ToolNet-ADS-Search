@@ -25,6 +25,7 @@ from backend.app.schemas.campaign import CampaignEntitlementSpec
 from backend.app.schemas.history_favorites import UserActivityEntitlementSpec
 from backend.app.schemas.media_download import MediaDownloadEntitlementSpec
 from backend.app.services.subscriptions.exceptions import (
+    DuplicateIdempotencyKeyError,
     ImageRecognitionQuotaExceededError,
     SearchQuotaExceededError,
     SubscriptionExpiredError,
@@ -381,6 +382,7 @@ class SubscriptionService:
         ai_requests_made: int = 0,
         provider_name: str | None = None,
         upstream_provider_quota_remaining: int | None = None,
+        reject_duplicate: bool = False,
     ) -> QuotaConsumptionResult:
         """Enforce customer subscription limits separately from upstream provider quota."""
         if (
@@ -414,6 +416,8 @@ class SubscriptionService:
                 provider_name=provider_name,
                 recorded_at=now,
             )
+        if replayed and reject_duplicate:
+            raise DuplicateIdempotencyKeyError()
         if not allowed:
             err_cls = _OPERATION_ERROR_CLS.get(operation_kind, SearchQuotaExceededError)
             raise err_cls()

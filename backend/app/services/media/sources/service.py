@@ -46,6 +46,19 @@ class VideoURLRecognitionService:
             raise VideoURLValidationError()
         return await self._recognize(media.url, country=country, ads_media=True)
 
+    def preflight(
+        self, url: str, *, country: str | None = None, ads_media: bool = False
+    ) -> None:
+        """Validate feature flags, country, URL safety, and Vision readiness offline."""
+        if not self.settings.video_url_enabled:
+            raise VideoURLDisabledError()
+        context = GatewayRequest(
+            country=self.settings.default_country if country is None else country
+        )
+        source = self.resolver.resolve(url, ads_media=ads_media)
+        self.registry.get(source.source_platform)
+        self.recognizer.preflight(country=context.country)
+
     async def _recognize(
         self, url: str, *, country: str | None, ads_media: bool
     ) -> VideoURLRecognitionResult:

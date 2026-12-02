@@ -1,4 +1,4 @@
-# Multi-stage Dockerfile for ToolNet ADS Search Customer Dashboard (Next.js 15)
+# Multi-stage Dockerfile for ToolNet ADS Search Customer Dashboard (Next.js 16)
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./

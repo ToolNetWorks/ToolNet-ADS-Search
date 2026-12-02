@@ -4,20 +4,45 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from io import BytesIO
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import pytest
+from PIL import Image
 
+from backend.app.api.v1 import deps
 from backend.app.core.config import Settings
+from backend.app.main import create_app
 from backend.app.repositories import PostgresMediaDownloadLedger
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.schemas.media_download import MediaDownloadRequestRecord
+from backend.app.schemas.search import SearchQuery
 from backend.app.services.auth import AuthService, PostgresRateLimiter, RegisterRequest
+from backend.app.services.matching import (
+    ProductMatchingService,
+    ProductProfile,
+)
 from backend.app.services.media.downloads.exceptions import (
     MediaDownloadConcurrencyError,
 )
+from backend.app.services.media.recognition_schemas import (
+    AnalyzedVideoFrame,
+    VideoProductRecognitionResult,
+)
+from backend.app.services.media.schemas import FrameQuality
+from backend.app.services.media.sources import VideoSearchPipelineResult
+from backend.app.services.media.sources.schemas import VideoURLRecognitionResult
+from backend.app.services.search.local_schemas import (
+    CoverageAssessment,
+    FreshnessAssessment,
+    LocalFirstSearchResponse,
+)
 from backend.app.services.subscriptions import (
     CheckoutIntentRequest,
+    DuplicateIdempotencyKeyError,
+    ImageRecognitionQuotaExceededError,
     PaymentOrderInvalidError,
     PaymentService,
     PaymentWebhookVerificationError,
@@ -443,3 +468,302 @@ async def test_pg_media_download_ledger_quota_and_admin_stats(pg_session_factory
     stats_all = await ledger.get_usage_stats()
     assert stats_all.rejected_before_authorization >= 1
     assert stats_all.by_reason_code["MEDIA_URL_EXPIRED"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_pg_ai_search_routes_reserve_quota_and_reject_duplicate_idempotency(
+    pg_session_factory,
+) -> None:
+    """Verify limit=2 cannot be bypassed by sending the same Idempotency-Key 20 times."""
+    from backend.app.services.vision import (
+        KeywordSuggestions,
+        ProductRecognition,
+        ProductRecognitionResult,
+    )
+
+    factory = pg_session_factory
+    tx = tx_factory(factory)
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    now = datetime(2026, 12, 2, 18, 0, 0, tzinfo=UTC)
+    sub_svc = SubscriptionService(settings=settings, session_factory=tx, clock=lambda: now)
+    await sub_svc.seed_plans(
+        [
+            SubscriptionPlanCreate(
+                plan_code="ai_cap_2",
+                display_name="AI Cap 2",
+                tier_order=10,
+                billing_cycle_days=30,
+                price_amount=Decimal("0.00"),
+                daily_search_limit=10,
+                daily_image_recognition_limit=2,
+                daily_video_recognition_limit=2,
+                daily_upstream_refresh_limit=2,
+                daily_media_download_limit=2,
+                fair_use_rpm=30,
+            )
+        ]
+    )
+    auth = AuthService(
+        settings=settings,
+        session_factory=tx,
+        rate_limiter=PostgresRateLimiter(session_factory=tx),
+        explicit_jwt_secret=TEST_JWT_SECRET,
+        clock=lambda: now,
+    )
+    reg = await auth.register(
+        RegisterRequest(
+            email="ai-quota-guard@example.com",
+            password="StrongPass123!",
+            full_name="Quota Guard",
+        )
+    )
+    await sub_svc.assign_plan(tenant_id=reg.user.tenant_id, plan_code="ai_cap_2")
+    actor = AuthenticatedActor(
+        tenant_id=reg.user.tenant_id,
+        user_id=reg.user.user_id,
+        session_id=reg.session_id,
+        role=reg.user.role,
+        email=reg.user.email,
+        full_name=reg.user.full_name,
+    )
+
+    sample_recog = ProductRecognition(
+        product_name="Ao thun cotton",
+        product_category="Thoi trang",
+        product_subcategory=None,
+        brand=None,
+        model_name=None,
+        colors=["den"],
+        materials=["cotton"],
+        visible_text=[],
+        distinguishing_features=[],
+        primary_keyword="Ao thun cotton",
+        alternative_keywords_vi=[],
+        alternative_keywords_en=[],
+        confidence=0.9,
+        uncertainties=[],
+    )
+    mock_recog = AsyncMock()
+    mock_recog.recognize = AsyncMock(
+        return_value=ProductRecognitionResult(
+            recognition=sample_recog,
+            keywords=KeywordSuggestions(
+                primary_keyword="Ao thun cotton",
+                alternative_keywords_vi=[],
+                alternative_keywords_en=[],
+            ),
+            image_sha256="a" * 64,
+            search_queries=[SearchQuery(keyword="Ao thun cotton", country="VN")],
+        )
+    )
+    mock_video = AsyncMock()
+    mock_video.recognize = AsyncMock(
+        return_value=VideoProductRecognitionResult(
+            video_sha256="b" * 64,
+            duration_seconds=5.0,
+            analyzed_frames=(
+                AnalyzedVideoFrame(
+                    timestamp_seconds=1.0,
+                    sha256="c" * 64,
+                    width=640,
+                    height=640,
+                    quality=FrameQuality(
+                        brightness=0.5,
+                        dark_fraction=0.05,
+                        clipped_fraction=0.02,
+                        sharpness=100.0,
+                        detail_coverage=0.8,
+                        score=0.9,
+                    ),
+                ),
+            ),
+            recognition=sample_recog,
+            keywords=KeywordSuggestions(
+                primary_keyword="Ao thun cotton",
+                alternative_keywords_vi=[],
+                alternative_keywords_en=[],
+            ),
+            search_queries=[SearchQuery(keyword="Ao thun cotton", country="VN")],
+            elapsed_ms=10.0,
+        )
+    )
+    url_profile = ProductProfile(origin="video_recognition", name="Ao thun cotton")
+    mock_pipeline = AsyncMock()
+    mock_pipeline.search_by_url = AsyncMock(
+        return_value=VideoSearchPipelineResult(
+            url_recognition=VideoURLRecognitionResult(
+                source_platform="instagram",
+                source_video_id="123456",
+                normalized_source_url="https://www.instagram.com/reel/C0123456789/",
+                video_sha256="b" * 64,
+                duration_seconds=5.0,
+                recognition=sample_recog,
+                keywords=KeywordSuggestions(
+                    primary_keyword="Ao thun cotton",
+                    alternative_keywords_vi=[],
+                    alternative_keywords_en=[],
+                ),
+                search_queries=[SearchQuery(keyword="Ao thun cotton", country="VN")],
+                processing_time_ms=10.0,
+            ),
+            product_profile=url_profile,
+            executed_query=None,
+            search_source="none",
+            search_items=[],
+            matching=ProductMatchingService().match(url_profile, ()),
+        )
+    )
+    mock_local = AsyncMock()
+    mock_local.search = AsyncMock(
+        return_value=LocalFirstSearchResponse(
+            items=[],
+            returned_count=0,
+            has_more=False,
+            next_cursor=None,
+            search_mode="local_only",
+            data_source="local",
+            freshness_status="empty",
+            coverage_status="empty",
+            last_observed_at=None,
+            upstream_attempted=False,
+            upstream_status="not_requested",
+            partial_result=False,
+            query_fingerprint="d" * 64,
+            freshness=FreshnessAssessment(
+                status="empty",
+                freshness_threshold_seconds=3600,
+                note="Empty local scope.",
+            ),
+            coverage=CoverageAssessment(
+                status="empty",
+                returned_count=0,
+                has_more=False,
+                min_results_threshold=1,
+                effective_min_results=1,
+                scope_description="Local PG",
+            ),
+        )
+    )
+
+    app = create_app()
+    app.dependency_overrides[deps.get_current_actor] = lambda: actor
+    app.dependency_overrides[deps.get_subscription_service] = lambda: sub_svc
+    app.dependency_overrides[deps.get_product_recognition_service] = lambda: mock_recog
+    app.dependency_overrides[deps.get_video_recognition_service] = lambda: mock_video
+    app.dependency_overrides[deps.get_video_pipeline_service] = lambda: mock_pipeline
+    app.dependency_overrides[deps.get_local_search_service] = lambda: mock_local
+
+    buf = BytesIO()
+    Image.new("RGB", (8, 8), color=(10, 20, 30)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+    mp4_bytes = b"\x00\x00\x00\x18ftypmp42" + b"0" * 64
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            # 1. Image search: 20 calls with identical Idempotency-Key -> 1 HTTP 200, 19 HTTP 409, 1 AI call
+            statuses = []
+            for _ in range(20):
+                resp = await client.post(
+                    "/api/v1/search/image",
+                    headers={"Idempotency-Key": "img-replay-key"},
+                    files={"file": ("item.png", png_bytes, "image/png")},
+                    data={"country": "VN"},
+                )
+                statuses.append(resp.status_code)
+            assert statuses == [200] + [409] * 19
+            assert mock_recog.recognize.await_count == 1
+
+            # Second distinct key succeeds (2/2), third distinct key hits 429 BEFORE AI
+            ok2 = await client.post(
+                "/api/v1/search/image",
+                headers={"Idempotency-Key": "img-distinct-2"},
+                files={"file": ("item.png", png_bytes, "image/png")},
+                data={"country": "VN"},
+            )
+            assert ok2.status_code == 200
+            assert mock_recog.recognize.await_count == 2
+
+            over_img = await client.post(
+                "/api/v1/search/image",
+                headers={"Idempotency-Key": "img-distinct-3"},
+                files={"file": ("item.png", png_bytes, "image/png")},
+                data={"country": "VN"},
+            )
+            assert over_img.status_code == 429
+            assert over_img.json()["error"]["code"] == "IMAGE_RECOGNITION_QUOTA_EXCEEDED"
+            assert mock_recog.recognize.await_count == 2
+
+            # Direct service reject_duplicate check also enforces long (>128 char) key normalization
+            long_key = "k" * 160
+            await sub_svc.consume_customer_quota(
+                actor,
+                operation_kind="search",
+                idempotency_key=long_key,
+                reject_duplicate=True,
+            )
+            with pytest.raises(DuplicateIdempotencyKeyError):
+                await sub_svc.consume_customer_quota(
+                    actor,
+                    operation_kind="search",
+                    idempotency_key=long_key,
+                    reject_duplicate=True,
+                )
+
+            # 2. Video + URL share video_recognition limit=2: duplicate key -> 409, 3rd distinct -> 429
+            vid_ok = await client.post(
+                "/api/v1/search/video",
+                headers={"Idempotency-Key": "vid-replay-key"},
+                files={"file": ("clip.mp4", mp4_bytes, "video/mp4")},
+                data={"country": "VN"},
+            )
+            assert vid_ok.status_code == 200
+            vid_dup = await client.post(
+                "/api/v1/search/video",
+                headers={"Idempotency-Key": "vid-replay-key"},
+                files={"file": ("clip.mp4", mp4_bytes, "video/mp4")},
+                data={"country": "VN"},
+            )
+            assert vid_dup.status_code == 409
+            assert vid_dup.json()["error"]["code"] == "DUPLICATE_IDEMPOTENCY_KEY"
+            assert mock_video.recognize.await_count == 1
+
+            url_ok = await client.post(
+                "/api/v1/search/url",
+                headers={"Idempotency-Key": "url-replay-key"},
+                json={"url": "https://www.instagram.com/reel/C0123456789/", "country": "VN"},
+            )
+            assert url_ok.status_code == 200
+            url_dup = await client.post(
+                "/api/v1/search/url",
+                headers={"Idempotency-Key": "url-replay-key"},
+                json={"url": "https://www.instagram.com/reel/C0123456789/", "country": "VN"},
+            )
+            assert url_dup.status_code == 409
+            assert url_dup.json()["error"]["code"] == "DUPLICATE_IDEMPOTENCY_KEY"
+            assert mock_pipeline.search_by_url.await_count == 1
+
+            url_over = await client.post(
+                "/api/v1/search/url",
+                headers={"Idempotency-Key": "url-distinct-3"},
+                json={"url": "https://www.instagram.com/reel/C0123456789/", "country": "VN"},
+            )
+            assert url_over.status_code == 429
+            assert url_over.json()["error"]["code"] == "VIDEO_RECOGNITION_QUOTA_EXCEEDED"
+            assert mock_pipeline.search_by_url.await_count == 1
+    finally:
+        app.dependency_overrides.clear()
+
+    summary = await sub_svc.get_usage_summary(actor)
+    usage_map = {item.operation_kind: item.used_today for item in summary.operations}
+    assert usage_map["image_recognition"] == 2
+    assert usage_map["video_recognition"] == 2
+    with pytest.raises(ImageRecognitionQuotaExceededError):
+        await sub_svc.consume_customer_quota(
+            actor,
+            operation_kind="image_recognition",
+            idempotency_key="after-cap",
+            reject_duplicate=True,
+        )

@@ -1,9 +1,14 @@
+from pydantic import ValidationError as PydanticValidationError
+
 from backend.app.core.config import Settings, get_settings
+from backend.app.providers.gateway.schemas import GatewayRequest
 from backend.app.services.vision.client import OpenAICompatibleVisionClient
+from backend.app.services.vision.exceptions import VisionValidationError
 from backend.app.services.vision.keywords import KeywordGenerator
 from backend.app.services.vision.preprocessor import ImagePreprocessor
 from backend.app.services.vision.schemas import (
     ImageRecognitionRequest,
+    PreparedImage,
     ProductRecognitionResult,
 )
 
@@ -23,13 +28,30 @@ class ProductRecognitionService:
         self.client = client or OpenAICompatibleVisionClient(self.settings)
         self.keyword_generator = keyword_generator or KeywordGenerator()
 
-    async def recognize(
+    def preflight(
         self,
         upload: ImageRecognitionRequest | bytes,
         *,
         country: str | None = None,
+    ) -> PreparedImage:
+        """Validate live gate, country, and local image payload before reserving quota."""
+        try:
+            GatewayRequest(
+                country=self.settings.default_country if country is None else country
+            )
+        except PydanticValidationError:
+            raise VisionValidationError() from None
+        if isinstance(self.client, OpenAICompatibleVisionClient):
+            self.client.ensure_available()
+        return self.preprocessor.prepare(upload)
+
+    async def recognize_prepared(
+        self,
+        prepared: PreparedImage,
+        *,
+        country: str | None = None,
     ) -> ProductRecognitionResult:
-        prepared = self.preprocessor.prepare(upload)
+        """Execute AI recognition on an already-validated image payload."""
         recognition = await self.client.analyze(prepared)
         keywords = self.keyword_generator.generate(recognition)
         search_queries = self.keyword_generator.to_search_queries(
@@ -42,3 +64,12 @@ class ProductRecognitionService:
             image_sha256=prepared.sha256,
             search_queries=search_queries,
         )
+
+    async def recognize(
+        self,
+        upload: ImageRecognitionRequest | bytes,
+        *,
+        country: str | None = None,
+    ) -> ProductRecognitionResult:
+        prepared = self.preflight(upload, country=country)
+        return await self.recognize_prepared(prepared, country=country)
