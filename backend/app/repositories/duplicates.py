@@ -725,6 +725,56 @@ class DuplicateRepository:
         )
         return details[0] if details else None
 
+    async def get_authorized_group_id_for_advertisement(
+        self,
+        advertisement_id: UUID,
+        *,
+        algorithm_version: str,
+        permitted_providers: frozenset[str],
+        provider_allowed_countries: Mapping[str, frozenset[str] | None],
+        evaluated_at: datetime,
+    ) -> UUID | None:
+        """Return authorized creative_group_id if advertisement belongs to a valid >=2 group."""
+
+        if not permitted_providers:
+            return None
+
+        policy_pred = advertisement_source_policy_predicate(
+            permitted_providers=permitted_providers,
+            evaluated_at=evaluated_at,
+            provider_allowed_countries=provider_allowed_countries,
+        )
+        target_group_id = await self.session.scalar(
+            select(CreativeGroupMember.group_id)
+            .join(
+                Advertisement,
+                Advertisement.id == CreativeGroupMember.advertisement_id,
+            )
+            .where(
+                CreativeGroupMember.advertisement_id == advertisement_id,
+                CreativeGroupMember.algorithm_version == algorithm_version,
+                policy_pred,
+            )
+        )
+        if target_group_id is None:
+            return None
+
+        auth_count = await self.session.scalar(
+            select(func.count(CreativeGroupMember.id))
+            .select_from(CreativeGroupMember)
+            .join(
+                Advertisement,
+                Advertisement.id == CreativeGroupMember.advertisement_id,
+            )
+            .where(
+                CreativeGroupMember.group_id == target_group_id,
+                policy_pred,
+            )
+        )
+        if not auth_count or int(auth_count) < 2:
+            return None
+        return target_group_id
+
     async def list_groups(
         self,
         *,

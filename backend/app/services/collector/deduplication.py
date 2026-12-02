@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
 import re
 from collections.abc import Sequence
@@ -12,7 +11,6 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError as PydanticValidationError
 
-from backend.app.models.domain import DOMAIN_EXCLUSIONS
 from backend.app.providers.gateway.schemas import CacheState
 from backend.app.schemas.ads import AdMedia, NormalizedAd
 from backend.app.services.collector.policy import SourceStoragePolicy
@@ -22,37 +20,12 @@ from backend.app.services.collector.provenance import (
     resolve_observation_timing,
 )
 from backend.app.services.collector.schemas import SkippedRecord
+from backend.app.utils.domain_normalization import normalize_product_domain
 from backend.app.utils.url_safety import public_url_for_storage
 
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 _PHASH_RE = re.compile(r"^[a-f0-9]{16}$")
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
-_DOMAIN_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-
-_TRACKING_AND_REDIRECT_DOMAINS = DOMAIN_EXCLUSIONS | frozenset(
-    {
-        "fb.watch",
-        "m.me",
-        "wa.me",
-        "whatsapp.com",
-        "tiktok.com",
-        "vt.tiktok.com",
-        "vm.tiktok.com",
-        "youtube.com",
-        "youtu.be",
-        "goo.gl",
-        "ow.ly",
-        "is.gd",
-        "rebrand.ly",
-        "shorturl.at",
-        "cutt.ly",
-        "buff.ly",
-        "t.me",
-        "doubleclick.net",
-        "adservice.google.com",
-        "localhost",
-    }
-)
 
 _TEMPORARY_CDN_SUFFIXES = (
     "fbcdn.net",
@@ -79,63 +52,6 @@ _TEMPORARY_QUERY_MARKERS = (
     "access_token=",
     "api_key=",
 )
-
-_SECOND_LEVEL_SUFFIXES = frozenset(
-    {
-        "com.vn",
-        "net.vn",
-        "org.vn",
-        "edu.vn",
-        "gov.vn",
-        "info.vn",
-        "biz.vn",
-        "int.vn",
-        "ac.vn",
-        "pro.vn",
-        "health.vn",
-        "name.vn",
-        "co.uk",
-        "org.uk",
-        "me.uk",
-        "net.uk",
-        "ac.uk",
-        "gov.uk",
-        "com.au",
-        "net.au",
-        "org.au",
-        "edu.au",
-        "co.jp",
-        "ne.jp",
-        "or.jp",
-        "ac.jp",
-        "go.jp",
-        "co.kr",
-        "or.kr",
-        "ne.kr",
-        "com.sg",
-        "org.sg",
-        "edu.sg",
-        "com.tw",
-        "org.tw",
-        "com.hk",
-        "com.cn",
-        "net.cn",
-        "org.cn",
-        "com.my",
-        "com.ph",
-        "co.id",
-        "co.th",
-        "in.th",
-        "com.br",
-        "com.mx",
-        "co.za",
-        "co.nz",
-        "co.in",
-        "net.in",
-        "org.in",
-    }
-)
-
 
 @dataclass(frozen=True)
 class PreparedFanpage:
@@ -232,63 +148,6 @@ class PreparedBatch:
     skipped_records: list[SkippedRecord]
     invalid_count: int
     duplicate_count: int
-
-
-def normalize_product_domain(landing_url: str | None) -> tuple[str, str] | None:
-    """Extract normalized `(hostname, registrable_domain)` for product landing URLs.
-
-    Returns `None` for empty/unsafe URLs, IP literals, Facebook/Instagram
-    domains, and known tracking/shortener redirect hosts. Never makes network calls.
-    """
-
-    if not landing_url:
-        return None
-    parts = urlsplit(landing_url)
-    host = parts.hostname
-    if not host:
-        return None
-
-    try:
-        hostname = host.rstrip(".").encode("idna").decode("ascii").casefold()
-    except UnicodeError:
-        return None
-
-    if not hostname or len(hostname) > 253 or "." not in hostname:
-        return None
-    try:
-        ipaddress.ip_address(hostname)
-        return None
-    except ValueError:
-        pass
-
-    labels = hostname.split(".")
-    if any(not _DOMAIN_LABEL_RE.fullmatch(label) for label in labels):
-        return None
-    tld = labels[-1]
-    if tld.isdigit() or tld in {"local", "internal", "arpa", "localhost"}:
-        return None
-    if _is_excluded_domain(hostname):
-        return None
-
-    if len(labels) >= 3 and ".".join(labels[-2:]) in _SECOND_LEVEL_SUFFIXES:
-        registrable = ".".join(labels[-3:])
-    else:
-        registrable = ".".join(labels[-2:])
-
-    if _is_excluded_domain(registrable):
-        return None
-    return hostname, registrable
-
-
-def _is_excluded_domain(hostname: str) -> bool:
-    if hostname in _TRACKING_AND_REDIRECT_DOMAINS:
-        return True
-    if any(
-        hostname.endswith(f".{blocked}") for blocked in _TRACKING_AND_REDIRECT_DOMAINS
-    ):
-        return True
-    first_label = hostname.split(".", 1)[0]
-    return first_label in {"click", "track", "redirect", "redir"}
 
 
 def prepare_batch(

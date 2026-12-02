@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models import Advertisement
 from backend.app.repositories.base import BaseRepository
+from backend.app.repositories.source_policy import advertisement_source_policy_predicate
 from backend.app.utils.text_normalization import normalize_optional_search_text
 from backend.app.utils.url_safety import public_url_for_storage
 
@@ -388,6 +389,37 @@ class AdvertisementRepository(BaseRepository[Advertisement]):
             "last_seen_at": Advertisement.last_seen_at,
             "updated_at": Advertisement.updated_at,
         }
+
+    async def get_authorized_page_identity(
+        self,
+        advertisement_id: UUID,
+        *,
+        permitted_providers: frozenset[str],
+        provider_allowed_countries: Mapping[str, frozenset[str] | None],
+        evaluated_at: datetime,
+    ) -> tuple[str, str] | None:
+        """Return `(platform, page_id)` only if advertisement passes source policy."""
+
+        if not permitted_providers:
+            return None
+
+        policy_pred = advertisement_source_policy_predicate(
+            permitted_providers=permitted_providers,
+            evaluated_at=evaluated_at,
+            provider_allowed_countries=provider_allowed_countries,
+        )
+        row = (
+            await self.session.execute(
+                select(Advertisement.platform, Advertisement.page_id).where(
+                    Advertisement.id == advertisement_id,
+                    Advertisement.page_id.is_not(None),
+                    policy_pred,
+                )
+            )
+        ).first()
+        if row is None or row.page_id is None:
+            return None
+        return str(row.platform), str(row.page_id)
 
 
 def _determine_was_updated(

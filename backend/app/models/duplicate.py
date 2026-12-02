@@ -22,6 +22,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from backend.app.db.base import Base, TimestampMixin, UTCDateTime, UUIDPrimaryKey
 from backend.app.models._types import JSONDocument, require_sha256
 
+DUPLICATE_ALGORITHM_VERSION = "creative-dup-v1.0"
+
 if TYPE_CHECKING:
     from backend.app.models.advertisement import Advertisement
 

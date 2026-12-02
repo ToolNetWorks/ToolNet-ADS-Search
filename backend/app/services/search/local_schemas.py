@@ -21,6 +21,10 @@ from backend.app.services.search.exceptions import (
     UnsupportedSortError,
 )
 from backend.app.services.search.schemas import SearchAd
+from backend.app.utils.domain_normalization import (
+    normalize_domain_search_fragment,
+    parse_domain_or_url_input,
+)
 
 SearchExecutionMode = Literal["local_only", "auto", "refresh"]
 DataSource = Literal["local", "gateway", "hybrid"]
@@ -66,8 +70,13 @@ class LocalSearchFilters(BaseModel):
     statuses: list[LocalAdStatus] | None = Field(default=None, min_length=1, max_length=4)
     page_id: str | None = Field(default=None, min_length=1, max_length=255)
     fanpage_name: str | None = Field(default=None, min_length=1, max_length=500)
+    page_name: str | None = Field(default=None, min_length=1, max_length=500)
     verified_domain: str | None = Field(default=None, min_length=1, max_length=253)
+    domain: str | None = Field(default=None, min_length=1, max_length=2048)
+    domain_match_mode: Literal["exact", "fuzzy"] = "exact"
+    verified_domains_any: list[str] | None = Field(default=None, min_length=1, max_length=20)
     category: str | None = Field(default=None, min_length=1, max_length=255)
+    exclude_advertisement_id: UUID | None = None
     start_date_from: date | None = None
     start_date_to: date | None = None
     end_date_from: date | None = None
@@ -143,6 +152,44 @@ class LocalSearchFilters(BaseModel):
             )
         if self.statuses is not None:
             self.statuses = sorted(set(self.statuses))
+
+        if self.fanpage_name is not None and self.page_name is not None:
+            raise ValueError(
+                "Specify either fanpage_name or page_name, not both simultaneously."
+            )
+        if self.verified_domain is not None and self.domain is not None:
+            raise ValueError(
+                "Specify either verified_domain or domain, not both simultaneously."
+            )
+        if self.verified_domains_any is not None and (
+            self.verified_domain is not None or self.domain is not None
+        ):
+            raise ValueError(
+                "Specify verified_domains_any separately from domain/verified_domain."
+            )
+        if self.verified_domains_any is not None:
+            normalized_any: list[str] = []
+            for entry in self.verified_domains_any:
+                parsed_entry = parse_domain_or_url_input(entry)
+                if parsed_entry is None:
+                    raise ValueError("verified_domains_any entries must be valid product domains.")
+                normalized_any.append(parsed_entry.registrable_domain)
+            self.verified_domains_any = sorted(set(normalized_any))
+        if self.domain is not None:
+            if self.domain_match_mode == "exact":
+                parsed_domain = parse_domain_or_url_input(self.domain)
+                if parsed_domain is None:
+                    raise ValueError(
+                        "domain must be a valid non-excluded product domain, subdomain, or URL."
+                    )
+                self.domain = parsed_domain.canonical_hostname
+            else:
+                fragment = normalize_domain_search_fragment(self.domain)
+                if fragment is None:
+                    raise ValueError(
+                        "fuzzy domain search requires at least 3 valid non-excluded hostname characters."
+                    )
+                self.domain = fragment
 
         if (
             self.start_date_from is not None

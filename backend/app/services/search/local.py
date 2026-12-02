@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import DatabaseError
 from backend.app.db.session import session_transaction
+from backend.app.models.duplicate import DUPLICATE_ALGORITHM_VERSION
 from backend.app.repositories.ad_search import (
     AdSearchRepository,
     LocalAdCursorKey,
@@ -22,7 +23,6 @@ from backend.app.repositories.ad_search import (
     LocalAdSearchRow,
 )
 from backend.app.schemas.ads import AdMedia, MetricRange, NormalizedAd
-from backend.app.services.analytics.duplicate.schemas import ALGORITHM_VERSION
 from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.search.exceptions import (
     LocalSearchDisabledError,
@@ -214,9 +214,21 @@ class LocalSearchService:
             media_type=f.media_type,
             statuses=statuses,
             page_id=f.page_id,
-            fanpage_name=f.fanpage_name,
+            fanpage_name=f.fanpage_name or f.page_name,
             verified_domain=f.verified_domain,
+            domain=f.domain,
+            domain_match_mode=f.domain_match_mode,
+            verified_domains_any=(
+                tuple(f.verified_domains_any)
+                if f.verified_domains_any is not None
+                else ()
+            ),
             category=f.category,
+            exclude_advertisement_ids=(
+                (f.exclude_advertisement_id,)
+                if f.exclude_advertisement_id is not None
+                else ()
+            ),
             start_date_from=f.start_date_from,
             start_date_to=f.start_date_to,
             end_date_from=f.end_date_from,
@@ -228,7 +240,7 @@ class LocalSearchService:
             similar_creative_count_min=f.similar_creative_count_min,
             similar_creative_count_max=f.similar_creative_count_max,
             creative_group_id=f.creative_group_id,
-            duplicate_algorithm_version=ALGORITHM_VERSION,
+            duplicate_algorithm_version=DUPLICATE_ALGORITHM_VERSION,
             sort_by=query.resolved_sort_by,
             sort_direction=query.sort_direction,
             page_size=query.page_size,

@@ -42,7 +42,12 @@ from backend.app.models import (
     Fanpage,
 )
 from backend.app.models.domain import advertisement_domains
+from backend.app.models.duplicate import DUPLICATE_ALGORITHM_VERSION
 from backend.app.repositories.source_policy import advertisement_source_policy_predicate
+from backend.app.utils.domain_normalization import (
+    normalize_domain_search_fragment,
+    parse_domain_or_url_input,
+)
 from backend.app.utils.text_normalization import normalize_search_text
 
 LocalSortField = Literal[
@@ -93,7 +98,11 @@ class LocalAdSearchCriteria:
     page_id: str | None = None
     fanpage_name: str | None = None
     verified_domain: str | None = None
+    domain: str | None = None
+    domain_match_mode: Literal["exact", "fuzzy"] = "exact"
+    verified_domains_any: tuple[str, ...] = ()
     category: str | None = None
+    exclude_advertisement_ids: tuple[UUID, ...] = ()
     start_date_from: date | None = None
     start_date_to: date | None = None
     end_date_from: date | None = None
@@ -105,7 +114,7 @@ class LocalAdSearchCriteria:
     similar_creative_count_min: int | None = None
     similar_creative_count_max: int | None = None
     creative_group_id: UUID | None = None
-    duplicate_algorithm_version: str = "creative-dup-v1.0"
+    duplicate_algorithm_version: str = DUPLICATE_ALGORITHM_VERSION
     sort_by: LocalSortField = "last_seen_at"
     sort_direction: LocalSortDirection = "desc"
     page_size: int = 20
@@ -999,6 +1008,64 @@ def _filter_predicates(
                 ),
             )
         )
+
+    if criteria.domain is not None:
+        if criteria.domain_match_mode == "exact":
+            parsed = parse_domain_or_url_input(criteria.domain)
+            if parsed is None:
+                predicates.append(literal(False))
+            elif parsed.is_subdomain:
+                hosts = sorted({parsed.hostname, parsed.canonical_hostname})
+                predicates.append(
+                    exists().where(
+                        advertisement_domains.c.advertisement_id == Advertisement.id,
+                        Domain.id == advertisement_domains.c.domain_id,
+                        Domain.verification_status == "verified",
+                        Domain.hostname.in_(hosts),
+                    )
+                )
+            else:
+                predicates.append(
+                    exists().where(
+                        advertisement_domains.c.advertisement_id == Advertisement.id,
+                        Domain.id == advertisement_domains.c.domain_id,
+                        Domain.verification_status == "verified",
+                        Domain.registrable_domain == parsed.registrable_domain,
+                    )
+                )
+        else:
+            fragment = normalize_domain_search_fragment(criteria.domain)
+            if fragment is None:
+                predicates.append(literal(False))
+            else:
+                escaped = _escape_like(fragment)
+                fuzzy_clauses = [
+                    Domain.registrable_domain.like(f"%{escaped}%", escape="\\"),
+                    Domain.hostname.like(f"%{escaped}%", escape="\\"),
+                ]
+                if len(fragment) >= 4:
+                    fuzzy_clauses.append(Domain.registrable_domain.op("%")(fragment))
+                predicates.append(
+                    exists().where(
+                        advertisement_domains.c.advertisement_id == Advertisement.id,
+                        Domain.id == advertisement_domains.c.domain_id,
+                        Domain.verification_status == "verified",
+                        or_(*fuzzy_clauses),
+                    )
+                )
+
+    if criteria.verified_domains_any:
+        predicates.append(
+            exists().where(
+                advertisement_domains.c.advertisement_id == Advertisement.id,
+                Domain.id == advertisement_domains.c.domain_id,
+                Domain.verification_status == "verified",
+                Domain.registrable_domain.in_(sorted(set(criteria.verified_domains_any))),
+            )
+        )
+
+    if criteria.exclude_advertisement_ids:
+        predicates.append(Advertisement.id.not_in(criteria.exclude_advertisement_ids))
 
     if criteria.category is not None:
         predicates.append(

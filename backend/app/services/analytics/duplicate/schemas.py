@@ -8,7 +8,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-ALGORITHM_VERSION = "creative-dup-v1.0"
+from backend.app.models.duplicate import DUPLICATE_ALGORITHM_VERSION
+
+ALGORITHM_VERSION = DUPLICATE_ALGORITHM_VERSION
 
 DuplicateClassification = Literal[
     "SAME_ADVERTISEMENT",
