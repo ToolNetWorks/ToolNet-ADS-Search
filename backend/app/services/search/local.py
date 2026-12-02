@@ -1,4 +1,4 @@
-"""Local PostgreSQL advertisement search service with source policy enforcement."""
+"""Local PostgreSQL advertisement search service with retention-aware reads."""
 
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ class LocalSearchService:
             )
 
         evaluated_at = self._clock().astimezone(UTC)
-        permitted_providers = self.policy_registry.storable_providers()
+        permitted_providers = self.policy_registry.displayable_providers()
         if not permitted_providers:
             freshness, coverage = evaluate_freshness_and_coverage(
                 items=[],
@@ -362,8 +362,8 @@ def row_to_local_search_ad(
             creative_media_types.add(creative.media_type)
         policy = policy_registry.get(creative.source_provider)
         if (
-            policy.storage_right == "storable"
-            and policy.allow_creative_urls
+            policy.allow_creative_urls
+            and (creative.media_url_kind != "cdn_signed" or policy.allow_cdn_media_urls)
             and creative.media_url_kind in {"public", "cdn_signed"}
             and creative.media_url is not None
             and creative.media_type in {"image", "video"}
@@ -679,8 +679,8 @@ async def load_authorized_stored_ad(
     benchmarks: BenchmarkRegistry,
     session_factory: SessionFactory = session_transaction,
 ) -> LocalSearchAd:
-    """Hydrate one authorized local ad with unified 15-metric analytics contract."""
-    permitted = policies.storable_providers()
+    """Hydrate one display-authorized local ad with unified 15-metric analytics."""
+    permitted = policies.displayable_providers()
     if not permitted:
         raise NotFoundError()
     now = _utc_now()

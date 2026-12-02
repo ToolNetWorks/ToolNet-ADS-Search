@@ -13,20 +13,13 @@ from backend.app.core.exceptions import (
 from backend.app.services.collector.exceptions import (
     CollectorDisabledError,
     CollectorInputError,
-    SourceStorageDeniedError,
 )
-from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.search import (
     LocalFirstSearchRequest,
     LocalFirstStrategy,
     LocalSearchQuery,
     UpstreamAccessContext,
     evaluate_freshness_and_coverage,
-)
-from tests.fixtures.collector import (
-    make_denied_policy,
-    make_policy_registry,
-    make_storable_policy,
 )
 from tests.fixtures.local_search import (
     make_granted_upstream_access,
@@ -102,7 +95,6 @@ def test_coverage_accounts_for_narrow_identifier_lookup_without_claiming_full_me
 def test_strategy_auto_blocks_when_sufficient_browse_cursor_or_unpermitted():
     now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
     strategy = LocalFirstStrategy()
-    policy = make_policy_registry(make_storable_policy("toolzerhub"))
     live_settings = make_local_search_settings(
         ads_live_requests_enabled=True,
         collector_enabled=True,
@@ -127,7 +119,6 @@ def test_strategy_auto_blocks_when_sufficient_browse_cursor_or_unpermitted():
         ),
         local_response=sufficient_resp,
         settings=live_settings,
-        policy_registry=policy,
         has_search_service=True,
         has_collector_service=True,
     )
@@ -145,7 +136,6 @@ def test_strategy_auto_blocks_when_sufficient_browse_cursor_or_unpermitted():
         ),
         local_response=empty_browse,
         settings=live_settings,
-        policy_registry=policy,
         has_search_service=True,
         has_collector_service=True,
     )
@@ -167,7 +157,6 @@ def test_strategy_auto_blocks_when_sufficient_browse_cursor_or_unpermitted():
         ),
         local_response=stale_resp,
         settings=live_settings,
-        policy_registry=policy,
         has_search_service=True,
         has_collector_service=True,
     )
@@ -176,12 +165,11 @@ def test_strategy_auto_blocks_when_sufficient_browse_cursor_or_unpermitted():
 
 
 @pytest.mark.parametrize(
-    ("settings_overrides", "access", "policy_override", "expected_reason", "refresh_exc"),
+    ("settings_overrides", "access", "expected_reason", "refresh_exc"),
     [
         (
             {"ads_live_requests_enabled": False, "collector_enabled": True},
             make_granted_upstream_access(),
-            None,
             "skipped_live_requests_disabled",
             LiveRequestsDisabledError,
         ),
@@ -192,7 +180,6 @@ def test_strategy_auto_blocks_when_sufficient_browse_cursor_or_unpermitted():
                 remaining_customer_budget=5,
                 provider_quota_available=True,
             ),
-            None,
             "skipped_unauthorized",
             PermissionDeniedError,
         ),
@@ -203,7 +190,6 @@ def test_strategy_auto_blocks_when_sufficient_browse_cursor_or_unpermitted():
                 remaining_customer_budget=0,
                 provider_quota_available=True,
             ),
-            None,
             "skipped_budget_exhausted",
             InsufficientCreditsError,
         ),
@@ -214,28 +200,18 @@ def test_strategy_auto_blocks_when_sufficient_browse_cursor_or_unpermitted():
                 remaining_customer_budget=5,
                 provider_quota_available=False,
             ),
-            None,
             "skipped_provider_quota_exhausted",
             RateLimitError,
         ),
         (
             {"ads_live_requests_enabled": True, "collector_enabled": False},
             make_granted_upstream_access(),
-            None,
             "skipped_collector_disabled",
             CollectorDisabledError,
         ),
         (
             {"ads_live_requests_enabled": True, "collector_enabled": True},
-            make_granted_upstream_access(),
-            make_policy_registry(make_denied_policy("toolzerhub")),
-            "skipped_source_policy_denied",
-            SourceStorageDeniedError,
-        ),
-        (
-            {"ads_live_requests_enabled": True, "collector_enabled": True},
             make_granted_upstream_access(max_upstream_pages=2),
-            None,
             "skipped_upstream_pages_exceeded",
             CollectorInputError,
         ),
@@ -244,7 +220,6 @@ def test_strategy_auto_blocks_when_sufficient_browse_cursor_or_unpermitted():
 def test_strategy_fail_closed_gates_in_auto_and_refresh(
     settings_overrides: dict,
     access: UpstreamAccessContext,
-    policy_override: SourcePolicyRegistry | None,
     expected_reason: str,
     refresh_exc: type[Exception],
 ):
@@ -256,7 +231,6 @@ def test_strategy_fail_closed_gates_in_auto_and_refresh(
         evaluated_at=now,
     )
     settings = make_local_search_settings(**settings_overrides)
-    policy = policy_override or make_policy_registry(make_storable_policy("toolzerhub"))
     strategy = LocalFirstStrategy()
 
     auto_decision = strategy.evaluate(
@@ -265,7 +239,6 @@ def test_strategy_fail_closed_gates_in_auto_and_refresh(
         ),
         local_response=stale_resp,
         settings=settings,
-        policy_registry=policy,
         has_search_service=True,
         has_collector_service=True,
     )
@@ -278,7 +251,6 @@ def test_strategy_fail_closed_gates_in_auto_and_refresh(
         ),
         local_response=stale_resp,
         settings=settings,
-        policy_registry=policy,
         has_search_service=True,
         has_collector_service=True,
     )

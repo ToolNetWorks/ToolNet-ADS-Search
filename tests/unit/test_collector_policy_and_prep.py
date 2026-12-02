@@ -246,7 +246,10 @@ def test_display_permission_is_independent_from_durable_storage():
         allow_display=True,
     )
     assert policy.allow_display
+    registry = SourcePolicyRegistry({"meta_official": policy})
+    assert registry.displayable_providers() == {"meta_official"}
+    assert not registry.storable_providers()
     with pytest.raises(SourceStorageDeniedError):
-        SourcePolicyRegistry({"meta_official": policy}).require_storable("meta_official")
+        registry.require_storable("meta_official")
     with pytest.raises(ValidationError):
         SourceStoragePolicy(provider="meta_official", allow_display=True)

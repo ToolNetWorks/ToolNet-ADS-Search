@@ -202,7 +202,7 @@ export function SearchWorkspace() {
             discovery_tab: activeTab,
           });
           const upstreamStatus = "upstream_status" in res ? String(res.upstream_status) : "";
-          if (upstreamStatus === "partial_source_restricted" || upstreamStatus === "failed_source_permission" || upstreamStatus === "failed_source_scope") {
+          if (upstreamStatus === "partial_source_restricted" || upstreamStatus === "failed_source_scope") {
             setErrorMsg(res.returned_count > 0
               ? "Một số quảng cáo không thể hiển thị; các kết quả phù hợp trong kho vẫn được giữ lại."
               : "Chưa có quảng cáo phù hợp được phép hiển thị cho tìm kiếm này.");
@@ -225,6 +225,8 @@ export function SearchWorkspace() {
               ? "Một phần dữ liệu từ nguồn tìm kiếm không thể hiển thị."
               : res.returned_count === 0
               ? "Chưa tìm thấy quảng cáo phù hợp với từ khóa của bạn."
+              : upstreamStatus === "succeeded_temporary"
+              ? "Kết quả chuẩn hóa từ Gateway, chỉ hiển thị tạm thời và không lưu vào kho dùng chung."
               : res.data_source === "gateway"
               ? "Kết quả tìm kiếm mới từ nguồn dữ liệu công khai và đã cập nhật vào kho dùng chung."
               : res.data_source === "hybrid"
@@ -246,7 +248,7 @@ export function SearchWorkspace() {
                 returned_count: res.returned_count,
                 status: res.returned_count > 0 ? "completed" : "empty",
                 replay_query: {
-                  provider: "toolzerhub",
+                  provider: "auto",
                   country: filters.country ?? "VN",
                   keyword: submittedKeyword,
                   exact_match: exactMatch,

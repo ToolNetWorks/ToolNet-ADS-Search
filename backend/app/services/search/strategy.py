@@ -17,7 +17,6 @@ from backend.app.services.collector.exceptions import (
     CollectorDisabledError,
     CollectorInputError,
 )
-from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.search.exceptions import (
     InvalidPaginationError,
     UnsupportedFilterError,
@@ -50,7 +49,6 @@ class LocalFirstStrategy:
         request: LocalFirstSearchRequest,
         local_response: LocalFirstSearchResponse,
         settings: Settings,
-        policy_registry: SourcePolicyRegistry,
         has_search_service: bool,
         has_collector_service: bool,
     ) -> StrategyDecision:
@@ -113,7 +111,6 @@ class LocalFirstStrategy:
             mode=mode,
             request=request,
             settings=settings,
-            policy_registry=policy_registry,
             has_search_service=has_search_service,
             has_collector_service=has_collector_service,
             local_sufficient=is_sufficient,
@@ -142,7 +139,6 @@ class LocalFirstStrategy:
         mode: SearchExecutionMode,
         request: LocalFirstSearchRequest,
         settings: Settings,
-        policy_registry: SourcePolicyRegistry,
         has_search_service: bool,
         has_collector_service: bool,
         local_sufficient: bool,

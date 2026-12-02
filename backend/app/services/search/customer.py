@@ -174,7 +174,6 @@ class CustomerSearchService:
             request=request,
             local_response=local,
             settings=self.orchestrator.settings,
-            policy_registry=self.orchestrator.local_service.policy_registry,
             has_search_service=self.orchestrator.search_service is not None,
             has_collector_service=self.orchestrator.collector_service is not None,
         )
@@ -322,7 +321,7 @@ class CustomerSearchService:
             if numeric_page_id is not None:
                 page_resp = await search_service.get_page_ads(
                     PageAdsQuery(
-                        provider=query.provider,
+                        provider="auto",
                         page_id=numeric_page_id,
                         country=query.filters.country or settings.default_country,
                         page_size=min(query.page_size, 25),
@@ -520,7 +519,7 @@ class CustomerSearchService:
             else:
                 detail_resp = await search_service.get_ad_details(
                     AdDetailsQuery(
-                        provider=current_ad.provider,
+                        provider="auto",
                         library_id=library_id,
                         page_id=current_ad.page_id,
                     )

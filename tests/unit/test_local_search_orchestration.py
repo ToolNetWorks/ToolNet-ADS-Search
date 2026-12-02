@@ -12,6 +12,7 @@ from backend.app.core.exceptions import (
 )
 from backend.app.providers.gateway import GatewayClient
 from backend.app.services.collector import CollectorService
+from backend.app.services.collector.exceptions import SourceStorageDeniedError
 from backend.app.services.search import (
     LocalFirstSearchOrchestrator,
     LocalFirstSearchRequest,
@@ -20,6 +21,7 @@ from backend.app.services.search import (
     UpstreamAccessContext,
 )
 from tests.fixtures.collector import (
+    make_denied_policy,
     make_normalized_ad,
     make_policy_registry,
     make_storable_policy,
@@ -185,6 +187,7 @@ async def test_orchestrator_auto_calls_one_mock_gateway_ingests_mode_a_and_reque
     )
     # Exactly 1 Gateway search request (never detail, never next_page, page_size capped at 10).
     assert len(gateway_calls) == 1
+    assert b'"provider":"auto"' in gateway_calls[0].content or b'"provider": "auto"' in gateway_calls[0].content
     assert b'"page_size":10' in gateway_calls[0].content or b'"page_size": 10' in gateway_calls[0].content
     assert b"gw-cursor" not in gateway_calls[0].content
     assert collector_service.ingest_search_response.await_count == 1
@@ -306,11 +309,9 @@ async def test_orchestrator_refresh_enforces_budget_and_live_flag_fail_closed():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("upstream_title,expected_status", [
     ("Tinh dầu", "succeeded"),
-    ("Dép nam", "partial_source_restricted"),
+    ("Dép nam", "succeeded_temporary"),
 ])
-async def test_restricted_source_preserves_local_and_empty_results(upstream_title, expected_status):
-    from tests.fixtures.collector import make_denied_policy
-
+async def test_storage_restriction_does_not_block_gateway_display(upstream_title, expected_status):
     now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
     query = make_local_query("Dép nam")
     local = make_local_first_response(
@@ -325,10 +326,18 @@ async def test_restricted_source_preserves_local_and_empty_results(upstream_titl
     ad = make_normalized_ad("100002", title=upstream_title).model_dump()
     search_service = SearchService(GatewayClient(settings, httpx.MockTransport(lambda _: gateway_response([ad], cache="hit"))))
     collector = AsyncMock(spec=CollectorService)
+    if upstream_title == "Dép nam":
+        collector.ingest_search_response.side_effect = SourceStorageDeniedError("denied")
     orchestrator = LocalFirstSearchOrchestrator(local_service=local_service, search_service=search_service, collector_service=collector, settings=settings)
     result = await orchestrator.search(LocalFirstSearchRequest(query=query, execution_mode="auto", upstream_access=make_granted_upstream_access()))
     assert result.upstream_status == expected_status
-    assert result.returned_count == 1
+    assert result.returned_count == (2 if upstream_title == "Dép nam" else 1)
     assert result.items[0].library_id == "100001"
+    if upstream_title == "Dép nam":
+        assert result.items[1].library_id == "100002"
+        assert result.items[1].media == []
     assert result.gateway_cache_state == "hit"
-    collector.ingest_search_response.assert_not_awaited()
+    if upstream_title == "Dép nam":
+        collector.ingest_search_response.assert_awaited_once()
+    else:
+        collector.ingest_search_response.assert_not_awaited()

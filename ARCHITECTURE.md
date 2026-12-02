@@ -369,6 +369,8 @@ Every subsequent task (TASK 06.2 onward) must comply with the standardized archi
 5. Add tests for new behavior and boundaries, not duplicates. Keep tests offline unless a live contract check is explicitly authorized.
 6. Update docs and `MASTER_PLAN.md` with measured results and remaining limits. Inspect staged paths, secrets/artifacts and final Git status before commit.
 
-### Gateway keyword search
+### Gateway search and source-storage boundary
 
-Keyword search checks authorized local data first, then calls the configured ToolNet ADS API Gateway with provider=auto when needed. The Gateway owns upstream routing, credentials and quotas. ADS Search filters relevance and applies the actual source policy before persistence or temporary display. Admin acceptance entitlement has a separate refresh allowance; ordinary customer limits remain in force.
+The keyword-search boundary is ADS Search → `https://toolnet-ads-api.onrender.com` → upstream, with `provider=auto`. Gateway owns provider selection, credentials, routing, failover, upstream quota, and whether its normalized response may be displayed. ADS Search keeps local subscription limits, relevance filtering, source-specific durable-storage controls, retention, and media URL restrictions. A storage denial prevents persistence only; a normalized Gateway response remains eligible for temporary display. Local stored reads use the cached verified source configuration plus recorded retention/permission state; they do not make provider verification calls. Explicit country restrictions remain scoped to the affected source rather than discarding other results.
+
+The `SourcePolicyRegistry` is loaded once per backend process and remains a storage/retention/media configuration boundary; it is not a customer-facing provider-verification flow or replacement Gateway policy engine. Search strategy does not require a provider storage grant before calling Gateway. Collector performs the storage check once at the persistence boundary. Storage-denied, but Gateway-returned, ads are returned as temporary results, with creative URLs redacted unless the source media grants and URL validation allow them.

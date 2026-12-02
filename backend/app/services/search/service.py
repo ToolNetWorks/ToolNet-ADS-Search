@@ -87,9 +87,18 @@ class SearchService:
 
     async def get_ad_details(self, query: AdDetailsQuery) -> AdDetailsResponse:
         self.filters.validate(query, "details")
-        page_id = query.page_id or self._page_contexts.get(
-            (query.provider, query.library_id)
-        )
+        page_id = query.page_id
+        if page_id is None and query.provider == "auto":
+            page_id = next(
+                (
+                    stored_page_id
+                    for (provider, library_id), stored_page_id in self._page_contexts.items()
+                    if library_id == query.library_id
+                ),
+                None,
+            )
+        if page_id is None:
+            page_id = self._page_contexts.get((query.provider, query.library_id))
         if page_id is None:
             raise PageContextRequiredError()
 
@@ -104,12 +113,12 @@ class SearchService:
         except SchemaValidationError:
             raise GatewayResponseError() from None
         if (
-            ad.provider != query.provider
+            (query.provider != "auto" and ad.provider != query.provider)
             or ad.library_id != query.library_id
             or ad.page_id not in (None, page_id)
         ):
             raise GatewayResponseError()
-        self._remember_page(query.provider, ad)
+        self._remember_page(ad.provider, ad)
         detail = AnalyzedAd.model_validate({**ad.model_dump(), "analytics": AdAnalytics()})
         return AdDetailsResponse.model_validate({**response, "data": detail})
 

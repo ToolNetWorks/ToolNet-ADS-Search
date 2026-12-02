@@ -6,8 +6,13 @@ from datetime import UTC, datetime
 
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import ToolNetError
+from backend.app.schemas.ads import AdMedia
 from backend.app.schemas.search import SearchQuery
-from backend.app.services.collector.exceptions import InvalidAdvertisementError
+from backend.app.services.collector.exceptions import (
+    InvalidAdvertisementError,
+    SourceStorageDeniedError,
+)
+from backend.app.services.collector.policy import SourceStoragePolicy
 from backend.app.services.collector.schemas import IngestSearchRequest
 from backend.app.services.collector.service import CollectorService
 from backend.app.services.search.local import LocalSearchService
@@ -22,6 +27,11 @@ from backend.app.services.search.relevance import matches_product
 from backend.app.services.search.schemas import SearchResponse
 from backend.app.services.search.service import SearchService
 from backend.app.services.search.strategy import LocalFirstStrategy
+from backend.app.utils.url_safety import (
+    cdn_media_url_for_storage,
+    is_approved_cdn_media_url,
+    public_url_for_storage,
+)
 
 
 class LocalFirstSearchOrchestrator:
@@ -56,7 +66,6 @@ class LocalFirstSearchOrchestrator:
             request=request,
             local_response=local_result,
             settings=self.settings,
-            policy_registry=self.local_service.policy_registry,
             has_search_service=self.search_service is not None,
             has_collector_service=self.collector_service is not None,
         )
@@ -133,41 +142,29 @@ class LocalFirstSearchOrchestrator:
                 "gateway_cache_state": responses[0].cache,
             })
 
-        # Display-only permission never grants durable storage.
-        source = responses[0].data.provider
-        policy = self.local_service.policy_registry.get(source)
-        country = request.query.filters.country or self.settings.default_country
-        if policy.allowed_countries is not None and country != "ALL" and country not in policy.allowed_countries:
-            return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "partial_source_restricted", "partial_result": True, "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
-        if policy.storage_right != "storable" and not policy.allow_display:
-            return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "partial_source_restricted", "partial_result": True, "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
-        if policy.storage_right != "storable":
-            now = datetime.now(UTC)
-            existing = {ad.library_id for ad in local_result.items}
-            temporary = []
-            for response in responses:
-                for ad in response.data.items:
-                    if ad.library_id in existing:
-                        continue
-                    existing.add(ad.library_id)
-                    data = ad.model_dump()
-                    if not policy.allow_creative_urls:
-                        data["media"] = []
-                    temporary.append(LocalSearchAd.model_validate({
-                        **data, "platform": request.query.filters.platform or "meta",
-                        "status": "active" if ad.is_active is True else "inactive" if ad.is_active is False else "unknown",
-                        "first_seen_at": now, "last_seen_at": now,
-                        "providers": [source],
-                    }))
-            items = [*local_result.items, *temporary]
-            return local_result.model_copy(update={"items": items, "returned_count": len(items), "has_more": False, "next_cursor": None, "data_source": "hybrid" if local_result.items else "gateway", "upstream_attempted": True, "upstream_status": "succeeded_temporary", "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
-
-        # Ingest upstream results using Collector Mode A (zero extra Gateway calls).
+        # Gateway has already selected and authorized the normalized response for use.
+        # Collector storage rights only control persistence; a denied write must not
+        # discard data that Gateway returned for display.
         platform = request.query.filters.platform or "meta"
         total_inserted = 0
         total_updated = 0
+        temporary_ads: list[LocalSearchAd] = []
+        has_persistable_response = False
+        restricted_response_count = 0
+        existing_ids = {
+            (item.platform, item.library_id) for item in local_result.items
+        }
+        country = request.query.filters.country or self.settings.default_country
         for page_index, resp in enumerate(responses):
             if not resp.data.items:
+                continue
+            source_policy = self.local_service.policy_registry.get(resp.data.provider)
+            if (
+                source_policy.allowed_countries is not None
+                and country != "ALL"
+                and country.upper() not in source_policy.allowed_countries
+            ):
+                restricted_response_count += 1
                 continue
             ingest_key = (
                 f"local-first:{request.idempotency_key}:p{page_index}"
@@ -184,6 +181,20 @@ class LocalFirstSearchOrchestrator:
                         idempotency_key=ingest_key,
                     )
                 )
+                has_persistable_response = True
+            except SourceStorageDeniedError as exc:
+                if exc.reason == "country_out_of_scope":
+                    restricted_response_count += 1
+                    continue
+                temporary_ads.extend(
+                    _temporary_gateway_ads(
+                        response=resp,
+                        platform=platform,
+                        policy=source_policy,
+                        existing=existing_ids,
+                    )
+                )
+                continue
             except InvalidAdvertisementError:
                 if mode == "refresh":
                     raise
@@ -199,12 +210,22 @@ class LocalFirstSearchOrchestrator:
             total_inserted += ingest_result.counts.records_inserted
             total_updated += ingest_result.counts.records_updated
 
-        refreshed = await self.local_service.search(
-            request.query, execution_mode=mode
+        refreshed = (
+            await self.local_service.search(request.query, execution_mode=mode)
+            if has_persistable_response
+            else local_result
         )
+        if temporary_ads:
+            existing = {(item.platform, item.library_id) for item in refreshed.items}
+            temporary_ads = [
+                item
+                for item in temporary_ads
+                if (item.platform, item.library_id) not in existing
+            ]
+        result_items = [*refreshed.items, *temporary_ads]
         data_source = _resolve_data_source(
             local_before_count=local_result.returned_count,
-            refreshed_count=refreshed.returned_count,
+            refreshed_count=len(result_items),
             total_raw_items=sum(len(resp.data.items) for resp in responses),
             total_inserted=total_inserted,
             total_updated=total_updated,
@@ -212,14 +233,26 @@ class LocalFirstSearchOrchestrator:
         scope_note = (
             f"Collected {gateway_requests_made} upstream page(s) "
             f"({total_raw_items} raw item(s)) via {gateway_query.provider}; "
-            "applied local filters and source policy."
+            "display is authorized by Gateway; storage and media limits remain source-specific."
         )
         return refreshed.model_copy(
             update={
+                "items": result_items,
+                "returned_count": len(result_items),
+                "has_more": refreshed.has_more if not temporary_ads else False,
+                "next_cursor": refreshed.next_cursor if not temporary_ads else None,
                 "data_source": data_source,
                 "upstream_attempted": True,
-                "upstream_status": "succeeded",
-                "partial_result": False,
+                "upstream_status": (
+                    "succeeded_temporary"
+                    if temporary_ads and not has_persistable_response
+                    else "succeeded_partial_source_restricted"
+                    if restricted_response_count
+                    else "succeeded_temporary"
+                    if temporary_ads
+                    else "succeeded"
+                ),
+                "partial_result": bool(restricted_response_count),
                 "gateway_requests_made": gateway_requests_made,
                 "gateway_cache_state": responses[0].cache if responses else None,
                 "upstream_scope_note": scope_note,
@@ -263,6 +296,75 @@ class LocalFirstSearchOrchestrator:
             mode=query.mode,
             publisher_platforms=publisher_platforms,
         )
+
+
+def _temporary_gateway_ads(
+    *,
+    response: SearchResponse,
+    platform: str,
+    policy: SourceStoragePolicy,
+    existing: set[tuple[str, str]],
+) -> list[LocalSearchAd]:
+    now = datetime.now(UTC)
+    temporary: list[LocalSearchAd] = []
+    for ad in response.data.items:
+        identity = (platform, ad.library_id)
+        if identity in existing:
+            continue
+        existing.add(identity)
+        data = ad.model_dump()
+        data["media"] = _permitted_temporary_media(ad.media, policy)
+        temporary.append(
+            LocalSearchAd.model_validate(
+                {
+                    **data,
+                    "platform": platform,
+                    "status": (
+                        "active"
+                        if ad.is_active is True
+                        else "inactive"
+                        if ad.is_active is False
+                        else "unknown"
+                    ),
+                    "first_seen_at": now,
+                    "last_seen_at": now,
+                    "providers": [ad.provider],
+                }
+            )
+        )
+    return temporary
+
+
+def _permitted_temporary_media(
+    media: list[AdMedia], policy: SourceStoragePolicy
+) -> list[AdMedia]:
+    if not policy.allow_creative_urls:
+        return []
+    permitted: list[AdMedia] = []
+    for creative in media:
+        url = _permitted_media_url(creative.url, policy)
+        if url is None:
+            continue
+        thumbnail_url = _permitted_media_url(creative.thumbnail_url, policy)
+        permitted.append(
+            creative.model_copy(
+                update={"url": url, "thumbnail_url": thumbnail_url}
+            )
+        )
+    return permitted
+
+
+def _permitted_media_url(value: str | None, policy: SourceStoragePolicy) -> str | None:
+    if value is None:
+        return None
+    if is_approved_cdn_media_url(value):
+        if not policy.allow_cdn_media_urls:
+            return None
+        try:
+            return cdn_media_url_for_storage(value)
+        except ValueError:
+            return None
+    return public_url_for_storage(value)
 
 
 def _resolve_data_source(

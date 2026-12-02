@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -80,10 +81,11 @@ class SourceStoragePolicy(BaseModel):
 
 
 class SourcePolicyRegistry:
-    """Fail-closed registry for verifying source storage and retention rights.
+    """Cached operator configuration for source storage and media boundaries.
 
-    By default, no provider is granted durable storage or resale permission.
-    Callers/tests must explicitly inject verified or mock source policies.
+    By default, no provider is granted durable storage. Gateway owns upstream
+    provider selection and display authorization; this registry only supplies
+    the already-verified storage, retention, country, and media configuration.
     """
 
     def __init__(
@@ -122,13 +124,22 @@ class SourcePolicyRegistry:
             if policy.storage_right == "storable"
         )
 
+    def displayable_providers(self) -> frozenset[str]:
+        """Return providers with stored data that may be displayed under its grant."""
+
+        return frozenset(
+            provider
+            for provider, policy in self._policies.items()
+            if policy.storage_right == "storable" or policy.allow_display
+        )
+
     def allowed_countries_by_provider(self) -> dict[str, frozenset[str] | None]:
-        """Return per-provider country allowlists for active storable providers."""
+        """Return country scopes for providers whose stored data may be displayed."""
 
         return {
             provider: policy.allowed_countries
             for provider, policy in self._policies.items()
-            if policy.storage_right == "storable"
+            if policy.storage_right == "storable" or policy.allow_display
         }
 
     def require_storable(
@@ -193,9 +204,14 @@ class SourcePolicyRegistry:
 def configured_source_policies(
     settings: Settings | None = None,
 ) -> SourcePolicyRegistry:
-    """Load operator-supplied source grants; never invent verified permissions."""
+    """Load cached operator-supplied grants; never invent verified permissions."""
     config = settings or get_settings()
-    raw = json.loads(config.collector_source_policies_json)
+    return _configured_source_policies(config.collector_source_policies_json)
+
+
+@lru_cache(maxsize=1)
+def _configured_source_policies(raw_json: str) -> SourcePolicyRegistry:
+    raw = json.loads(raw_json)
     if not isinstance(raw, list):
         raise TypeError("COLLECTOR_SOURCE_POLICIES_JSON must be a JSON list")
     policies = [SourceStoragePolicy.model_validate(item) for item in raw]

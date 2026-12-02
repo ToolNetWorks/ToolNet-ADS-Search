@@ -277,7 +277,7 @@ class LocalSearchQuery(BaseModel):
     mode: SearchMode = "keyword"
     exact_match: bool = False
     provider: str = Field(
-        default="toolzerhub",
+        default="auto",
         pattern=r"^[a-z0-9][a-z0-9_-]{0,99}$",
     )
     filters: LocalSearchFilters = Field(default_factory=LocalSearchFilters)

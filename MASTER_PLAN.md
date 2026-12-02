@@ -399,3 +399,7 @@ Keyword
 - 2026-12-03: Deployed independent verified display-only source permission, without durable storage. Existing ToolzerHub grant is unchanged; RapidAPI, SerpApi and Meta Official remain unverified. Gateway source eligibility contract and real Meta display permission remain open. No live advertising calls.
 
 - 2026-12-03: Deployed graceful handling of empty Gateway results and source-restricted results while preserving local ads. Live website search for dép nam returned HTTP 200, one Gateway cache hit and no ads permitted for display under current source policy.
+
+## SourcePolicyRegistry boundary refactor — 2026-12-03
+
+Tìm kiếm ADS dùng Gateway với `provider=auto`. Kết quả chuẩn hóa do Gateway trả về không bị loại khỏi phản hồi chỉ vì Collector không được phép lưu; kiểm tra lưu trữ chạy tại ranh giới persistence. Cấu hình nguồn đã xác minh được cache theo nội dung config trong process; giới hạn country, retention, creative URL và CDN vẫn áp dụng riêng theo nguồn. Không gọi Gateway/AI trực tiếp, không thay Internal API Key, không sửa ADS API, không migration hoặc reset Neon. Báo cáo và kiểm tra: `docs/SOURCE_POLICY_BOUNDARY_REFACTOR.md`.
