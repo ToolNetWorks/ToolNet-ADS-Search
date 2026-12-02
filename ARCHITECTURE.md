@@ -1,7 +1,7 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE — Neon schema verified** at Alembic head `6b3b8659c3af`; **TASK 08 (Domain & Fanpage Analyzer) is DONE OFFLINE** (reused schema `6b3b8659c3af`); **TASK 09 (ADS Tracking & Growth History) is DONE — Neon schema verified** at Alembic head `de0a6b6edd30`; **TASK 10 (Burst Index & Scaling Score) is DONE OFFLINE** (local PG 17 Alembic revision `f8b5ec856d8c`, **NEON MIGRATION PENDING**, TASK 11 is next). This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE — Neon schema verified** at Alembic head `6b3b8659c3af`; **TASK 08 (Domain & Fanpage Analyzer) is DONE OFFLINE** (reused schema `6b3b8659c3af`); **TASK 09 (ADS Tracking & Growth History) is DONE — Neon schema verified** at Alembic head `de0a6b6edd30`; **TASK 10 (Burst Index & Scaling Score) is DONE — Neon schema verified** at Alembic head `f8b5ec856d8c` (report: `docs/TASK_10_BURST_SCALING_SCORE.md`). **TASK 11 NEXT; TASK 04 remains IN PROGRESS; progress 9/19.** This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
 ## Overall architecture
 
@@ -154,7 +154,7 @@ backend/app/
 │   │   ├── domain/                     # existing (TASK 08 offline — schema 6b3b8659c3af reused)
 │   │   ├── fanpage/                    # existing (TASK 08 offline — schema 6b3b8659c3af reused)
 │   │   ├── history/                    # existing (TASK 09 — Neon verified de0a6b6edd30)
-│   │   ├── scoring/                    # existing (TASK 10 offline — PG 17 f8b5ec856d8c, Neon pending)
+│   │   ├── scoring/                    # existing (TASK 10 — Neon verified f8b5ec856d8c)
 │   │   └── estimation/                 # planned (TASK 11)
 │   ├── campaign/                       # planned
 │   ├── auth/                           # planned
@@ -217,6 +217,8 @@ Models → DB base/shared utilities only
 
 `core.config.get_settings()` is the single cached Settings accessor. `db.session` lazily creates the pooled async engine and session factory; import/startup must not connect. API/service composition injects a session/repository. A repository flushes but does not commit. The caller owns one explicit `session_transaction()` and rolls back on failure. Database migrations remain in root `migrations/`; do not relocate or rewrite applied revisions for organization reasons. Alembic uses the direct Neon endpoint and must verify database identity before DDL.
 
+TASK 10 database acceptance verified pooled/direct connections against the same dedicated Neon database `toolnet-ads-search` (PostgreSQL 17.12), applied `de0a6b6edd30 → f8b5ec856d8c` through `SEARCH_DIRECT_DATABASE_URL`, and passed `alembic check`. The pooled catalog matches `advertisement_scores` (31 columns, unique ad/algorithm/config, six CHECK constraints, FK cascade, eight declared indexes plus PK/UNIQUE backing indexes), including Burst/Scaling partial indexes, GIN `evaluated_providers`, and expiration/invalidation fields. Read-only pooled smoke tests exercised `AdScoringService` and local score filters/sorts using both the default fail-closed registry and an in-memory read-only policy; all 17 application tables stayed empty. No live requests, ingestion permissions, source settings, production algorithms, or TASK 11 implementation changed.
+
 ## Provider integration pattern
 
 Services depend on an injected provider adapter or a stable provider-neutral contract. The ADS Gateway client is the only ADS upstream path and has no automatic retry/fallback. Vision requests are disabled by default; offline tests use `httpx.MockTransport`. Media URL ingestion is opt-in and requires its existing permission/host contract, DNS pinning, peer verification, redirect checks, byte/time limits and cleanup. New adapters require verified API/source contracts and explicit authorization; do not test against live providers by default.
@@ -241,6 +243,7 @@ Existing fields are grouped by Application, Database, ADS Gateway, Vision, Media
 
 - Unit tests cover domain behavior, validation, failures, budgets and mock transport; no real API/AI call or credit consumption.
 - Integration tests cover composed service flows and explicit loopback PostgreSQL tests. Database tests accept only the named local test database and use rollback-isolated data. Never point downgrade/reset tests at Neon.
+- The TASK 08 Fanpage namesake test uses fixed Vietnamese names/search text with random IDs/URLs and an outer rollback transaction plus session savepoints (`pg_namesake_ctx`), so isolation no longer changes `pg_trgm` similarity. TASK 10 finalize verified 42 related tests and 10 additional runs of this test with two parallel processes; the existing 822-test baseline was not rerun for fixture/documentation-only changes. Production similarity thresholds remain unchanged.
 - Add contract tests only for verified external contracts; avoid duplicating existing unit assertions. Preserve offline fixtures and test counts honestly.
 - Run the affected tests after refactors. Run full pytest once at final acceptance when source changes. Run scoped Ruff/Mypy, a socket-disabled import/startup smoke test, `git diff --check`, and a staged secret/artifact scan.
 

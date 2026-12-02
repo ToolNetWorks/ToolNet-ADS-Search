@@ -204,6 +204,25 @@ def _make_tx(session_maker: async_sessionmaker[AsyncSession]):
     return _tx
 
 
+@pytest_asyncio.fixture
+async def pg_namesake_ctx(pg_ctx):
+    """Keep deterministic search names private to one rollback-only transaction."""
+
+    engine, _, reg = pg_ctx
+    async with engine.connect() as connection:
+        transaction = await connection.begin()
+        session_maker = async_sessionmaker(
+            bind=connection,
+            expire_on_commit=False,
+            autoflush=False,
+            join_transaction_mode="create_savepoint",
+        )
+        try:
+            yield session_maker, reg
+        finally:
+            await transaction.rollback()
+
+
 async def _upsert_fanpage(
     session: AsyncSession,
     reg: _AnalyticsCleanup,
@@ -346,11 +365,15 @@ async def _add_ad_with_domain(
 
 
 @pytest.mark.asyncio
-async def test_pg_fanpage_vietnamese_namesakes_url_lookup_and_no_speculation(pg_ctx):
-    _, session_maker, reg = pg_ctx
+async def test_pg_fanpage_vietnamese_namesakes_url_lookup_and_no_speculation(pg_namesake_ctx):
+    session_maker, reg = pg_namesake_ctx
     now = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
     registry = make_policy_registry(make_storable_policy("toolzerhub"))
     tag = uuid4().hex[:6]
+    # Randomness belongs in identities/URLs, never in pg_trgm search text.
+    namesake_name = "Cửa Hàng ĐỒ GỖ"
+    unrelated_name = "Giày Nam Hà Nội"
+    namesake_query = "cua hang do go"
 
     pid_a = f"001{tag}a"
     pid_b = f"001{tag}b"
@@ -361,7 +384,7 @@ async def test_pg_fanpage_vietnamese_namesakes_url_lookup_and_no_speculation(pg_
             s,
             reg,
             page_id=pid_a,
-            page_name=f"Cửa Hàng ĐỒ GỖ {tag}",
+            page_name=namesake_name,
             page_url=f"https://www.facebook.com/DoGoDep{tag}",
             followers=12500,
             likes=12000,
@@ -371,7 +394,7 @@ async def test_pg_fanpage_vietnamese_namesakes_url_lookup_and_no_speculation(pg_
             s,
             reg,
             page_id=pid_b,
-            page_name=f"Cửa Hàng ĐỒ GỖ {tag}",
+            page_name=namesake_name,
             followers=None,
             likes=None,
             observed_at=now - timedelta(hours=1),
@@ -380,7 +403,7 @@ async def test_pg_fanpage_vietnamese_namesakes_url_lookup_and_no_speculation(pg_
             s,
             reg,
             page_id=pid_url,
-            page_name=f"Giày Nam Hà Nội {tag}",
+            page_name=unrelated_name,
             page_url=f"https://www.facebook.com/GiayNamHN{tag}/",
             observed_at=now,
         )
@@ -445,17 +468,17 @@ async def test_pg_fanpage_vietnamese_namesakes_url_lookup_and_no_speculation(pg_
     )
 
     # 1. Accent-insensitive Vietnamese search returns BOTH namesakes distinctly without merging!
-    p1 = await svc.search_fanpages(f"cua hang do go {tag}", page_size=1)
+    p1 = await svc.search_fanpages(namesake_query, page_size=1)
     assert len(p1.items) == 1 and p1.has_more and p1.next_cursor
     p2 = await svc.search_fanpages(
-        f"cua hang do go {tag}", page_size=1, cursor=p1.next_cursor
+        namesake_query, page_size=1, cursor=p1.next_cursor
     )
     assert len(p2.items) == 1 and not p2.has_more
     found_ids = {p1.items[0].page_id, p2.items[0].page_id}
     assert found_ids == {pid_a, pid_b}
 
     with pytest.raises(AmbiguousFanpageError):
-        await svc.analyze_fanpage(f"Cửa Hàng ĐỒ GỖ {tag}")
+        await svc.analyze_fanpage(namesake_name)
 
     # 2. Exact lookup by string page_id preserves leading zeros & statistics accuracy.
     detail_a = await svc.get_fanpage(pid_a)

@@ -1,8 +1,8 @@
 # TASK 10 — Burst Index & Scaling Score
 
 Updated: 2026-12-02 (UTC+7)<br>
-Status: **DONE OFFLINE** (**NEON MIGRATION PENDING** cho Alembic revision `f8b5ec856d8c`, nối sau `de0a6b6edd30`)<br>
-Baseline sau TASK 10: `822 passed, 0 skipped` (`94.57s`, PostgreSQL 17 local) | Alembic local PG 17 head: `f8b5ec856d8c` | Neon head hiện giữ nguyên: `de0a6b6edd30` | Tiến độ: **9/19** (**TASK 11 NEXT**, TASK 04 vẫn **IN PROGRESS**).
+Status: **DONE — Neon schema verified** (baseline code `be352ed`; Alembic revision `f8b5ec856d8c` đã đồng bộ & xác minh trên Neon `toolnet-ads-search`, nối sau `de0a6b6edd30`)<br>
+Baseline sau TASK 10: `822 passed, 0 skipped` (`94.57s`, PostgreSQL 17 local; không chạy lại toàn bộ suite khi finalize) | Finalize: **42 tests liên quan passed**, test flaky **10/10 lần passed** bổ sung | Alembic local PG 17 & Neon head: `f8b5ec856d8c` | Tiến độ: **9/19** (**TASK 11 NEXT**, TASK 04 vẫn **IN PROGRESS**).
 
 ---
 
@@ -40,9 +40,9 @@ Tuân thủ Modular Monolith (`API → Services → Repositories → DB`), `Guar
 
 ---
 
-## 2. Kết quả kiểm thử, Migration PG 17 cục bộ & Hiệu năng
+## 2. Baseline `be352ed` — kiểm thử, Migration PG 17 cục bộ & Hiệu năng
 
-Toàn bộ kiểm thử thực hiện hoàn toàn offline với dữ liệu giả lập và PostgreSQL 17 cục bộ (`toolnet_ads_search_test`), **không chạm Neon**:
+Các kết quả triển khai trước finalize dưới đây dùng fixture offline và PostgreSQL 17 cục bộ (`toolnet_ads_search_test`), **chưa chạm Neon** tại baseline `be352ed`:
 
 - **Alembic local PG 17**: `alembic current` → `f8b5ec856d8c (head)`; `alembic heads` → `f8b5ec856d8c (head)`; vòng lặp `upgrade → check → downgrade de0a6b6edd30 → upgrade → check` đạt **`No new upgrade operations detected.`**
 - **Ruff** (`.venv/bin/ruff check backend tests migrations`): `All checks passed!`
@@ -54,12 +54,47 @@ Toàn bộ kiểm thử thực hiện hoàn toàn offline với dữ liệu gi�
     - Xác nhận kế hoạch thực thi sử dụng `advertisement_scores` partial index khi lọc/sort `burst_index`.
 - **Full Pytest Suite trên PG 17 cục bộ** (`TASK_06_1_TEST_DATABASE_URL=... .venv/bin/pytest -q`):
   - Lần chạy cuối cùng (sau khi hoàn tất toàn bộ sửa mã & test): **`822 passed, 1 warning in 94.57s (0:01:34)`**, **`0 skipped`** (giữ 1 `StarletteDeprecationWarning` sẵn có).
-  - *Ghi chú minh bạch quan sát thực tế*: trước lần đạt `822 passed` nói trên, hai lần chạy full pytest trước đó đều gặp `821 passed, 1 failed` ở test sẵn có của TASK 08 ([test_domain_fanpage_postgres.py](file:///root/ToolNet-ADS-Search/tests/integration/test_domain_fanpage_postgres.py) `test_pg_fanpage_vietnamese_namesakes_url_lookup_and_no_speculation`) khi hậu tố ngẫu nhiên `uuid4().hex[:6]` (`d8d65e`, `c56413`) vô tình đẩy `pg_trgm` `similarity` giữa tên trang đối chứng `"Giày Nam Hà Nội {tag}"` và `"Cửa Hàng ĐỒ GỖ {tag}"` lên `0.30303 > 0.30` (đã xác minh `6/30` tag hex ngẫu nhiên chạm ngưỡng `0.30`; giữ nguyên test TASK 08 ngoài phạm vi TASK 10, `0` lỗi thuộc TASK 10).
+  - *Lịch sử flaky trước finalize*: trước lần đạt `822 passed` nói trên, hai lần chạy full pytest trước đó đều gặp `821 passed, 1 failed` ở test sẵn có của TASK 08 ([test_domain_fanpage_postgres.py](file:///root/ToolNet-ADS-Search/tests/integration/test_domain_fanpage_postgres.py) `test_pg_fanpage_vietnamese_namesakes_url_lookup_and_no_speculation`) khi hậu tố ngẫu nhiên `uuid4().hex[:6]` (`d8d65e`, `c56413`) vô tình đẩy `pg_trgm` `similarity` giữa tên trang đối chứng `"Giày Nam Hà Nội {tag}"` và `"Cửa Hàng ĐỒ GỖ {tag}"` lên `0.30303 > 0.30` (đã xác minh `6/30` tag hex ngẫu nhiên chạm ngưỡng `0.30`). Test khi đó được giữ nguyên; bản finalize dưới đây đã sửa fixture, không thay thuật toán production.
 
 ---
 
-## 3. Giới hạn & trạng thái Neon
+## 3. Finalize — sửa flaky test TASK 08
 
-- **NEON MIGRATION PENDING**: Migration `f8b5ec856d8c` **chưa** được chạy lên Neon PostgreSQL (`toolnet-ads-search` vẫn ở `de0a6b6edd30`). Cần task finalize Neon riêng qua `SEARCH_DIRECT_DATABASE_URL` trước khi truy vấn bảng `advertisement_scores` trên Neon.
+- Tên fixture và truy vấn cố định: hai Fanpage trùng tên `Cửa Hàng ĐỒ GỖ`, Fanpage đối chứng `Giày Nam Hà Nội`, truy vấn không dấu `cua hang do go`. Hậu tố ngẫu nhiên chỉ còn trong ID/URL, không tham gia văn bản tìm kiếm.
+- Fixture riêng `pg_namesake_ctx` tái sử dụng engine/cleanup hiện có, mở một transaction ngoài và dùng `join_transaction_mode="create_savepoint"` cho các session của service. Commit của service chỉ kết thúc savepoint; cuối test rollback transaction ngoài. Tên cố định không bị commit vào DB hoặc lẫn giữa các lần chạy song song; vẫn giữ ID/URL riêng và các assertion phân trang, namesake, leading zeros, thống kê, URL lookup và không suy đoán.
+- PostgreSQL 17 local xác nhận `similarity('giay nam ha noi', 'cua hang do go') = 0.11111111`; hai cặp có hậu tố cũ `d8d65e`/`c56413` đều bằng `0.30303031`. Giữ nguyên ngưỡng production `0.30`, thuật toán và toàn bộ source/migration.
+- Kiểm thử liên quan duy nhất khi finalize:
+  - `.venv/bin/pytest -q tests/integration/test_domain_fanpage_postgres.py tests/unit/test_scoring_logic.py tests/integration/test_scoring_postgres.py tests/unit/test_local_search_contracts.py` với `TASK_06_1_TEST_DATABASE_URL` là DB loopback riêng: **`42 passed in 12.39s`, `0 skipped`**.
+  - Chạy riêng test vừa sửa thêm **10 lần**, tối đa **2 tiến trình song song**: **10/10 passed**; `fanpages` và `advertisements` local đều `0` bản ghi trước/sau, xác nhận rollback không để lại fixture.
+  - Ruff và Mypy scoped trên `tests/integration/test_domain_fanpage_postgres.py`: pass (`1 source file`; Mypy giữ các note về hàm test chưa có annotation).
+  - Không chạy lại toàn bộ `822` test; đây là baseline đã có ở `be352ed`, không phải kết quả mới của finalize.
+- Kiểm tra phạm vi và hygiene: chỉ 1 file fixture/test cùng 3 tài liệu thay đổi; `git diff --check` sạch, secret/runtime-artifact scan **0 findings / 4 files**, giữ nguyên mọi assertion hiện có, 19 TASK và toàn bộ yêu cầu v0.3. Không sửa source, migration hoặc cấu hình.
+
+## 4. Nghiệm thu Neon Database (`f8b5ec856d8c`)
+
+- **Preflight**: `SEARCH_DATABASE_URL` dùng pooled endpoint `-pooler`, `SEARCH_DIRECT_DATABASE_URL` dùng direct endpoint; host sau khi bỏ `-pooler` trùng nhau, database và role cấu hình trùng nhau. Kết nối thật trên cả hai endpoint xác nhận **`toolnet-ads-search`**, schema `public`, PostgreSQL **`17.12 (82f091e)`**, role khớp cấu hình, revision ban đầu `de0a6b6edd30`, `0` quảng cáo. Không ghi connection string hoặc credential vào báo cáo.
+- **Migration qua `SEARCH_DIRECT_DATABASE_URL`**, theo đúng thứ tự:
+  - `alembic current` → `de0a6b6edd30`
+  - `alembic heads` → `f8b5ec856d8c (head)`
+  - `alembic upgrade head` → `de0a6b6edd30 -> f8b5ec856d8c`
+  - `alembic current` → **`f8b5ec856d8c (head)`**
+  - `alembic check` → **`No new upgrade operations detected.`**
+- **Catalog qua pooled URL**:
+  - `advertisement_scores`: đủ **31 cột**, tên và nullability khớp model; `burst_index`/`scaling_score` là nullable `numeric(7,4)`, `evaluated_providers` là non-null `jsonb`.
+  - Unique **`uq_advertisement_scores_ad_algo_config`** trên `(advertisement_id, algorithm_version, config_version)`; PK `id`; FK `advertisement_id → advertisements.id ON DELETE CASCADE`.
+  - Đủ **6 CHECK validated**: `computed_requires_scores`, `valid_burst_range`, `valid_scaling_range`, `valid_scoring_status`, `window_order`, `valid_context_kind`. Kiểm tra định nghĩa bao gồm miền `0..100`, trạng thái/nullable score và thứ tự cửa sổ.
+  - Đủ **8 index khai báo** và **2 index backing PK/UNIQUE**, tất cả `indisvalid = true`, `indisready = true`. Partial B-tree `ix_advertisement_scores_burst_index`/`ix_advertisement_scores_scaling_score` có `(algorithm_version, config_version, score DESC, advertisement_id)` cùng điều kiện score non-null và `is_valid IS TRUE`; các partial index `ready_to_scale`, `weekly_breakout`, `expires_at` cũng tồn tại. **`ix_advertisement_scores_providers_gin`** dùng GIN trên `evaluated_providers`.
+  - Expiry/invalidation có đủ `score_expires_at` (`timestamptz`), `is_valid` (non-null boolean, default `true`), `invalidation_reason` (`varchar`), `invalidated_at` (`timestamptz`) và nullability đúng model.
+  - Toàn schema `public` tại thời điểm kiểm tra: **100 valid/ready indexes**, **159 validated constraints** (`104` CHECK, `20` FK, `19` UNIQUE, `16` PK); số tổng này **bao gồm `alembic_version`**. Không có invalid index hoặc unvalidated constraint.
+- **Smoke test chỉ đọc qua pooled URL**: mỗi session thực thi `SET TRANSACTION READ ONLY` và xác nhận `transaction_read_only = on`; chặn SQL ghi ở client, dùng `persist=False`/`recompute_if_missing=False`.
+  - Thử cả `SourcePolicyRegistry()` rỗng mặc định và policy **chỉ trong bộ nhớ phục vụ smoke read-only**, không thay policy production hoặc cấp quyền thu thập live. Policy trong bộ nhớ thực thi SQL thật trên Neon thay vì chỉ đi qua nhánh trả sớm fail-closed.
+  - `AdScoringService.score_advertisement_batch` trả `results=[]`, `evaluated_count=0`, `computed_count=0`, `ineligible_count=0`, `persisted_count=0`. `score_advertisement` và `get_persisted_advertisement_score` với ID không tồn tại trả `ScoringTargetNotFoundError`, không bịa score.
+  - `LocalSearchService`: **16 biến thể mỗi policy / 32 lượt gọi** — không filter, từng min/max độc lập, từng khoảng, kết hợp cả bốn filter `burst_index_min/max` + `scaling_score_min/max`, sort `burst_index`/`scaling_score` cả `asc`/`desc` với và không có khoảng lọc. Tất cả trả rỗng hợp lệ, `returned_count=0`, `has_more=False`, `next_cursor=None`, freshness/coverage `empty`, `upstream_attempted=False`, `gateway_requests_made=0`.
+  - Toàn bộ **17 bảng ứng dụng** (không tính `alembic_version`) giữ **`0` bản ghi trước/sau**, gồm `advertisement_scores`; revision giữ `f8b5ec856d8c`. Cả **12 cờ live/source/collector/sync/cleanup/vision/video-url** giữ nguyên `False`.
+
+## 5. Giới hạn còn lại
+
+- Neon schema đã nghiệm thu; chưa có dữ liệu thu thập live để hiệu chuẩn hoặc kiểm chứng score trên dữ liệu thực. Không reset/downgrade Neon, không insert ADS/score giả, không gọi AI/ADS API, không bật live và không dùng credit.
 - Chưa hiệu chuẩn trọng số heuristic trên dữ liệu chiến dịch thực tế (`weights_are_heuristic_uncalibrated=True`).
 - Chưa triển khai ước tính Spend/Reach (**TASK 11**), 4 tab Winning Product Discovery hoàn chỉnh (**TASK 12**), API routes hoặc giao diện Customer/Admin (**TASK 17–18**).
+- **TASK 10 DONE — Neon schema verified; TASK 11 NEXT; TASK 04 vẫn IN PROGRESS; tiến độ 9/19.** Không triển khai TASK 11 trong lần finalize này.
