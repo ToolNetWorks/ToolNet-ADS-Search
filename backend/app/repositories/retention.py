@@ -25,6 +25,7 @@ from backend.app.models import (
 )
 from backend.app.repositories.duplicates import DuplicateRepository
 from backend.app.repositories.ingestion import CollectorJobRepository
+from backend.app.repositories.scoring import ScoringRepository
 from backend.app.repositories.source_policy import (
     INVALID_PERMISSION_STATUSES,
     VALID_RETENTION_POLICIES,
@@ -40,6 +41,7 @@ class RetentionExecutionCounts:
     creative_urls_cleared: int = 0
     observations_deleted: int = 0
     snapshots_deleted: int = 0
+    scores_invalidated: int = 0
     fanpages_deleted: int = 0
     jobs_deleted: int = 0
     has_more_work: bool = False
@@ -279,6 +281,40 @@ class RetentionRepository:
         )
 
         cg_snaps_pruned = 0
+        affected_score_ad_ids: set[UUID] = set(mixed_ad_ids)
+        if purge_affected_groups:
+            sibling_ids = list(
+                (
+                    await self.session.scalars(
+                        select(CreativeGroupMember.advertisement_id).where(
+                            CreativeGroupMember.group_id.in_(purge_affected_groups)
+                        )
+                    )
+                ).all()
+            )
+            affected_score_ad_ids.update(sibling_ids)
+        if mixed_ad_ids:
+            mixed_group_ids = list(
+                (
+                    await self.session.scalars(
+                        select(CreativeGroupMember.group_id)
+                        .where(CreativeGroupMember.advertisement_id.in_(sorted(mixed_ad_ids)))
+                        .distinct()
+                    )
+                ).all()
+            )
+            if mixed_group_ids:
+                mixed_sib_ids = list(
+                    (
+                        await self.session.scalars(
+                            select(CreativeGroupMember.advertisement_id).where(
+                                CreativeGroupMember.group_id.in_(mixed_group_ids)
+                            )
+                        )
+                    ).all()
+                )
+                affected_score_ad_ids.update(mixed_sib_ids)
+
         if not dry_run:
             dup_repo = DuplicateRepository(self.session)
             if mixed_ad_ids:
@@ -296,12 +332,28 @@ class RetentionRepository:
                 batch_size=batch_size, dry_run=False
             )
             snapshots_deleted += cg_snaps_pruned
+            scores_invalidated = await ScoringRepository(
+                self.session
+            ).invalidate_stale_or_revoked_scores(
+                evaluated_at=evaluated_at,
+                revoked_providers=revoked_providers,
+                affected_ad_ids=sorted(affected_score_ad_ids),
+                dry_run=False,
+            )
             await self.session.flush()
         else:
             cg_snaps_pruned = await self._prune_small_creative_group_snapshots(
                 batch_size=batch_size, dry_run=True
             )
             snapshots_deleted += cg_snaps_pruned
+            scores_invalidated = await ScoringRepository(
+                self.session
+            ).invalidate_stale_or_revoked_scores(
+                evaluated_at=evaluated_at,
+                revoked_providers=revoked_providers,
+                affected_ad_ids=sorted(affected_score_ad_ids),
+                dry_run=True,
+            )
 
         return RetentionExecutionCounts(
             ads_deleted=ads_deleted,
@@ -311,6 +363,7 @@ class RetentionRepository:
             creative_urls_cleared=creative_urls_cleared,
             observations_deleted=observations_deleted,
             snapshots_deleted=snapshots_deleted,
+            scores_invalidated=scores_invalidated,
             fanpages_deleted=fanpages_deleted,
             jobs_deleted=jobs_deleted,
             has_more_work=(

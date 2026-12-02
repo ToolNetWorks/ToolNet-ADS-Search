@@ -22,7 +22,14 @@ from backend.app.services.search.schemas import (
 
 _LOCAL_CURSOR_PREFIX = "local.v1."
 _NULLABLE_SORTS: frozenset[LocalSortField] = frozenset(
-    {"start_date", "running_days", "duplicate_count", "similar_creative_count"}
+    {
+        "start_date",
+        "running_days",
+        "duplicate_count",
+        "similar_creative_count",
+        "burst_index",
+        "scaling_score",
+    }
 )
 
 
@@ -113,6 +120,16 @@ def encode_local_cursor(
             is_primary_null = True
         else:
             p_int = row.similar_creative_count
+    elif sort_by == "burst_index":
+        if row.burst_index is None:
+            is_primary_null = True
+        else:
+            p_int = round(row.burst_index * 10_000)
+    elif sort_by == "scaling_score":
+        if row.scaling_score is None:
+            is_primary_null = True
+        else:
+            p_int = round(row.scaling_score * 10_000)
     elif sort_by == "start_date":
         if row.start_date is None:
             is_primary_null = True
@@ -220,8 +237,14 @@ def _extract_primary_key(
         "running_days",
         "duplicate_count",
         "similar_creative_count",
+        "burst_index",
+        "scaling_score",
     }:
         if type(p_int) is not int or p_date is not None or p_dt is not None:
+            raise InvalidPaginationError()
+        if sort_by in {"burst_index", "scaling_score"} and (
+            p_int < 0 or p_int > 1_000_000
+        ):
             raise InvalidPaginationError()
         return p_int, None, None
 

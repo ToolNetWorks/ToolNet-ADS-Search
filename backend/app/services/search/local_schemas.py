@@ -40,18 +40,16 @@ LocalSortField = Literal[
     "last_seen_at",
     "duplicate_count",
     "similar_creative_count",
+    "burst_index",
+    "scaling_score",
 ]
 LocalSortDirection = Literal["asc", "desc"]
 
 _DEFERRED_FILTER_FIELDS: tuple[str, ...] = (
-    "scaling_score_min",
-    "scaling_score_max",
     "estimated_spend_min",
     "estimated_spend_max",
     "estimated_reach_min",
     "estimated_reach_max",
-    "burst_index_min",
-    "burst_index_max",
 )
 
 
@@ -91,15 +89,17 @@ class LocalSearchFilters(BaseModel):
     similar_creative_count_max: int | None = Field(default=None, ge=0, le=1_000_000)
     creative_group_id: UUID | None = None
 
-    # Deferred TASK 08–11 metrics: explicitly rejected rather than silently ignored.
-    scaling_score_min: float | None = None
-    scaling_score_max: float | None = None
+    # TASK 10 burst / scaling score filters (0..100 heuristic scores):
+    burst_index_min: float | None = Field(default=None, ge=0.0, le=100.0)
+    burst_index_max: float | None = Field(default=None, ge=0.0, le=100.0)
+    scaling_score_min: float | None = Field(default=None, ge=0.0, le=100.0)
+    scaling_score_max: float | None = Field(default=None, ge=0.0, le=100.0)
+
+    # Deferred TASK 11 metrics: explicitly rejected rather than silently ignored.
     estimated_spend_min: float | None = None
     estimated_spend_max: float | None = None
     estimated_reach_min: int | None = None
     estimated_reach_max: int | None = None
-    burst_index_min: float | None = None
-    burst_index_max: float | None = None
 
     @field_validator("country", mode="before")
     @classmethod
@@ -225,6 +225,18 @@ class LocalSearchFilters(BaseModel):
             raise ValueError(
                 "similar_creative_count_min must not exceed similar_creative_count_max."
             )
+        if (
+            self.burst_index_min is not None
+            and self.burst_index_max is not None
+            and self.burst_index_min > self.burst_index_max
+        ):
+            raise ValueError("burst_index_min must not exceed burst_index_max.")
+        if (
+            self.scaling_score_min is not None
+            and self.scaling_score_max is not None
+            and self.scaling_score_min > self.scaling_score_max
+        ):
+            raise ValueError("scaling_score_min must not exceed scaling_score_max.")
         return self
 
 
@@ -275,6 +287,8 @@ class LocalSearchQuery(BaseModel):
                 "last_seen_at",
                 "duplicate_count",
                 "similar_creative_count",
+                "burst_index",
+                "scaling_score",
             }
         )
         if resolved_sort not in supported_sorts:
@@ -294,6 +308,8 @@ class LocalSearchQuery(BaseModel):
             "last_seen_at",
             "duplicate_count",
             "similar_creative_count",
+            "burst_index",
+            "scaling_score",
         }
         return self.sort_by  # type: ignore[return-value]
 
@@ -351,6 +367,14 @@ class LocalSearchAd(SearchAd):
     similar_creative_count: int | None = Field(default=None, ge=0)
     duplicate_classification: str | None = None
     duplicate_scope_note: str | None = None
+    burst_index: float | None = Field(default=None, ge=0.0, le=100.0)
+    scaling_score: float | None = Field(default=None, ge=0.0, le=100.0)
+    scoring_status: str | None = None
+    scoring_algorithm_version: str | None = None
+    scoring_config_version: str | None = None
+    ready_to_scale_eligible: bool = False
+    weekly_breakout_eligible: bool = False
+    scoring_scope_note: str | None = None
 
 
 class FreshnessAssessment(BaseModel):

@@ -15,6 +15,7 @@ from backend.app.repositories.ingestion import (
 )
 from backend.app.repositories.observations import AdvertisementObservationRepository
 from backend.app.repositories.retention import RetentionRepository
+from backend.app.repositories.scoring import ScoringRepository
 from backend.app.repositories.sources import AdvertisementSourceRepository
 
 __all__ = [
@@ -32,4 +33,5 @@ __all__ = [
     "HistoryRepository",
     "IngestionBatchRepository",
     "RetentionRepository",
+    "ScoringRepository",
 ]

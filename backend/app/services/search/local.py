@@ -241,6 +241,10 @@ class LocalSearchService:
             similar_creative_count_max=f.similar_creative_count_max,
             creative_group_id=f.creative_group_id,
             duplicate_algorithm_version=DUPLICATE_ALGORITHM_VERSION,
+            burst_index_min=f.burst_index_min,
+            burst_index_max=f.burst_index_max,
+            scaling_score_min=f.scaling_score_min,
+            scaling_score_max=f.scaling_score_max,
             sort_by=query.resolved_sort_by,
             sort_direction=query.sort_direction,
             page_size=query.page_size,
@@ -362,6 +366,18 @@ class LocalSearchService:
                 "Observed count across authorized local advertisements only."
                 if row.duplicate_count is not None
                 else "Duplicate evidence insufficient or not yet evaluated across stored creatives."
+            ),
+            burst_index=row.burst_index,
+            scaling_score=row.scaling_score,
+            scoring_status=row.scoring_status,
+            scoring_algorithm_version=row.scoring_algorithm_version,
+            scoring_config_version=row.scoring_config_version,
+            ready_to_scale_eligible=row.ready_to_scale_eligible,
+            weekly_breakout_eligible=row.weekly_breakout_eligible,
+            scoring_scope_note=(
+                "Heuristic burst/scaling scores derived strictly from authorized local snapshots."
+                if row.burst_index is not None and row.scaling_score is not None
+                else "Scoring withheld or uncomputed due to eligibility, stale data, or missing history."
             ),
         )
 

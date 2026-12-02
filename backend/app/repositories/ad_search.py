@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any, Literal
 from typing import cast as typing_cast
 from uuid import UUID
@@ -14,6 +16,7 @@ from sqlalchemy import (
     BigInteger,
     Date,
     Integer,
+    Numeric,
     Select,
     and_,
     case,
@@ -32,8 +35,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from backend.app.models import (
+    SCORING_ALGORITHM_VERSION,
+    SCORING_CONFIG_VERSION,
     Advertisement,
     AdvertisementObservation,
+    AdvertisementScore,
     AdvertisementSource,
     Creative,
     CreativeGroup,
@@ -58,6 +64,8 @@ LocalSortField = Literal[
     "last_seen_at",
     "duplicate_count",
     "similar_creative_count",
+    "burst_index",
+    "scaling_score",
 ]
 LocalSortDirection = Literal["asc", "desc"]
 LocalSearchMode = Literal["keyword", "product", "exact"]
@@ -115,6 +123,14 @@ class LocalAdSearchCriteria:
     similar_creative_count_max: int | None = None
     creative_group_id: UUID | None = None
     duplicate_algorithm_version: str = DUPLICATE_ALGORITHM_VERSION
+    burst_index_min: float | None = None
+    burst_index_max: float | None = None
+    scaling_score_min: float | None = None
+    scaling_score_max: float | None = None
+    ready_to_scale_only: bool | None = None
+    weekly_breakout_only: bool | None = None
+    scoring_algorithm_version: str = SCORING_ALGORITHM_VERSION
+    scoring_config_version: str = SCORING_CONFIG_VERSION
     sort_by: LocalSortField = "last_seen_at"
     sort_direction: LocalSortDirection = "desc"
     page_size: int = 20
@@ -183,6 +199,13 @@ class LocalAdSearchRow:
     duplicate_count: int | None = None
     similar_creative_count: int | None = None
     duplicate_classification: str | None = None
+    burst_index: float | None = None
+    scaling_score: float | None = None
+    scoring_status: str | None = None
+    scoring_algorithm_version: str | None = None
+    scoring_config_version: str | None = None
+    ready_to_scale_eligible: bool = False
+    weekly_breakout_eligible: bool = False
 
 
 @dataclass(frozen=True)
@@ -191,6 +214,17 @@ class _DuplicateSummary:
     duplicate_count: int | None
     similar_creative_count: int | None
     duplicate_classification: str | None
+
+
+@dataclass(frozen=True)
+class _ScoreSummary:
+    burst_index: float | None
+    scaling_score: float | None
+    scoring_status: str | None
+    scoring_algorithm_version: str | None
+    scoring_config_version: str | None
+    ready_to_scale_eligible: bool
+    weekly_breakout_eligible: bool
 
 
 @dataclass(frozen=True)
@@ -245,6 +279,7 @@ class AdSearchRepository:
                 sources=sources_by_ad.get(row.id, ()),
                 latest_observation=observations_by_ad.get(row.id),
                 duplicate_summary=dup_by_ad.get(row.id),
+                score_summary=self._extract_score_summary(row),
             )
             for row in page_rows
         )
@@ -326,6 +361,51 @@ class AdSearchRepository:
                 .outerjoin(cg, cg.id == self_cgm.group_id)
             )
 
+        score_alias = aliased(AdvertisementScore)
+        score_valid_pred = _score_validity_predicate(
+            score_alias=score_alias, criteria=criteria
+        )
+        null_score = cast(literal(None), Numeric(7, 4))
+        burst_index_expr = case(
+            (score_valid_pred, score_alias.burst_index),
+            else_=null_score,
+        )
+        scaling_score_expr = case(
+            (score_valid_pred, score_alias.scaling_score),
+            else_=null_score,
+        )
+        statement = statement.add_columns(
+            burst_index_expr.label("valid_burst_index"),
+            scaling_score_expr.label("valid_scaling_score"),
+            score_alias.scoring_status.label("raw_scoring_status"),
+            score_alias.algorithm_version.label("raw_scoring_algorithm_version"),
+            score_alias.config_version.label("raw_scoring_config_version"),
+            case(
+                (
+                    and_(score_valid_pred, score_alias.ready_to_scale_eligible.is_(True)),
+                    literal(True),
+                ),
+                else_=literal(False),
+            ).label("valid_ready_to_scale_eligible"),
+            case(
+                (
+                    and_(score_valid_pred, score_alias.weekly_breakout_eligible.is_(True)),
+                    literal(True),
+                ),
+                else_=literal(False),
+            ).label("valid_weekly_breakout_eligible"),
+            case((score_valid_pred, literal(True)), else_=literal(False)).label(
+                "score_is_valid_active"
+            ),
+        ).outerjoin(
+            score_alias,
+            and_(
+                score_alias.advertisement_id == Advertisement.id,
+                score_alias.algorithm_version == criteria.scoring_algorithm_version,
+                score_alias.config_version == criteria.scoring_config_version,
+            ),
+        )
+
         predicates: list[Any] = [self._source_policy_predicate(criteria)]
 
         candidate_cte = _build_candidate_ids_cte(criteria)
@@ -345,6 +425,8 @@ class AdSearchRepository:
                 self_cgm=self_cgm,
                 duplicate_count_expr=duplicate_count_expr,
                 similar_creative_count_expr=similar_creative_count_expr,
+                score_alias=score_alias,
+                score_valid_pred=score_valid_pred,
             )
         )
 
@@ -354,6 +436,8 @@ class AdSearchRepository:
             relevance_expr=relevance_expr,
             duplicate_count_expr=duplicate_count_expr,
             similar_creative_count_expr=similar_creative_count_expr,
+            burst_index_expr=burst_index_expr,
+            scaling_score_expr=scaling_score_expr,
         )
         if criteria.cursor_key is not None:
             predicates.append(
@@ -600,6 +684,35 @@ class AdSearchRepository:
         return result
 
     @staticmethod
+    def _extract_score_summary(row: Any) -> _ScoreSummary:
+        valid = bool(getattr(row, "score_is_valid_active", False))
+        return _ScoreSummary(
+            burst_index=(
+                float(row.valid_burst_index)
+                if valid and row.valid_burst_index is not None
+                else None
+            ),
+            scaling_score=(
+                float(row.valid_scaling_score)
+                if valid and row.valid_scaling_score is not None
+                else None
+            ),
+            scoring_status=(
+                row.raw_scoring_status if valid and row.raw_scoring_status else None
+            ),
+            scoring_algorithm_version=(
+                row.raw_scoring_algorithm_version if valid else None
+            ),
+            scoring_config_version=(
+                row.raw_scoring_config_version if valid else None
+            ),
+            ready_to_scale_eligible=bool(valid and row.valid_ready_to_scale_eligible),
+            weekly_breakout_eligible=bool(
+                valid and row.valid_weekly_breakout_eligible
+            ),
+        )
+
+    @staticmethod
     def _to_search_row(
         row: Any,
         *,
@@ -608,6 +721,7 @@ class AdSearchRepository:
         sources: tuple[LocalAdSourceRow, ...],
         latest_observation: LocalAdObservationSummary | None,
         duplicate_summary: _DuplicateSummary | None = None,
+        score_summary: _ScoreSummary | None = None,
     ) -> LocalAdSearchRow:
         platforms_raw = row.publisher_platforms or []
         return LocalAdSearchRow(
@@ -660,6 +774,35 @@ class AdSearchRepository:
                 duplicate_summary.duplicate_classification
                 if duplicate_summary is not None
                 else None
+            ),
+            burst_index=(
+                score_summary.burst_index if score_summary is not None else None
+            ),
+            scaling_score=(
+                score_summary.scaling_score if score_summary is not None else None
+            ),
+            scoring_status=(
+                score_summary.scoring_status if score_summary is not None else None
+            ),
+            scoring_algorithm_version=(
+                score_summary.scoring_algorithm_version
+                if score_summary is not None
+                else None
+            ),
+            scoring_config_version=(
+                score_summary.scoring_config_version
+                if score_summary is not None
+                else None
+            ),
+            ready_to_scale_eligible=(
+                score_summary.ready_to_scale_eligible
+                if score_summary is not None
+                else False
+            ),
+            weekly_breakout_eligible=(
+                score_summary.weekly_breakout_eligible
+                if score_summary is not None
+                else False
             ),
         )
 
@@ -874,6 +1017,25 @@ def _needs_duplicate_query_join(criteria: LocalAdSearchCriteria) -> bool:
     )
 
 
+def _score_validity_predicate(
+    *, score_alias: Any, criteria: LocalAdSearchCriteria
+) -> Any:
+    if not criteria.permitted_providers:
+        return literal(False)
+    permitted_json = cast(
+        literal(json.dumps(sorted(criteria.permitted_providers))), JSONB
+    )
+    return and_(
+        score_alias.is_valid.is_(True),
+        score_alias.scoring_status == "COMPUTED",
+        or_(
+            score_alias.score_expires_at.is_(None),
+            score_alias.score_expires_at > criteria.evaluated_at,
+        ),
+        score_alias.evaluated_providers.op("<@")(permitted_json),
+    )
+
+
 def _duplicate_metric_expressions(
     *,
     criteria: LocalAdSearchCriteria,
@@ -935,6 +1097,8 @@ def _filter_predicates(
     self_cgm: Any = None,
     duplicate_count_expr: Any = None,
     similar_creative_count_expr: Any = None,
+    score_alias: Any = None,
+    score_valid_pred: Any = None,
 ) -> list[Any]:
     predicates: list[Any] = []
 
@@ -1121,6 +1285,52 @@ def _filter_predicates(
             similar_creative_count_expr <= criteria.similar_creative_count_max
         )
 
+    has_score_filter = (
+        criteria.burst_index_min is not None
+        or criteria.burst_index_max is not None
+        or criteria.scaling_score_min is not None
+        or criteria.scaling_score_max is not None
+        or criteria.ready_to_scale_only is True
+        or criteria.weekly_breakout_only is True
+    )
+    if has_score_filter:
+        assert score_alias is not None and score_valid_pred is not None
+        predicates.extend(
+            [
+                score_alias.algorithm_version == criteria.scoring_algorithm_version,
+                score_alias.config_version == criteria.scoring_config_version,
+                score_alias.is_valid.is_(True),
+                score_alias.scoring_status == "COMPUTED",
+                score_valid_pred,
+            ]
+        )
+        if criteria.burst_index_min is not None:
+            predicates.append(score_alias.burst_index.is_not(None))
+            predicates.append(
+                score_alias.burst_index >= Decimal(f"{criteria.burst_index_min:.4f}")
+            )
+        if criteria.burst_index_max is not None:
+            predicates.append(score_alias.burst_index.is_not(None))
+            predicates.append(
+                score_alias.burst_index <= Decimal(f"{criteria.burst_index_max:.4f}")
+            )
+        if criteria.scaling_score_min is not None:
+            predicates.append(score_alias.scaling_score.is_not(None))
+            predicates.append(
+                score_alias.scaling_score
+                >= Decimal(f"{criteria.scaling_score_min:.4f}")
+            )
+        if criteria.scaling_score_max is not None:
+            predicates.append(score_alias.scaling_score.is_not(None))
+            predicates.append(
+                score_alias.scaling_score
+                <= Decimal(f"{criteria.scaling_score_max:.4f}")
+            )
+        if criteria.ready_to_scale_only is True:
+            predicates.append(score_alias.ready_to_scale_eligible.is_(True))
+        if criteria.weekly_breakout_only is True:
+            predicates.append(score_alias.weekly_breakout_eligible.is_(True))
+
     return predicates
 
 
@@ -1209,6 +1419,8 @@ def _primary_sort_expression(
     relevance_expr: Any,
     duplicate_count_expr: Any = None,
     similar_creative_count_expr: Any = None,
+    burst_index_expr: Any = None,
+    scaling_score_expr: Any = None,
 ) -> Any:
     mapping: dict[LocalSortField, Any] = {
         "relevance": relevance_expr,
@@ -1218,6 +1430,8 @@ def _primary_sort_expression(
         "last_seen_at": Advertisement.last_seen_at,
         "duplicate_count": duplicate_count_expr,
         "similar_creative_count": similar_creative_count_expr,
+        "burst_index": burst_index_expr,
+        "scaling_score": scaling_score_expr,
     }
     return mapping[sort_by]
 
@@ -1276,6 +1490,9 @@ def _keyset_cursor_predicate(
         "similar_creative_count",
     }:
         cursor_value = cursor.primary_int
+    elif criteria.sort_by in {"burst_index", "scaling_score"}:
+        assert cursor.primary_int is not None
+        cursor_value = Decimal(cursor.primary_int) / Decimal(10_000)
     elif criteria.sort_by == "start_date":
         cursor_value = cursor.primary_date
     else:

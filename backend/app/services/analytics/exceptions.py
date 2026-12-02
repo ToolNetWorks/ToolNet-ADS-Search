@@ -53,3 +53,21 @@ class AmbiguousFanpageError(ValidationError):
     code = "AMBIGUOUS_FANPAGE_NAME"
     status_code = 409
     message = "Multiple Fanpages share this name; specify platform and page_id"
+
+
+class ScoringError(ToolNetError):
+    code = "SCORING_ERROR"
+    status_code = 500
+    message = "Unable to compute advertisement scoring signals"
+
+
+class InvalidScoringQueryError(ValidationError):
+    code = "INVALID_SCORING_QUERY"
+    status_code = 422
+    message = "Invalid scoring query, window, or weight configuration"
+
+
+class ScoringTargetNotFoundError(NotFoundError):
+    code = "SCORING_TARGET_NOT_FOUND"
+    status_code = 404
+    message = "Authorized advertisement or scoring target was not found"

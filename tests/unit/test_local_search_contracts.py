@@ -85,14 +85,10 @@ def test_vietnamese_normalization_matches_across_nfc_nfd_d_stroke_and_spaces(
 @pytest.mark.parametrize(
     "deferred_field",
     [
-        "scaling_score_min",
-        "scaling_score_max",
         "estimated_spend_min",
         "estimated_spend_max",
         "estimated_reach_min",
         "estimated_reach_max",
-        "burst_index_min",
-        "burst_index_max",
     ],
 )
 def test_deferred_metric_filters_fail_explicitly_never_silently_ignored(
@@ -102,6 +98,35 @@ def test_deferred_metric_filters_fail_explicitly_never_silently_ignored(
     with pytest.raises(UnsupportedFilterError) as error:
         LocalSearchFilters(**payload)
     assert error.value.field == deferred_field
+
+
+def test_scoring_filter_and_sort_contracts():
+    valid = LocalSearchFilters(
+        burst_index_min=10.5,
+        burst_index_max=95.0,
+        scaling_score_min=20.0,
+        scaling_score_max=99.5,
+    )
+    assert valid.burst_index_min == 10.5
+    assert valid.burst_index_max == 95.0
+    assert valid.scaling_score_min == 20.0
+    assert valid.scaling_score_max == 99.5
+
+    for sort_field in ("burst_index", "scaling_score"):
+        q = LocalSearchQuery(sort_by=sort_field)
+        assert q.resolved_sort_by == sort_field
+
+    with pytest.raises(PydanticValidationError):
+        LocalSearchFilters(burst_index_min=80.0, burst_index_max=20.0)
+
+    with pytest.raises(PydanticValidationError):
+        LocalSearchFilters(scaling_score_min=75.0, scaling_score_max=25.0)
+
+    with pytest.raises(PydanticValidationError):
+        LocalSearchFilters(burst_index_min=-1.0)
+
+    with pytest.raises(PydanticValidationError):
+        LocalSearchFilters(scaling_score_max=101.0)
 
 
 def test_duplicate_filter_and_sort_contracts():
@@ -159,7 +184,7 @@ def test_filter_and_query_validation_rejects_invalid_combinations():
         LocalSearchQuery(keyword=None, sort_by="relevance")
 
     with pytest.raises(UnsupportedSortError):
-        LocalSearchQuery(keyword="dep", sort_by="scaling_score")
+        LocalSearchQuery(keyword="dep", sort_by="estimated_spend")
 
     with pytest.raises(PydanticValidationError):
         LocalSearchQuery(keyword="!!!")
@@ -190,6 +215,10 @@ def test_local_search_ad_is_compatible_with_shared_search_and_matching():
         ("running_days", "asc", True),
         ("first_seen_at", "desc", False),
         ("last_seen_at", "asc", False),
+        ("burst_index", "desc", False),
+        ("burst_index", "asc", True),
+        ("scaling_score", "desc", False),
+        ("scaling_score", "asc", True),
     ],
 )
 def test_local_cursor_roundtrip_and_mismatch_rejection(
@@ -231,6 +260,8 @@ def test_local_cursor_roundtrip_and_mismatch_rejection(
         running_days_basis=None if is_null else "start_to_last_seen",
         running_days_cutoff=None if is_null else date(2026, 12, 2),
         relevance_bp=750_000 if sort_by == "relevance" else None,
+        burst_index=None if is_null else 72.5,
+        scaling_score=None if is_null else 81.25,
     )
     cursor = encode_local_cursor(
         row, fingerprint=fp, sort_by=sort_by, sort_direction=sort_direction

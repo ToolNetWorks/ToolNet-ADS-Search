@@ -1,7 +1,7 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE — Neon schema verified** at Alembic head `6b3b8659c3af`; **TASK 08 (Domain & Fanpage Analyzer) is DONE OFFLINE** (reused schema `6b3b8659c3af`); **TASK 09 (ADS Tracking & Growth History) is DONE — Neon schema verified** at Alembic head `de0a6b6edd30` (TASK 10 is next). This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE — Neon schema verified** at Alembic head `6b3b8659c3af`; **TASK 08 (Domain & Fanpage Analyzer) is DONE OFFLINE** (reused schema `6b3b8659c3af`); **TASK 09 (ADS Tracking & Growth History) is DONE — Neon schema verified** at Alembic head `de0a6b6edd30`; **TASK 10 (Burst Index & Scaling Score) is DONE OFFLINE** (local PG 17 Alembic revision `f8b5ec856d8c`, **NEON MIGRATION PENDING**, TASK 11 is next). This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
 ## Overall architecture
 
@@ -34,13 +34,13 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   ├── models/                     # advertisements, fanpages, creatives,
 │   │   │                                # domains, observations, provenance, jobs,
 │   │   │                                # creative_groups, creative_group_members,
-│   │   │                                # history
+│   │   │                                # history, scoring
 │   │   ├── providers/
 │   │   │   ├── gateway/                # ADS API client and wire contracts
 │   │   │   ├── vision/                 # OpenAI-compatible HTTP boundary
 │   │   │   └── toolzerhub/             # legacy fail-closed compatibility shim
 │   │   ├── repositories/               # async, session-injected persistence
-│   │   │   ├── ad_search.py            # PostgreSQL FTS/pg_trgm/duplicate local search
+│   │   │   ├── ad_search.py            # PostgreSQL FTS/pg_trgm/duplicate/scoring local search
 │   │   │   ├── advertisements.py
 │   │   │   ├── base.py
 │   │   │   ├── creatives.py
@@ -51,7 +51,8 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   ├── history.py              # tracking & immutable snapshot repository
 │   │   │   ├── ingestion.py            # atomic claim, lease, batch & stale detection
 │   │   │   ├── observations.py
-│   │   │   ├── retention.py            # batched expiry, revocation & quarantine
+│   │   │   ├── retention.py            # batched expiry, revocation, quarantine & score invalidation
+│   │   │   ├── scoring.py              # batched O(1) scoring inputs, persistence & invalidation
 │   │   │   ├── source_policy.py        # shared provenance policy SQL predicates
 │   │   │   └── sources.py
 │   │   ├── schemas/
@@ -65,7 +66,8 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   │   ├── domain/             # DomainAnalyzerService & registrable domain analytics
 │   │   │   │   ├── duplicate/          # identity, SHA/dHash/text clustering & stats
 │   │   │   │   ├── fanpage/            # FanpageAnalyzerService & offline URL/ID/name parser
-│   │   │   │   └── history/            # AdGrowthHistoryService, running duration & timeline
+│   │   │   │   ├── history/            # AdGrowthHistoryService, running duration & timeline
+│   │   │   │   └── scoring/            # AdScoringService, Burst Index & Scaling Score (TASK 10)
 │   │   │   ├── collector/              # ingestion, policy, provenance, sync, lifecycle, retention
 │   │   │   │   ├── lifecycle.py        # atomic queued claim, lease & crash recovery
 │   │   │   │   ├── retention.py        # batched dry-run/cleanup & fail-closed quarantine
@@ -115,6 +117,7 @@ Current implementation is primarily offline-capable domain services, repositorie
     │   ├── test_growth_history_postgres.py
     │   ├── test_local_search_postgres.py
     │   ├── test_matching_integration.py
+    │   ├── test_scoring_postgres.py
     │   ├── test_task06_4_postgres.py
     │   └── test_video_source_integration.py
     └── unit/                            # domain/provider/config/startup tests
@@ -151,8 +154,8 @@ backend/app/
 │   │   ├── domain/                     # existing (TASK 08 offline — schema 6b3b8659c3af reused)
 │   │   ├── fanpage/                    # existing (TASK 08 offline — schema 6b3b8659c3af reused)
 │   │   ├── history/                    # existing (TASK 09 — Neon verified de0a6b6edd30)
-│   │   ├── growth/                     # planned (TASK 10)
-│   │   └── estimation/                 # planned (TASK 10)
+│   │   ├── scoring/                    # existing (TASK 10 offline — PG 17 f8b5ec856d8c, Neon pending)
+│   │   └── estimation/                 # planned (TASK 11)
 │   ├── campaign/                       # planned
 │   ├── auth/                           # planned
 │   ├── users/                          # planned
