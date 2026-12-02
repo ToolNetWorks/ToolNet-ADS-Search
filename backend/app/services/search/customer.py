@@ -199,18 +199,25 @@ class CustomerSearchService:
         if reservation.duplicate_replayed:
             await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
-        budget = await self.rate_limiter.check_and_consume(
-            policy=RateLimitPolicy(
-                scope_prefix="ads_gateway_daily",
-                limit=self.orchestrator.settings.ads_daily_request_limit,
-                window_seconds=86400,
-            ),
-            subject_key="all_customer_searches",
-            now=now,
+        entitlement = await self.subscriptions.resolve_entitlements(actor.tenant_id)
+        is_acceptance_admin = (
+            actor.role == "admin"
+            and entitlement.subscription_status == "active"
+            and entitlement.plan_code == "acceptance"
         )
-        if not budget.allowed:
-            await self._record_search_telemetry_best_effort(local_served=1)
-            return local.model_copy(update={"upstream_status": "skipped_daily_gateway_budget"})
+        if not is_acceptance_admin:
+            budget = await self.rate_limiter.check_and_consume(
+                policy=RateLimitPolicy(
+                    scope_prefix="ads_gateway_daily",
+                    limit=self.orchestrator.settings.ads_daily_request_limit,
+                    window_seconds=86400,
+                ),
+                subject_key="all_customer_searches",
+                now=now,
+            )
+            if not budget.allowed:
+                await self._record_search_telemetry_best_effort(local_served=1)
+                return local.model_copy(update={"upstream_status": "skipped_daily_gateway_budget"})
         result = await self.orchestrator.search(request)
         if result.upstream_attempted:
             await self.subscriptions.consume_customer_quota(
@@ -221,21 +228,26 @@ class CustomerSearchService:
                 upstream_requests_made=1,
                 provider_name=query.provider,
             )
+            if result.upstream_status == "succeeded_temporary":
+                return result
             if result.upstream_status == "succeeded":
                 await self._refresh_tracking_best_effort()
+                gateway_result = result
                 result = await self.orchestrator.local_service.search(query, execution_mode="auto")
-                gateway_count = max(1, result.gateway_requests_made)
+                gateway_count = gateway_result.gateway_requests_made
                 await self._record_search_telemetry_best_effort(
                     local_served=0,
                     gateway_served=gateway_count,
                 )
                 return result.model_copy(
                     update={
-                        "data_source": "hybrid" if local.returned_count > 0 else "gateway",
+                        "data_source": gateway_result.data_source,
                         "upstream_attempted": True,
                         "upstream_status": "succeeded",
                         "partial_result": False,
-                        "gateway_requests_made": max(1, local.gateway_requests_made),
+                        "gateway_requests_made": gateway_count,
+                        "gateway_cache_state": gateway_result.gateway_cache_state,
+                        "upstream_scope_note": gateway_result.upstream_scope_note,
                     }
                 )
         await self._record_search_telemetry_best_effort(

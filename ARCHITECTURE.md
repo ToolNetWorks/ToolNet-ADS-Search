@@ -368,3 +368,7 @@ Every subsequent task (TASK 06.2 onward) must comply with the standardized archi
 4. Preserve current public imports/behavior during moves with a documented compatibility export when needed. Use `git mv`, update imports/exports and tests, and do not change database behavior or applied migration history as a side effect.
 5. Add tests for new behavior and boundaries, not duplicates. Keep tests offline unless a live contract check is explicitly authorized.
 6. Update docs and `MASTER_PLAN.md` with measured results and remaining limits. Inspect staged paths, secrets/artifacts and final Git status before commit.
+
+### Gateway keyword search
+
+Keyword search checks authorized local data first, then calls the configured ToolNet ADS API Gateway with provider=auto when needed. The Gateway owns upstream routing, credentials and quotas. ADS Search filters relevance and applies the actual source policy before persistence or temporary display. Admin acceptance entitlement has a separate refresh allowance; ordinary customer limits remain in force.

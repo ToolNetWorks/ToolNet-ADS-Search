@@ -5,6 +5,7 @@ import pytest
 from backend.app.providers.gateway.schemas import NormalizedAd
 from backend.app.services.search.relevance import (
     matches_exact_phrase,
+    matches_product,
     normalize_text,
     rank_ads,
     score_ad,
@@ -74,3 +75,17 @@ def test_score_components_sum_to_total_within_bounds(mode):
 def test_empty_or_punctuation_query_never_gets_a_phrase_bonus():
     assert score_ad(ad(title="máy sấy"), "!!!").total == 0
     assert not matches_exact_phrase(ad(title="máy sấy"), "")
+
+
+@pytest.mark.parametrize("query,other", [("dép", "đẹp"), ("bán", "bàn"), ("sữa", "sửa"), ("đá", "da")])
+def test_accented_query_distinguishes_vietnamese_words(query, other):
+    assert score_ad(ad(title=query), query).total > 0
+    assert score_ad(ad(title=other), query).total == 0
+    assert not matches_exact_phrase(ad(title=other), query)
+    assert matches_exact_phrase(ad(title=unicodedata.normalize("NFD", query)), query)
+
+
+def test_product_match_rejects_late_accessory_mention():
+    cleaner = ad(title="Bột tẩy trắng", body="Bột tẩy trắng quần áo. " * 12 + "Dùng cho giày dép")
+    assert not matches_product(cleaner, "dép")
+    assert matches_product(ad(body="Dép nam êm chân, giá tốt"), "dép")

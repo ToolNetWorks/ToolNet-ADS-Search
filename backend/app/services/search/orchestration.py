@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import ToolNetError
 from backend.app.schemas.search import SearchQuery
@@ -13,8 +15,10 @@ from backend.app.services.search.local_schemas import (
     DataSource,
     LocalFirstSearchRequest,
     LocalFirstSearchResponse,
+    LocalSearchAd,
     LocalSearchQuery,
 )
+from backend.app.services.search.relevance import matches_product
 from backend.app.services.search.schemas import SearchResponse
 from backend.app.services.search.service import SearchService
 from backend.app.services.search.strategy import LocalFirstStrategy
@@ -109,12 +113,53 @@ class LocalFirstSearchOrchestrator:
                 }
             )
 
+        total_raw_items = sum(len(resp.data.items) for resp in responses)
+        # Do not persist unrelated provider results into the shared search library.
+        for index, response in enumerate(responses):
+            relevant = [
+                ad for ad in response.data.items
+                if matches_product(ad, request.query.keyword or "")
+            ]
+            responses[index] = response.model_copy(update={
+                "data": response.data.model_copy(update={"items": relevant, "count": len(relevant)})
+            })
+
+        # Display-only permission never grants durable storage.
+        source = responses[0].data.provider
+        policy = self.local_service.policy_registry.get(source)
+        country = request.query.filters.country or self.settings.default_country
+        if policy.allowed_countries is not None and country != "ALL" and country not in policy.allowed_countries:
+            return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "failed_source_scope", "partial_result": True, "gateway_requests_made": gateway_requests_made})
+        if policy.storage_right == "denied":
+            return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "failed_source_permission", "partial_result": True, "gateway_requests_made": gateway_requests_made})
+        if policy.storage_right == "temporary_cache_only":
+            now = datetime.now(UTC)
+            existing = {ad.library_id for ad in local_result.items}
+            temporary = []
+            for response in responses:
+                for ad in response.data.items:
+                    if ad.library_id in existing:
+                        continue
+                    existing.add(ad.library_id)
+                    data = ad.model_dump()
+                    if not policy.allow_creative_urls:
+                        data["media"] = []
+                    temporary.append(LocalSearchAd.model_validate({
+                        **data, "platform": request.query.filters.platform or "meta",
+                        "status": "active" if ad.is_active is True else "inactive" if ad.is_active is False else "unknown",
+                        "first_seen_at": now, "last_seen_at": now,
+                        "providers": [source],
+                    }))
+            items = [*local_result.items, *temporary]
+            return local_result.model_copy(update={"items": items, "returned_count": len(items), "has_more": False, "next_cursor": None, "data_source": "hybrid" if local_result.items else "gateway", "upstream_attempted": True, "upstream_status": "succeeded_temporary", "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
+
         # Ingest upstream results using Collector Mode A (zero extra Gateway calls).
         platform = request.query.filters.platform or "meta"
-        total_raw_items = sum(len(resp.data.items) for resp in responses)
         total_inserted = 0
         total_updated = 0
         for page_index, resp in enumerate(responses):
+            if not resp.data.items:
+                continue
             ingest_key = (
                 f"local-first:{request.idempotency_key}:p{page_index}"
                 if request.idempotency_key is not None
@@ -151,7 +196,7 @@ class LocalFirstSearchOrchestrator:
         data_source = _resolve_data_source(
             local_before_count=local_result.returned_count,
             refreshed_count=refreshed.returned_count,
-            total_raw_items=total_raw_items,
+            total_raw_items=sum(len(resp.data.items) for resp in responses),
             total_inserted=total_inserted,
             total_updated=total_updated,
         )
@@ -176,7 +221,7 @@ class LocalFirstSearchOrchestrator:
         self, query: LocalSearchQuery, search_service: SearchService
     ) -> SearchQuery:
         assert query.keyword is not None
-        capabilities = search_service.filters.capabilities(query.provider)
+        capabilities = search_service.filters.capabilities("auto")
         country = query.filters.country or self.settings.default_country
 
         if query.filters.statuses is not None:
@@ -198,7 +243,7 @@ class LocalFirstSearchOrchestrator:
             publisher_platforms = query.filters.publisher_platforms
 
         return SearchQuery(
-            provider=query.provider,
+            provider="auto",
             country=country,
             keyword=query.keyword,
             active_status=active_status,  # type: ignore[arg-type]

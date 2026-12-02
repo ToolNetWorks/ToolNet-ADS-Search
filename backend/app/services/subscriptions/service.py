@@ -357,6 +357,8 @@ class SubscriptionService:
         if entitlements.subscription_status != "active":
             raise SubscriptionExpiredError()
         daily_limit: int | None = getattr(entitlements, _OPERATION_LIMIT_FIELD[operation_kind])
+        if operation_kind == "upstream_refresh" and actor.role == "admin" and entitlements.plan_code == "acceptance":
+            daily_limit = None
         if daily_limit is None:
             return
         usage_day = self._clock().astimezone(UTC).date()
@@ -397,6 +399,8 @@ class SubscriptionService:
 
         limit_field = _OPERATION_LIMIT_FIELD[operation_kind]
         daily_limit: int | None = getattr(entitlements, limit_field)
+        if operation_kind == "upstream_refresh" and actor.role == "admin" and entitlements.plan_code == "acceptance":
+            daily_limit = None
         now = self._clock().astimezone(UTC)
         usage_day = now.date()
 

@@ -16,7 +16,6 @@ from backend.app.core.exceptions import (
 from backend.app.services.collector.exceptions import (
     CollectorDisabledError,
     CollectorInputError,
-    SourceStorageDeniedError,
 )
 from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.search.exceptions import (
@@ -196,20 +195,6 @@ class LocalFirstStrategy:
                 exc=ConfigurationError(),
             )
 
-        raw_country = request.query.filters.country or settings.default_country
-        country_hint: str | None = None if raw_country == "ALL" else raw_country
-        try:
-            policy_registry.require_storable(
-                request.query.provider,
-                country_code=country_hint,
-            )
-        except SourceStorageDeniedError as exc:
-            return self._blocked(
-                mode=mode,
-                reason="skipped_source_policy_denied",
-                local_sufficient=local_sufficient,
-                exc=exc,
-            )
 
         return None
 

@@ -377,3 +377,16 @@ async def test_gateway_must_not_switch_the_selected_provider():
     with pytest.raises(GatewayResponseError):
         await service.search(SearchQuery(keyword="test"))
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_auto_routing_accepts_gateway_selected_provider(normalized_ads):
+    selected = {**normalized_ads[0], "provider": "serpapi"}
+    response = gateway_response([selected], provider="serpapi")
+    payload = json.loads(response.content)
+    payload["data"]["provider"] = "serpapi"
+    service, calls = make_service(lambda _: httpx.Response(200, json=payload))
+    result = await service.search(SearchQuery(keyword="dép", provider="auto"))
+    assert result.data.provider == "serpapi"
+    assert json.loads(calls[0].content)["provider"] == "auto"
+    assert "publisher_platforms" not in json.loads(calls[0].content)

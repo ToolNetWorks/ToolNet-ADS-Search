@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -627,6 +629,9 @@ class AdSearchRepository:
             statement = statement.join(
                 candidate_cte, candidate_cte.c.ad_id == Advertisement.id
             )
+            accented_predicate = _accented_product_predicate(criteria)
+            if accented_predicate is not None:
+                predicates.append(accented_predicate)
             if criteria.exact_match:
                 exact_pred = _exact_phrase_predicate(criteria)
                 if exact_pred is not None:
@@ -1215,6 +1220,22 @@ def _build_candidate_ids_cte(criteria: LocalAdSearchCriteria) -> Any:
     return union(*branches).cte("matched_ad_ids")
 
 
+
+def _accented_product_predicate(criteria: LocalAdSearchCriteria) -> Any:
+    raw = unicodedata.normalize("NFC", (criteria.keyword or "").casefold()).strip()
+    tokens = " ".join(re.findall(r"[^\W_]+", raw))
+    if not tokens or tokens == normalize_search_text(raw):
+        return None
+    if raw.isdecimal() or "." in raw:
+        return None
+    content = func.concat_ws(
+        " ", Advertisement.title, Advertisement.body, Advertisement.description
+    )
+    canonical = func.normalize(content, text("NFC"))
+    vector = func.to_tsvector(text("'simple'::regconfig"), canonical)
+    return vector.op("@@")(func.plainto_tsquery(text("'simple'::regconfig"), raw))
+
+
 def _exact_phrase_predicate(criteria: LocalAdSearchCriteria) -> Any:
     norm_kw = criteria.normalized_keyword
     raw_trimmed = (criteria.keyword or "").strip()
@@ -1613,6 +1634,12 @@ def _relevance_bp_expression(criteria: LocalAdSearchCriteria) -> Any:
     norm_kw = criteria.normalized_keyword
     raw_trimmed = (criteria.keyword or "").strip()
     terms: list[Any] = []
+
+    if raw_trimmed:
+        raw_query = func.plainto_tsquery(text("'simple'::regconfig"), raw_trimmed)
+        raw_text = func.concat_ws(" ", Advertisement.title, Advertisement.body, Advertisement.description)
+        raw_vector = func.to_tsvector(text("'simple'::regconfig"), raw_text)
+        terms.append(case((raw_vector.op("@@")(raw_query), 500_000), else_=0))
 
     if norm_kw:
         tsq = func.plainto_tsquery(text("'simple'::regconfig"), norm_kw)

@@ -100,7 +100,17 @@ RAPIDAPI_CAPABILITIES = ProviderCapabilities(
 )
 
 
+# Gateway auto routing resolves upstream capabilities; this is the Gateway contract,
+# not a local provider-routing policy.
+GATEWAY_AUTO_CAPABILITIES = ProviderCapabilities(
+    operations=frozenset({"search"}),
+    filters=frozenset({"country", "active_status", "media_type", "exact_match", "page_size", "cursor", "publisher_platforms"}),
+    max_page_size=10,
+)
+
+
 DEFAULT_PROVIDER_CAPABILITIES = {
+    "auto": GATEWAY_AUTO_CAPABILITIES,
     "toolzerhub": TOOLZERHUB_CAPABILITIES,
     "meta_official": META_OFFICIAL_CAPABILITIES,
     "serpapi": SERPAPI_CAPABILITIES,

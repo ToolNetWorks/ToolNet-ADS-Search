@@ -18,7 +18,10 @@ from backend.app.services.search.pagination import (
     unique_ads,
     validate_pagination,
 )
-from backend.app.services.search.relevance import matches_exact_phrase, rank_ads
+from backend.app.services.search.relevance import (
+    matches_exact_phrase,
+    rank_ads,
+)
 from backend.app.services.search.schemas import (
     AdDetailsQuery,
     AdDetailsResponse,
@@ -121,11 +124,13 @@ class SearchService:
             page = GatewayAdsPage.model_validate(response["data"])
         except (KeyError, SchemaValidationError):
             raise GatewayResponseError() from None
-        if page.provider != query.provider or any(
-            ad.provider != query.provider for ad in page.items
+        if response.get("provider") not in (None, page.provider):
+            raise GatewayResponseError()
+        if (query.provider != "auto" and page.provider != query.provider) or any(
+            ad.provider != page.provider for ad in page.items
         ):
             raise GatewayResponseError()
-        if len(page.items) > query.page_size:
+        if len(page.items) > (100 if query.provider == "auto" else query.page_size):
             raise GatewayResponseError()
         has_next_page = page.has_more is not False and page.next_cursor is not None
         if has_next_page and page.next_cursor == query.cursor:
@@ -166,7 +171,7 @@ class SearchService:
 
     @staticmethod
     def _validate_provider(response: dict[str, Any], requested: str) -> None:
-        if response.get("provider") not in (None, requested):
+        if requested != "auto" and response.get("provider") not in (None, requested):
             raise GatewayResponseError()
 
     def _remember_page(self, provider: str, ad: NormalizedAd) -> None:

@@ -62,7 +62,7 @@ from backend.app.services.search.pagination import (
     encode_local_cursor,
     local_query_fingerprint,
 )
-from backend.app.services.search.relevance import score_ad
+from backend.app.services.search.relevance import matches_product, score_ad
 from backend.app.services.search.schemas import RelevanceScore
 from backend.app.utils.text_normalization import normalize_search_text
 
@@ -170,6 +170,8 @@ class LocalSearchService:
         page = await self._execute_search_transaction(criteria)
 
         items = [self._to_local_search_ad(row, query=query) for row in page.rows]
+        if query.keyword and not (query.keyword.isdecimal() or "." in query.keyword):
+            items = [item for item in items if matches_product(item, query.keyword)]
         next_cursor = (
             encode_local_cursor(
                 page.rows[-1],
@@ -182,7 +184,7 @@ class LocalSearchService:
         )
         freshness, coverage = evaluate_freshness_and_coverage(
             items=items,
-            has_more=page.has_more,
+            has_more=page.has_more and len(items) == len(page.rows),
             query=query,
             min_results=self.settings.local_search_min_results,
             freshness_seconds=self.settings.local_search_freshness_seconds,
@@ -715,16 +717,7 @@ def _build_relevance_score(
         description=row.description,
     )
     text_score = score_ad(normalized_ad, query.keyword, query.mode)
-    if row.relevance_bp is None:
-        return text_score
-    sql_total = min(100.0, max(0.0, round(row.relevance_bp / 10_000.0, 4)))
-    return RelevanceScore(
-        total=sql_total,
-        product_match=text_score.product_match,
-        title_match=text_score.title_match,
-        body_match=text_score.body_match,
-        exact_phrase=text_score.exact_phrase,
-    )
+    return text_score
 
 
 def _is_timeout_db_error(exc: SQLAlchemyError) -> bool:

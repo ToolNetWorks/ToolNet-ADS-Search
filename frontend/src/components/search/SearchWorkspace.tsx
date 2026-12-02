@@ -201,13 +201,25 @@ export function SearchWorkspace() {
             cursor: cursorVal,
             discovery_tab: activeTab,
           });
+          const upstreamStatus = "upstream_status" in res ? String(res.upstream_status) : "";
+          if (upstreamStatus.includes("quota_exceeded")) {
+            setErrorMsg("Nguồn tìm kiếm đã hết hạn mức. Vui lòng thử lại sau.");
+          } else if (upstreamStatus.includes("timeout")) {
+            setErrorMsg("Nguồn tìm kiếm phản hồi quá chậm. Vui lòng thử lại.");
+          } else if (upstreamStatus.startsWith("failed_")) {
+            setErrorMsg("Không thể tải thêm quảng cáo từ nguồn tìm kiếm lúc này. Vui lòng thử lại.");
+          } else if (upstreamStatus === "skipped_budget_exhausted" || upstreamStatus === "skipped_daily_gateway_budget") {
+            setErrorMsg("Đã hết lượt tìm kiếm dữ liệu mới. Vui lòng thử lại sau.");
+          }
           setViewMode("search");
           setItems((prev) => (append ? mergeUniqueAds(prev, res.items) : res.items));
           setNextCursor(res.next_cursor);
           setHasMore(res.has_more);
           setDataSourceKind(res.data_source);
           setScopeNote(
-            res.data_source === "gateway"
+            res.returned_count === 0
+              ? "Chưa tìm thấy quảng cáo phù hợp với từ khóa của bạn."
+              : res.data_source === "gateway"
               ? "Kết quả tìm kiếm mới từ nguồn dữ liệu công khai và đã cập nhật vào kho dùng chung."
               : res.data_source === "hybrid"
                 ? "Kết hợp kết quả trong kho dùng chung và dữ liệu mới thu thập theo từ khóa của bạn."
@@ -281,7 +293,7 @@ export function SearchWorkspace() {
           setHasMore(false);
         }
         if (err instanceof ApiClientError) {
-          setErrorMsg(`${err.code}: ${err.message}`);
+          setErrorMsg("Không thể tải dữ liệu quảng cáo lúc này. Vui lòng thử lại.");
         } else {
           setErrorMsg("Không thể tải dữ liệu quảng cáo lúc này.");
         }
@@ -1095,7 +1107,7 @@ export function SearchWorkspace() {
 
           {/* Responsive Grid */}
           {items.length > 0 ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {items.map((ad) => (
                 <AdCard
                   key={`${ad.platform}:${ad.library_id}`}
