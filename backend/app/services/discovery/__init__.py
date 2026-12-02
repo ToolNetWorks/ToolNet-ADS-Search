@@ -13,9 +13,17 @@ from backend.app.services.discovery.schemas import (
     StatisticsRequest,
 )
 from backend.app.services.discovery.statistics import AdsLibraryStatisticsService
+from backend.app.services.discovery.winning import (
+    WINNING_PRODUCT_ALGORITHM_VERSION,
+    WinningProduct,
+    WinningProductPage,
+    WinningProductService,
+    product_group_key,
+)
 
 __all__ = [
     "NEW_ADS_WINDOW_DAYS",
+    "WINNING_PRODUCT_ALGORITHM_VERSION",
     "AdsLibraryService",
     "AdsLibraryStatisticsService",
     "LibraryQuery",
@@ -24,4 +32,8 @@ __all__ = [
     "LibraryTab",
     "ProviderStatistic",
     "StatisticsRequest",
+    "WinningProduct",
+    "WinningProductPage",
+    "WinningProductService",
+    "product_group_key",
 ]

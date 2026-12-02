@@ -20,6 +20,7 @@ from backend.app.models.history import (
 )
 from backend.app.models.ingestion import CollectorJob, IngestionBatch
 from backend.app.models.observation import AdvertisementObservation
+from backend.app.models.product import AdvertisementProductEvidence
 from backend.app.models.scoring import (
     SCORING_ALGORITHM_VERSION,
     SCORING_CONFIG_VERSION,
@@ -35,6 +36,7 @@ __all__ = [
     "AdvertisementMetricEstimate",
     "AdvertisementMetricEvidence",
     "AdvertisementObservation",
+    "AdvertisementProductEvidence",
     "AdvertisementScore",
     "AdvertisementSource",
     "CollectorJob",

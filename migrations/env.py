@@ -20,6 +20,7 @@ from backend.app.models import (  # noqa: F401 — register the complete schema.
     AdvertisementMetricEstimate,
     AdvertisementMetricEvidence,
     AdvertisementObservation,
+    AdvertisementProductEvidence,
     AdvertisementScore,
     AdvertisementSource,
     CollectorJob,

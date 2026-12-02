@@ -75,6 +75,7 @@ class AdsLibraryService:
             sort_direction=request.sort_direction,
             page_size=request.page_size,
             cursor=request.cursor,
+            discovery_tab=request.tab,
         )
         local_response = await self.local_search_service.search(
             local_query, execution_mode="local_only"
@@ -96,6 +97,8 @@ class AdsLibraryService:
             new_ads_window_days=window_days,
             new_ads_cutoff_date=cutoff_5d,
             as_of_date_utc=as_of_date,
+            growth_window_days=7 if request.tab in {"ready_to_scale", "weekly_breakout"} else None,
+            reason_codes=("empty_or_insufficient_authorized_evidence",) if not local_response.items else (),
         )
 
 
@@ -127,4 +130,8 @@ def _resolve_tab_sort(request: LibraryQuery) -> LocalSortField:
         return "relevance"
     if request.tab == "new_5d":
         return "start_date"
+    if request.tab == "ready_to_scale":
+        return "scaling_score"
+    if request.tab == "weekly_breakout":
+        return "burst_index"
     return "last_seen_at"

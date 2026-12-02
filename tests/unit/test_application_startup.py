@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import socket
+import subprocess
+import sys
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -62,3 +65,26 @@ def test_compatibility_reexports_match_canonical_modules():
 
     client = OpenAICompatibleVisionClient(Settings(_env_file=None))
     assert isinstance(client.provider, OpenAICompatibleVisionProvider)
+
+
+def test_analytics_and_local_search_import_in_either_order():
+    project_root = Path(__file__).resolve().parents[2]
+    for imports in (
+        (
+            "import backend.app.services.search.local; "
+            "from backend.app.services.analytics import DomainAnalyzerService, RelatedAdsService"
+        ),
+        (
+            "from backend.app.services.analytics import DomainAnalyzerService, RelatedAdsService; "
+            "import backend.app.services.search.local"
+        ),
+    ):
+        result = subprocess.run(
+            [sys.executable, "-c", imports],
+            cwd=project_root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        assert result.returncode == 0, result.stderr

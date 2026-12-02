@@ -76,9 +76,11 @@ def local_query_fingerprint(query: LocalSearchQuery) -> str:
     """Build deterministic SHA-256 fingerprint over query, filters, and sort order."""
 
     filters_dump = query.filters.model_dump(mode="json")
+    # Internal repository selection used by product grouping must not invalidate a
+    # caller's existing `local.v1` cursor for the same public query.
     if filters_dump.get("country") == "ALL":
         filters_dump["country"] = None
-    payload = {
+    payload: dict[str, Any] = {
         "scope": "local",
         "keyword": query.keyword,
         "mode": query.mode,
@@ -88,6 +90,8 @@ def local_query_fingerprint(query: LocalSearchQuery) -> str:
         "sort_by": query.resolved_sort_by,
         "sort_direction": query.sort_direction,
     }
+    if query.discovery_tab is not None:
+        payload["discovery_tab"] = query.discovery_tab
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 

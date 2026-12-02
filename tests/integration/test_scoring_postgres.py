@@ -605,6 +605,24 @@ async def test_pg_growing_steady_declining_duplicate_provider_and_scrape_invaria
     dom_sum = await scoring.score_domain_ads(domain_or_url=domain_grow)
     assert dom_sum.computed_ads_count >= 1
 
+    # TASK 12 growth tabs reuse these persisted scores without rescoring.
+    local_search = LocalSearchService(
+        settings=make_local_search_settings(),
+        policy_registry=policy,
+        session_factory=session_maker.begin,
+        clock=lambda: now,
+    )
+    ready = await local_search.search(LocalSearchQuery(discovery_tab="ready_to_scale", page_size=50))
+    breakout = await local_search.search(LocalSearchQuery(discovery_tab="weekly_breakout", page_size=50))
+    ready_ids = {ad.library_id for ad in ready.items}
+    breakout_ids = {ad.library_id for ad in breakout.items}
+    assert f"{prefix}grow-base-1" in ready_ids
+    assert f"{prefix}grow-base-1" in breakout_ids
+    assert f"{prefix}steady-1" not in ready_ids
+    assert f"{prefix}dec-1" not in breakout_ids
+    assert all(ad.scaling_score is not None for ad in ready.items)
+    assert all(ad.burst_index is not None for ad in breakout.items)
+
     if dup_res.groups:
         grp_sum = await scoring.score_creative_group_ads(group_id=dup_res.groups[0].group_id)
         assert grp_sum.evaluated_ads_count >= 2

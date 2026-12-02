@@ -8,7 +8,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.app.schemas.search import Cursor, SearchMode
-from backend.app.services.search.exceptions import UnsupportedFilterError
 from backend.app.services.search.local_schemas import (
     CoverageAssessment,
     CoverageStatus,
@@ -20,8 +19,7 @@ from backend.app.services.search.local_schemas import (
     LocalSortField,
 )
 
-LibraryTab = Literal["all", "new_5d", "active", "stopped"]
-_DEFERRED_TABS: frozenset[str] = frozenset({"ready_to_scale", "weekly_breakout"})
+LibraryTab = Literal["all", "new_5d", "ready_to_scale", "weekly_breakout", "active", "stopped"]
 
 
 class LibraryQuery(BaseModel):
@@ -42,13 +40,6 @@ class LibraryQuery(BaseModel):
     sort_direction: LocalSortDirection = "desc"
     page_size: int = Field(default=20, ge=1, le=100)
     cursor: Cursor | None = None
-
-    @field_validator("tab", mode="before")
-    @classmethod
-    def reject_deferred_discovery_tabs(cls, value: Any) -> Any:
-        if isinstance(value, str) and value.strip().casefold() in _DEFERRED_TABS:
-            raise UnsupportedFilterError("tab")
-        return value
 
     @model_validator(mode="after")
     def validate_tab_filter_compatibility(self) -> LibraryQuery:
@@ -95,6 +86,10 @@ class LibraryResponse(BaseModel):
     new_ads_cutoff_date: date | None = None
     as_of_date_utc: date
     timezone: Literal["UTC"] = "UTC"
+    algorithm_version: str = "discovery-v1.0"
+    growth_window_days: int | None = None
+    ranking_basis: str = "Requested local sort, NULLS LAST, then last_seen_at/id; observed data only."
+    reason_codes: tuple[str, ...] = ()
     disclaimer: str = (
         "Local database library only; never invokes Gateway, AI, or demo fallback."
     )

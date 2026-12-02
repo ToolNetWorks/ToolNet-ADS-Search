@@ -7,7 +7,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,8 +23,10 @@ from backend.app.repositories.ad_search import (
     LocalAdSearchPage,
     LocalAdSearchRow,
 )
+from backend.app.repositories.discovery_scores import DiscoveryScoreRequirements
 from backend.app.schemas.ads import AdMedia, MetricRange, NormalizedAd
 from backend.app.schemas.analytics import AdAnalytics, DuplicateStatistics, exact_metric
+from backend.app.schemas.metrics import metric_fingerprint
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.search.exceptions import (
@@ -51,9 +53,18 @@ from backend.app.utils.text_normalization import normalize_search_text
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
+if TYPE_CHECKING:
+    from backend.app.services.analytics.scoring.schemas import ScoringAlgorithmConfig
+
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _default_scoring_config() -> ScoringAlgorithmConfig:
+    from backend.app.services.analytics.scoring.schemas import ScoringAlgorithmConfig
+
+    return ScoringAlgorithmConfig()
 
 
 class LocalSearchService:
@@ -68,6 +79,7 @@ class LocalSearchService:
         clock: Callable[[], datetime] | None = None,
         query_timeout_ms: int | None = None,
         benchmarks: BenchmarkRegistry | None = None,
+        scoring_config: ScoringAlgorithmConfig | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.policy_registry = policy_registry or SourcePolicyRegistry()
@@ -75,6 +87,7 @@ class LocalSearchService:
         self._clock = clock or _utc_now
         self._query_timeout_ms = query_timeout_ms
         self.benchmarks = benchmarks or BenchmarkRegistry()
+        self.scoring_config = scoring_config or _default_scoring_config()
 
     async def search(
         self,
@@ -89,7 +102,7 @@ class LocalSearchService:
         if query.page_size > self.settings.local_search_max_page_size:
             raise UnsupportedFilterError("page_size")
 
-        fingerprint = local_query_fingerprint(query)
+        fingerprint = self.query_fingerprint(query)
         sort_by = query.resolved_sort_by
         cursor_key: LocalAdCursorKey | None = None
         if query.cursor is not None:
@@ -250,6 +263,13 @@ class LocalSearchService:
             burst_index_max=f.burst_index_max,
             scaling_score_min=f.scaling_score_min,
             scaling_score_max=f.scaling_score_max,
+            ready_to_scale_only=query.discovery_tab == "ready_to_scale",
+            weekly_breakout_only=query.discovery_tab == "weekly_breakout",
+            scoring_algorithm_version=self.scoring_config.algorithm_version,
+            scoring_config_version=self.scoring_config.config_version,
+            discovery_score_requirements=self.discovery_score_requirements()
+            if query.discovery_tab in {"ready_to_scale", "weekly_breakout"} else None,
+            require_verified_start_date=query.discovery_tab == "new_5d",
             estimation_context=f.estimation_context,
             analytics_benchmark_fingerprint=self.benchmarks.fingerprint,
             estimated_spend_min=f.estimated_spend_min,
@@ -262,6 +282,20 @@ class LocalSearchService:
             cursor_key=cursor_key,
             query_timeout_ms=timeout_ms,
         )
+
+    def query_fingerprint(self, query: LocalSearchQuery) -> str:
+        """Preserve legacy cursors; bind discovery cursors to tab and scoring config."""
+        original = local_query_fingerprint(query)
+        if query.discovery_tab is None:
+            return original
+        return metric_fingerprint({"query": original, "scoring": self.scoring_config.model_dump(mode="json")})
+
+    def discovery_score_requirements(self) -> DiscoveryScoreRequirements:
+        config = self.scoring_config
+        return DiscoveryScoreRequirements(min_baseline_days=config.min_baseline_observed_days,
+            min_current_days=config.min_current_observed_days, min_coverage_ratio=config.min_total_coverage_ratio,
+            max_staleness_hours=config.max_staleness_hours, ready_min_score=config.ready_to_scale_min_score,
+            breakout_min_score=config.weekly_breakout_min_score)
 
     async def _execute_search_transaction(
         self, criteria: LocalAdSearchCriteria

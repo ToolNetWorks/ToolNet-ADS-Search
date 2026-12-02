@@ -20,6 +20,7 @@ from backend.app.db.session import session_transaction
 from backend.app.models import (
     Advertisement,
     AdvertisementObservation,
+    AdvertisementProductEvidence,
     AdvertisementSource,
     CollectorJob,
     Creative,
@@ -44,7 +45,7 @@ _REAL_CONNECT = socket.socket.connect
 _REAL_CONNECT_EX = socket.socket.connect_ex
 _REAL_CREATE_CONNECTION = socket.create_connection
 _REAL_GETADDRINFO = socket.getaddrinfo
-EXPECTED_REVISION = "d4ca08fcb15b"
+EXPECTED_REVISION = "9e61a1f84c20"
 
 
 def _validate_local_test_url() -> str:
@@ -178,10 +179,29 @@ async def test_postgres_migration_is_applied_and_versions_are_consistent(pg_engi
             "domains",
             "advertisement_domains",
             "advertisement_observations",
+            "advertisement_product_evidence",
             "advertisement_sources",
             "collector_jobs",
             "ingestion_batches",
         } <= tables
+        product_columns = await connection.run_sync(
+            lambda sync: {
+                column["name"]
+                for column in sa_inspect(sync).get_columns(
+                    AdvertisementProductEvidence.__tablename__
+                )
+            }
+        )
+        assert {
+            "advertisement_id",
+            "source_provider",
+            "product_key",
+            "evidence_reference",
+            "verification_status",
+            "profile",
+            "observed_at",
+            "expires_at",
+        } <= product_columns
 
 
 @pytest.mark.asyncio

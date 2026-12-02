@@ -50,6 +50,10 @@ from backend.app.models import (
 from backend.app.models.domain import advertisement_domains
 from backend.app.models.duplicate import DUPLICATE_ALGORITHM_VERSION
 from backend.app.repositories.ad_analytics import analytics_payload_expression
+from backend.app.repositories.discovery_scores import (
+    DiscoveryScoreRequirements,
+    discovery_score_predicate,
+)
 from backend.app.repositories.estimation_search import join_metric_estimates
 from backend.app.repositories.source_policy import advertisement_source_policy_predicate
 from backend.app.schemas.metrics import MetricComparisonContext, metric_fingerprint
@@ -147,6 +151,8 @@ class LocalAdSearchCriteria:
     page_size: int = 20
     cursor_key: LocalAdCursorKey | None = None
     query_timeout_ms: int | None = None
+    discovery_score_requirements: DiscoveryScoreRequirements | None = None
+    require_verified_start_date: bool = False
 
 
 @dataclass(frozen=True)
@@ -437,6 +443,25 @@ class AdSearchRepository:
         )
         statement = statement.add_columns(analytics_payload.label("analytics_payload"))
         predicates: list[Any] = [self._source_policy_predicate(criteria)]
+        if criteria.require_verified_start_date:
+            verified_snapshot = aliased(AdvertisementObservation)
+            snapshot_source = aliased(AdvertisementSource)
+            snapshot_policy = advertisement_source_policy_predicate(
+                permitted_providers=criteria.permitted_providers,
+                evaluated_at=criteria.evaluated_at,
+                provider_allowed_countries=criteria.provider_allowed_countries,
+                ad_model=Advertisement,
+            )
+            predicates.append(exists(select(1).select_from(verified_snapshot).join(
+                snapshot_source, and_(snapshot_source.advertisement_id == verified_snapshot.advertisement_id,
+                    snapshot_source.provider == verified_snapshot.provider)).where(
+                        verified_snapshot.advertisement_id == Advertisement.id,
+                        verified_snapshot.is_verified_observation.is_(True),
+                        verified_snapshot.start_date == Advertisement.start_date,
+                        verified_snapshot.start_date.is_not(None),
+                        verified_snapshot.observed_at <= criteria.evaluated_at,
+                        snapshot_policy,
+                    ).correlate(Advertisement)))
         for metric in ("estimated_spend", "estimated_reach"):
             lower, upper = getattr(criteria, f"{metric}_min"), getattr(criteria, f"{metric}_max")
             if lower is not None:
@@ -1079,6 +1104,7 @@ def _score_validity_predicate(
             score_alias.score_expires_at > criteria.evaluated_at,
         ),
         score_alias.evaluated_providers.op("<@")(permitted_json),
+        discovery_score_predicate(score_alias, criteria),
     )
 
 
@@ -1374,8 +1400,12 @@ def _filter_predicates(
             )
         if criteria.ready_to_scale_only is True:
             predicates.append(score_alias.ready_to_scale_eligible.is_(True))
+            if criteria.discovery_score_requirements is not None:
+                predicates.extend([Advertisement.status == "active", score_alias.scaling_score >= criteria.discovery_score_requirements.ready_min_score])
         if criteria.weekly_breakout_only is True:
             predicates.append(score_alias.weekly_breakout_eligible.is_(True))
+            if criteria.discovery_score_requirements is not None:
+                predicates.extend([Advertisement.status == "active", score_alias.burst_index >= criteria.discovery_score_requirements.breakout_min_score])
 
     return predicates
 

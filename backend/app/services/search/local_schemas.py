@@ -268,6 +268,7 @@ class LocalSearchQuery(BaseModel):
     sort_direction: LocalSortDirection = "desc"
     page_size: int = Field(default=20, ge=1, le=100)
     cursor: Cursor | None = None
+    discovery_tab: Literal["all", "new_5d", "ready_to_scale", "weekly_breakout", "active", "stopped"] | None = None
 
     @field_validator("keyword")
     @classmethod

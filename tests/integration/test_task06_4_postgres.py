@@ -204,6 +204,7 @@ async def _seed_ad(
     permission_status: str = "mock_verified",
     retention_policy: str = "until_expiry",
     retention_expires_at: datetime | None = None,
+    verified_start_date: date | None = None,
     with_fanpage: bool = True,
     with_creative: bool = True,
 ) -> Advertisement:
@@ -259,6 +260,19 @@ async def _seed_ad(
                 last_seen_at=last_seen_at,
             )
         )
+    if verified_start_date is not None:
+        ad.observations.append(
+            AdvertisementObservation(
+                provider=provider,
+                observed_at=last_seen_at,
+                is_verified_observation=True,
+                status=status,
+                start_date=verified_start_date,
+                observation_fingerprint=hashlib.sha256(
+                    f"{provider}:{library_id}:{verified_start_date.isoformat()}".encode()
+                ).hexdigest(),
+            )
+        )
     session.add(ad)
     await session.flush()
     return ad
@@ -288,6 +302,7 @@ async def test_library_browse_and_statistics_postgres(pg_env):
             title="New 5d Sneaker",
             status="active",
             start_date=today - timedelta(days=2),
+            verified_start_date=today - timedelta(days=2),
             first_seen_at=now - timedelta(days=2),
             last_seen_at=now,
             country_code=country,
@@ -300,6 +315,7 @@ async def test_library_browse_and_statistics_postgres(pg_env):
             title="Old Campaign Seen Today",
             status="active",
             start_date=today - timedelta(days=12),
+            verified_start_date=today - timedelta(days=12),
             first_seen_at=now - timedelta(hours=1),
             last_seen_at=now - timedelta(hours=1),
             country_code=country,

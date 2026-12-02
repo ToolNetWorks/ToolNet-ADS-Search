@@ -21,7 +21,6 @@ from backend.app.services.discovery import (
     LibraryQuery,
     StatisticsRequest,
 )
-from backend.app.services.search.exceptions import UnsupportedFilterError
 from backend.app.services.search.local_schemas import LocalSearchQuery
 from tests.fixtures.collector import make_policy_registry, make_storable_policy
 from tests.fixtures.local_search import (
@@ -111,12 +110,9 @@ async def test_library_tabs_apply_exact_5d_active_and_stopped_semantics():
     assert stopped_res.tab == "stopped"
 
 
-def test_library_rejects_deferred_tabs_and_conflicting_status_filters():
-    with pytest.raises(UnsupportedFilterError):
-        LibraryQuery(tab="ready_to_scale")  # type: ignore[arg-type]
-
-    with pytest.raises(UnsupportedFilterError):
-        LibraryQuery(tab="weekly_breakout")  # type: ignore[arg-type]
+def test_library_accepts_scored_discovery_tabs_and_rejects_conflicting_status_filters():
+    assert LibraryQuery(tab="ready_to_scale").tab == "ready_to_scale"
+    assert LibraryQuery(tab="weekly_breakout").tab == "weekly_breakout"
 
     with pytest.raises(ValidationError):
         LibraryQuery.model_validate(
@@ -127,6 +123,25 @@ def test_library_rejects_deferred_tabs_and_conflicting_status_filters():
         LibraryQuery.model_validate(
             {"tab": "stopped", "filters": {"statuses": ["unknown"]}}
         )
+
+
+@pytest.mark.asyncio
+async def test_scored_tabs_share_local_query_and_publish_growth_window():
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    query = LocalSearchQuery(keyword=None, page_size=10)
+    responses = [make_local_first_response([], query=query, evaluated_at=now) for _ in range(2)]
+    stub_local = _StubLocalSearchService(responses)
+    library = AdsLibraryService(local_search_service=stub_local, clock=lambda: now)  # type: ignore[arg-type]
+
+    ready = await library.browse(LibraryQuery(tab="ready_to_scale", page_size=10))
+    breakout = await library.browse(LibraryQuery(tab="weekly_breakout", page_size=10))
+
+    assert stub_local.calls[0][0].discovery_tab == "ready_to_scale"
+    assert stub_local.calls[0][0].sort_by == "scaling_score"
+    assert stub_local.calls[1][0].discovery_tab == "weekly_breakout"
+    assert stub_local.calls[1][0].sort_by == "burst_index"
+    assert ready.growth_window_days == breakout.growth_window_days == 7
+    assert ready.upstream_attempted is breakout.upstream_attempted is False
 
 
 @pytest.mark.asyncio
