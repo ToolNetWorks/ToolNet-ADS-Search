@@ -2,6 +2,35 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+META_PUBLISHER_PLATFORMS: tuple[str, ...] = (
+    "facebook",
+    "instagram",
+    "whatsapp",
+    "messenger",
+    "threads",
+    "audience_network",
+)
+MetaPublisherPlatform = Literal[
+    "facebook",
+    "instagram",
+    "whatsapp",
+    "messenger",
+    "threads",
+    "audience_network",
+]
+MESSAGE_DESTINATION_APPS: tuple[str, ...] = (
+    "whatsapp",
+    "messenger",
+    "instagram_direct",
+    "other",
+)
+MessageDestinationApp = Literal[
+    "whatsapp",
+    "messenger",
+    "instagram_direct",
+    "other",
+]
+
 
 class AdMedia(BaseModel):
     """Normalized creative-media metadata shared by ADS domains."""
@@ -36,6 +65,7 @@ class NormalizedAd(BaseModel):
     body: str | None = None
     description: str | None = None
     cta_text: str | None = None
+    message_destination_app: MessageDestinationApp | None = None
     landing_url: str | None = None
     start_date: str | None = None
     end_date: str | None = None

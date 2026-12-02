@@ -17,6 +17,7 @@ OBSERVATION_METADATA_KEYS = frozenset(
         "observed_scope",
         "result_scope",
         "publisher_platforms",
+        "message_destination_app",
         "country_code",
         "language",
         "retention_policy_reference",

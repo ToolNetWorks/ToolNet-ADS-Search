@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from backend.app.providers.gateway.schemas import CacheState
+from backend.app.schemas.ads import META_PUBLISHER_PLATFORMS
 from backend.app.schemas.metrics import MetricAmount, MetricComparisonContext
 from backend.app.schemas.search import Cursor, SearchMode, SearchQuery
 from backend.app.services.search.exceptions import (
@@ -127,7 +128,14 @@ class LocalSearchFilters(BaseModel):
     def normalize_publisher_platforms(cls, values: list[str]) -> list[str]:
         if any(not item.strip() for item in values):
             raise ValueError("Publisher platforms cannot contain blank values.")
-        return sorted({item.strip().casefold() for item in values})
+        allowed = frozenset(META_PUBLISHER_PLATFORMS)
+        normalized = sorted({item.strip().casefold() for item in values})
+        unsupported = [item for item in normalized if item not in allowed]
+        if unsupported:
+            raise ValueError(
+                f"Unsupported publisher platform filter value(s): {', '.join(unsupported)}"
+            )
+        return normalized
 
     @field_validator("verified_domain")
     @classmethod
@@ -369,6 +377,7 @@ class LocalSearchQuery(BaseModel):
 class LocalSearchAd(SearchAd):
     """Local advertisement search result preserving NormalizedAd & SearchAd compatibility."""
 
+    advertisement_id: UUID | None = None
     platform: str
     status: LocalAdStatus
     country_code: str | None = None

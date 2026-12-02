@@ -465,6 +465,7 @@ def _validate_and_normalize_ad(
         language=language,
         contract_reference=policy.permission_reference,
         policy_reference=policy.policy_reference,
+        message_destination_app=ad.message_destination_app,
     )
 
     is_verified_obs = allow_last_seen_advance and cache_state not in {"hit", "stale"}

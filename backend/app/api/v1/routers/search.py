@@ -2,23 +2,39 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, File, Form, Header, Query, UploadFile
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.api.v1.deps import (
     ActorEntitlementBundle,
     get_actor_entitlements,
+    get_app_settings,
+    get_benchmark_registry,
     get_current_actor,
     get_library_service,
     get_local_search_service,
+    get_product_matching_service,
+    get_product_recognition_service,
+    get_source_policy_registry,
     get_statistics_service,
     get_subscription_service,
+    get_video_pipeline_service,
+    get_video_recognition_service,
     get_winning_product_service,
+    load_authorized_stored_ad,
 )
+from backend.app.core.config import Settings
 from backend.app.core.exceptions import PermissionDeniedError
+from backend.app.schemas.ads import META_PUBLISHER_PLATFORMS, NormalizedAd
 from backend.app.schemas.auth import AuthenticatedActor
+from backend.app.schemas.search import SearchQuery
+from backend.app.services.analytics.estimation import BenchmarkRegistry
+from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.discovery import (
     AdsLibraryService,
     AdsLibraryStatisticsService,
@@ -32,14 +48,37 @@ from backend.app.services.discovery.schemas import (
     LibraryTab,
     StatisticsRequest,
 )
+from backend.app.services.matching import (
+    MatchingResults,
+    ProductMatchingService,
+    ProductProfile,
+)
+from backend.app.services.matching.text import normalize_label
+from backend.app.services.media.exceptions import (
+    VideoTooLargeError,
+    VideoValidationError,
+)
+from backend.app.services.media.recognition import VideoProductRecognitionService
+from backend.app.services.media.recognition_schemas import VideoProductRecognitionResult
+from backend.app.services.media.sources import (
+    VideoSearchPipelineResult,
+    VideoSearchPipelineService,
+)
 from backend.app.services.search.local import LocalSearchService
 from backend.app.services.search.local_schemas import (
     LocalFirstSearchResponse,
+    LocalSearchAd,
     LocalSearchQuery,
     LocalSortDirection,
     LocalSortField,
 )
 from backend.app.services.subscriptions import SubscriptionService
+from backend.app.services.vision import (
+    ProductRecognition,
+    ProductRecognitionResult,
+    ProductRecognitionService,
+)
+from backend.app.services.vision.exceptions import VisionImageTooLargeError
 
 search_router = APIRouter(prefix="/search", tags=["search"])
 discovery_router = APIRouter(prefix="/discovery", tags=["discovery"])
@@ -67,6 +106,99 @@ def _enforce_advanced_filter_entitlement(
             raise PermissionDeniedError()
 
 
+class ImageSearchResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recognition: ProductRecognitionResult
+    local_search: LocalFirstSearchResponse | None = None
+    matching: MatchingResults | None = None
+
+
+class VideoUploadSearchResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recognition: VideoProductRecognitionResult
+    local_search: LocalFirstSearchResponse | None = None
+    matching: MatchingResults | None = None
+
+
+class UrlSearchRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    url: str = Field(min_length=8, max_length=2048)
+    country: str = Field(default="VN", pattern=r"^(?:[A-Z]{2}|ALL)$")
+    query_index: int = Field(default=0, ge=0, le=10)
+
+
+def _profile_from_recognition(
+    recognition: ProductRecognition, *, origin: str
+) -> ProductProfile:
+    if normalize_label(recognition.product_name) is None:
+        return ProductProfile(
+            origin=origin,  # type: ignore[arg-type]
+            recognition_confidence=recognition.confidence,
+            uncertainties=tuple(recognition.uncertainties),
+        )
+    return ProductProfile(
+        origin=origin,  # type: ignore[arg-type]
+        name=recognition.product_name,
+        brand=recognition.brand,
+        model=recognition.model_name,
+        category=recognition.product_category,
+        subcategory=recognition.product_subcategory,
+        colors=tuple(recognition.colors),
+        materials=tuple(recognition.materials),
+        features=tuple(recognition.distinguishing_features),
+        recognition_confidence=recognition.confidence,
+        uncertainties=tuple(recognition.uncertainties),
+    )
+
+
+async def _run_primary_query_and_match(
+    *,
+    queries: list[SearchQuery],
+    profile: ProductProfile,
+    local_search: LocalSearchService,
+    matcher: ProductMatchingService,
+) -> tuple[LocalFirstSearchResponse | None, MatchingResults]:
+    if not queries or profile.name is None:
+        return None, matcher.match(profile, ())
+    local_resp = await local_search.search(
+        LocalSearchQuery.from_search_query(queries[0]),
+        execution_mode="local_only",
+    )
+    normalized_ads: list[NormalizedAd] = list(local_resp.items)
+    matching = matcher.match_ads(profile, normalized_ads)
+    return local_resp, matching
+
+
+@search_router.get("/platforms", response_model=tuple[str, ...])
+async def list_supported_platforms(
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+) -> tuple[str, ...]:
+    """Return canonical Meta distribution platform identifiers (All-platforms vocabulary)."""
+    _ = actor
+    return META_PUBLISHER_PLATFORMS
+
+
+@search_router.get("/ads/detail", response_model=LocalSearchAd)
+async def get_authorized_ad_detail(
+    library_id: str,
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_benchmark_registry)],
+    platform: str = "meta",
+) -> LocalSearchAd:
+    """Load one authorized stored ad with full unified 15-metric AdAnalytics contract."""
+    _ = actor
+    return await load_authorized_stored_ad(
+        platform=platform,
+        library_id=library_id,
+        policies=policies,
+        benchmarks=benchmarks,
+    )
+
+
 @search_router.post("/local", response_model=LocalFirstSearchResponse)
 async def execute_local_search(
     query: LocalSearchQuery,
@@ -86,6 +218,132 @@ async def execute_local_search(
         ai_requests_made=0,
     )
     return await local_search.search(query, execution_mode="local_only")
+
+
+@search_router.post("/image", response_model=ImageSearchResponse)
+async def search_by_product_image(
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    recognition_service: Annotated[
+        ProductRecognitionService, Depends(get_product_recognition_service)
+    ],
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+    matcher: Annotated[ProductMatchingService, Depends(get_product_matching_service)],
+    subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
+    file: Annotated[UploadFile, File(...)],
+    country: Annotated[str, Form()] = "VN",
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> ImageSearchResponse:
+    """Bounded image product recognition (TASK 03) + local search + matching (TASK 05)."""
+    await subscriptions.ensure_quota_available(actor, operation_kind="image_recognition")
+    max_bytes = settings.vision_max_image_bytes
+    raw = await file.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise VisionImageTooLargeError()
+    result = await recognition_service.recognize(raw, country=country)
+    await subscriptions.consume_customer_quota(
+        actor,
+        operation_kind="image_recognition",
+        idempotency_key=(idempotency_key or uuid4().hex),
+        ai_requests_made=1,
+    )
+    profile = _profile_from_recognition(result.recognition, origin="image_recognition")
+    local_resp, matching = await _run_primary_query_and_match(
+        queries=result.search_queries,
+        profile=profile,
+        local_search=local_search,
+        matcher=matcher,
+    )
+    return ImageSearchResponse(
+        recognition=result, local_search=local_resp, matching=matching
+    )
+
+
+@search_router.post("/video", response_model=VideoUploadSearchResponse)
+async def search_by_product_video(
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    video_service: Annotated[
+        VideoProductRecognitionService, Depends(get_video_recognition_service)
+    ],
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+    matcher: Annotated[ProductMatchingService, Depends(get_product_matching_service)],
+    subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
+    file: Annotated[UploadFile, File(...)],
+    country: Annotated[str, Form()] = "VN",
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> VideoUploadSearchResponse:
+    """Bounded video upload recognition (TASK 04.1/04.2) + local search + matching."""
+    await subscriptions.ensure_quota_available(actor, operation_kind="video_recognition")
+    max_bytes = settings.video_max_bytes
+    temp_path: Path | None = None
+    suffix = Path(file.filename or "upload.mp4").suffix.casefold()
+    if suffix not in {".mp4", ".mov", ".webm"}:
+        suffix = ".mp4"
+    try:
+        total = 0
+        with NamedTemporaryFile(delete=False, suffix=suffix) as handle:
+            temp_path = Path(handle.name)
+            while True:
+                chunk = await file.read(65_536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise VideoTooLargeError()
+                handle.write(chunk)
+        if total == 0:
+            raise VideoValidationError()
+        result = await video_service.recognize(temp_path, country=country)
+    finally:
+        await file.close()
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+    await subscriptions.consume_customer_quota(
+        actor,
+        operation_kind="video_recognition",
+        idempotency_key=(idempotency_key or uuid4().hex),
+        ai_requests_made=1,
+    )
+    profile = _profile_from_recognition(result.recognition, origin="video_recognition")
+    local_resp, matching = await _run_primary_query_and_match(
+        queries=result.search_queries,
+        profile=profile,
+        local_search=local_search,
+        matcher=matcher,
+    )
+    return VideoUploadSearchResponse(
+        recognition=result, local_search=local_resp, matching=matching
+    )
+
+
+@search_router.post("/url", response_model=VideoSearchPipelineResult)
+async def search_by_video_url(
+    payload: UrlSearchRequest,
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    pipeline: Annotated[
+        VideoSearchPipelineService, Depends(get_video_pipeline_service)
+    ],
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+    subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> VideoSearchPipelineResult:
+    """Bounded social/video URL pipeline (TASK 04.3) honoring fail-closed flags."""
+    await subscriptions.ensure_quota_available(actor, operation_kind="video_recognition")
+    result = await pipeline.search_by_url(
+        payload.url,
+        country=payload.country,
+        local_search_service=local_search,
+        query_index=payload.query_index,
+    )
+    await subscriptions.consume_customer_quota(
+        actor,
+        operation_kind="video_recognition",
+        idempotency_key=(idempotency_key or uuid4().hex),
+        ai_requests_made=1,
+    )
+    return result
 
 
 @discovery_router.get("/library", response_model=LibraryResponse)

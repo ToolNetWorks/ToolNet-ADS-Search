@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from backend.app.providers.gateway.schemas import CacheState
+from backend.app.schemas.ads import MESSAGE_DESTINATION_APPS
 from backend.app.schemas.search import SearchQuery
 from backend.app.services.search.pagination import query_fingerprint
 
@@ -148,6 +149,7 @@ def build_observation_metadata(
     language: str | None,
     contract_reference: str | None,
     policy_reference: str | None,
+    message_destination_app: str | None = None,
 ) -> dict[str, Any]:
     """Build allowlisted observation provenance metadata."""
 
@@ -162,6 +164,11 @@ def build_observation_metadata(
         metadata["publisher_platforms"] = sorted(
             {item.strip().casefold() for item in publisher_platforms if item.strip()}
         )[:20]
+    if (
+        isinstance(message_destination_app, str)
+        and message_destination_app.strip().casefold() in MESSAGE_DESTINATION_APPS
+    ):
+        metadata["message_destination_app"] = message_destination_app.strip().casefold()
     if country_code is not None:
         metadata["country_code"] = country_code
     if language is not None:

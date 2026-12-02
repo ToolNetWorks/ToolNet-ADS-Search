@@ -24,7 +24,12 @@ from backend.app.repositories.ad_search import (
     LocalAdSearchRow,
 )
 from backend.app.repositories.discovery_scores import DiscoveryScoreRequirements
-from backend.app.schemas.ads import AdMedia, MetricRange, NormalizedAd
+from backend.app.schemas.ads import (
+    AdMedia,
+    MessageDestinationApp,
+    MetricRange,
+    NormalizedAd,
+)
 from backend.app.schemas.analytics import AdAnalytics, DuplicateStatistics, exact_metric
 from backend.app.schemas.metrics import metric_fingerprint
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
@@ -375,6 +380,7 @@ def row_to_local_search_ad(
 
     return LocalSearchAd(
         analytics=_row_analytics(row),
+        advertisement_id=row.id,
         provider=primary_provider,
         library_id=row.library_id,
         page_id=row.page_id,
@@ -384,6 +390,12 @@ def row_to_local_search_ad(
         body=row.body,
         description=row.description,
         cta_text=row.cta,
+        message_destination_app=(
+            cast(MessageDestinationApp, row.latest_observation.message_destination_app)
+            if row.latest_observation is not None
+            and row.latest_observation.message_destination_app is not None
+            else None
+        ),
         landing_url=row.landing_url,
         start_date=row.start_date.isoformat() if row.start_date else None,
         end_date=row.end_date.isoformat() if row.end_date else None,

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from backend.app.core.config import Settings, get_settings
-from backend.app.core.exceptions import AuthenticationError
+from backend.app.core.exceptions import AuthenticationError, NotFoundError
 from backend.app.db.session import session_transaction
 from backend.app.repositories.campaign import PostgresCampaignDraftStore
 from backend.app.repositories.history_favorites import (
+    FavoriteAdHydrationRepository,
     PostgresFavoritesRepository,
     PostgresSearchHistoryRepository,
 )
@@ -26,6 +28,7 @@ from backend.app.services.analytics.estimation import BenchmarkRegistry
 from backend.app.services.analytics.fanpage import FanpageAnalyzerService
 from backend.app.services.analytics.history import AdGrowthHistoryService
 from backend.app.services.analytics.related import RelatedAdsService
+from backend.app.services.analytics.scoring.schemas import ScoringAlgorithmConfig
 from backend.app.services.auth import (
     AuthService,
     InsufficientRoleError,
@@ -43,9 +46,14 @@ from backend.app.services.history_favorites import (
     FavoritesService,
     SearchHistoryService,
 )
+from backend.app.services.matching import ProductMatchingService
 from backend.app.services.media.downloads import AdMediaDownloadService
-from backend.app.services.search.local import LocalSearchService
+from backend.app.services.media.recognition import VideoProductRecognitionService
+from backend.app.services.media.sources import VideoSearchPipelineService
+from backend.app.services.search.local import LocalSearchService, row_to_local_search_ad
+from backend.app.services.search.local_schemas import LocalSearchAd, LocalSearchQuery
 from backend.app.services.subscriptions import PaymentService, SubscriptionService
+from backend.app.services.vision import ProductRecognitionService
 
 _BEARER = HTTPBearer(auto_error=False)
 
@@ -285,6 +293,57 @@ def get_favorites_service(
         campaign_builder_service=builder,
         media_download_service=downloader,
         benchmarks=benchmarks,
+    )
+
+
+def get_product_recognition_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> ProductRecognitionService:
+    return ProductRecognitionService(settings=settings)
+
+
+def get_video_recognition_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> VideoProductRecognitionService:
+    return VideoProductRecognitionService(settings=settings)
+
+
+def get_video_pipeline_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> VideoSearchPipelineService:
+    return VideoSearchPipelineService(settings=settings)
+
+
+def get_product_matching_service() -> ProductMatchingService:
+    return ProductMatchingService()
+
+
+async def load_authorized_stored_ad(
+    *,
+    platform: str,
+    library_id: str,
+    policies: SourcePolicyRegistry,
+    benchmarks: BenchmarkRegistry,
+) -> LocalSearchAd:
+    permitted = policies.storable_providers()
+    if not permitted:
+        raise NotFoundError()
+    now = datetime.now(UTC)
+    scoring = ScoringAlgorithmConfig()
+    async with session_transaction() as session:
+        rows = await FavoriteAdHydrationRepository(session).hydrate_authorized_ads(
+            platform_library_pairs=[(platform, library_id)],
+            permitted_providers=permitted,
+            provider_allowed_countries=policies.allowed_countries_by_provider(),
+            evaluated_at=now,
+            analytics_benchmark_fingerprint=benchmarks.fingerprint,
+            scoring_algorithm_version=scoring.algorithm_version,
+            scoring_config_version=scoring.config_version,
+        )
+    if not rows:
+        raise NotFoundError()
+    return row_to_local_search_ad(
+        rows[0], policy_registry=policies, query=LocalSearchQuery(page_size=1)
     )
 
 

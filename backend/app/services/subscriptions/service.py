@@ -344,6 +344,32 @@ class SubscriptionService:
             return _fail_closed_entitlements()
         return _plan_to_entitlements(sub.plan, status=sub.status)
 
+    async def ensure_quota_available(
+        self,
+        actor: AuthenticatedActor,
+        *,
+        operation_kind: UsageOperationKind,
+        units: int = 1,
+    ) -> None:
+        """Fail closed before executing paid/AI work if subscription or quota is exhausted."""
+        entitlements = await self.resolve_entitlements(actor.tenant_id)
+        if entitlements.subscription_status != "active":
+            raise SubscriptionExpiredError()
+        daily_limit: int | None = getattr(entitlements, _OPERATION_LIMIT_FIELD[operation_kind])
+        if daily_limit is None:
+            return
+        usage_day = self._clock().astimezone(UTC).date()
+        async with self._session_factory() as session:
+            used = await UsageMeteringRepository(session).get_daily_used(
+                tenant_id=actor.tenant_id,
+                user_id=actor.user_id,
+                usage_day_utc=usage_day,
+                operation_kind=operation_kind,
+            )
+        if used + units > daily_limit:
+            err_cls = _OPERATION_ERROR_CLS.get(operation_kind, SearchQuotaExceededError)
+            raise err_cls()
+
     async def consume_customer_quota(
         self,
         actor: AuthenticatedActor,

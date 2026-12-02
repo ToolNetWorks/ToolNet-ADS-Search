@@ -57,6 +57,7 @@ from backend.app.repositories.discovery_scores import (
 )
 from backend.app.repositories.estimation_search import join_metric_estimates
 from backend.app.repositories.source_policy import advertisement_source_policy_predicate
+from backend.app.schemas.ads import MESSAGE_DESTINATION_APPS
 from backend.app.schemas.metrics import MetricComparisonContext, metric_fingerprint
 from backend.app.utils.domain_normalization import (
     normalize_domain_search_fragment,
@@ -181,6 +182,7 @@ class LocalAdObservationSummary:
     observed_at: datetime
     source_updated_at: datetime | None
     observed_scope: str | None
+    message_destination_app: str | None = None
 
 
 @dataclass(frozen=True)
@@ -636,14 +638,19 @@ class AdSearchRepository:
         result: dict[UUID, LocalAdObservationSummary] = {}
         for row in (await self.session.execute(statement)).all():
             observed_scope: str | None = None
+            dest_app: str | None = None
             if isinstance(row.source_metadata, dict):
                 raw_scope = row.source_metadata.get("observed_scope")
                 if isinstance(raw_scope, str):
                     observed_scope = raw_scope
+                raw_dest = row.source_metadata.get("message_destination_app")
+                if isinstance(raw_dest, str) and raw_dest in MESSAGE_DESTINATION_APPS:
+                    dest_app = raw_dest
             result[row.advertisement_id] = LocalAdObservationSummary(
                 observed_at=row.observed_at,
                 source_updated_at=row.source_updated_at,
                 observed_scope=observed_scope,
+                message_destination_app=dest_app,
             )
         return result
 

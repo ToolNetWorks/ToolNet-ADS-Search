@@ -1,0 +1,245 @@
+import React from "react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AdCard } from "@/components/ads/AdCard";
+import { SearchWorkspace } from "@/components/search/SearchWorkspace";
+import * as AuthContext from "@/context/AuthContext";
+import { customerApi, ApiClientError } from "@/lib/api";
+import type { LocalSearchAd } from "@/types/api";
+
+vi.mock("next/link", () => ({
+  default: ({ children, href, ...props }: { children: React.ReactNode; href: string }) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
+
+const emptyMetric = (unit = "currency") => ({
+  value: null,
+  lower_bound: null,
+  upper_bound: null,
+  scenarios: null,
+  status: "INSUFFICIENT_DATA" as const,
+  classification: null,
+  reason_codes: ["analytics_missing_expired_or_incompatible"],
+  unit,
+  currency: null,
+  evidence_references: [],
+  methodology: null,
+  expires_at: null,
+});
+
+function makeAd(overrides: Partial<LocalSearchAd> = {}): LocalSearchAd {
+  return {
+    advertisement_id: "00000000-0000-0000-0000-000000000001",
+    provider: "toolzerhub",
+    platform: "meta",
+    library_id: "9988776655",
+    page_name: "Shop Thời Trang Test",
+    page_url: "https://www.facebook.com/shoptest",
+    title: "Áo khoác gió chống nước",
+    body: "Mẫu mới thu đông, miễn phí giao hàng",
+    cta_text: "Gửi tin nhắn",
+    message_destination_app: "whatsapp",
+    landing_url: "https://shop.test.vn/ao-khoac",
+    status: "active",
+    platforms: [
+      "facebook",
+      "instagram",
+      "whatsapp",
+      "messenger",
+      "threads",
+      "audience_network",
+    ],
+    media: [
+      {
+        type: "video",
+        url: "https://video.xx.fbcdn.net/v/test.mp4",
+        thumbnail_url: "https://scontent.xx.fbcdn.net/thumb.jpg",
+      },
+      {
+        type: "image",
+        url: "https://scontent.xx.fbcdn.net/img.jpg",
+      },
+    ],
+    analytics: {
+      contract_version: "ads-intelligence-v1.0",
+      estimated_metrics: {
+        estimated_total_spend: emptyMetric("currency"),
+        estimated_daily_spend: emptyMetric("currency_per_day"),
+        estimated_impressions: emptyMetric("impressions"),
+        estimated_reach: emptyMetric("people"),
+        estimated_frequency: emptyMetric("ratio"),
+      },
+      cost_metrics: {
+        estimated_cpm: emptyMetric("currency_per_1000_impressions"),
+        estimated_cost_per_reach: emptyMetric("currency_per_person"),
+        estimated_cost_per_1000_reach: emptyMetric("currency_per_1000_people"),
+        estimated_cpc: emptyMetric("currency_per_click"),
+        estimated_cost_per_conversation: emptyMetric("currency_per_conversation"),
+      },
+      performance_metrics: {
+        estimated_ctr: emptyMetric("fraction"),
+        estimated_clicks: emptyMetric("clicks"),
+        estimated_conversations: emptyMetric("conversations"),
+        estimated_conversation_rate: emptyMetric("fraction"),
+      },
+      budget_projection: {
+        projected_budget: emptyMetric("currency"),
+        disclaimer: "Simulated budget",
+      },
+      burst_index: emptyMetric("score_0_100"),
+      scaling_score: emptyMetric("score_0_100"),
+      duplicate_statistics: {
+        duplicate_count: 2,
+        similar_creative_count: 4,
+        classification: "similar_creative",
+        status: "AVAILABLE",
+        scope_note: "Observed local only",
+      },
+      data_quality: "INSUFFICIENT_DATA",
+      evidence: [],
+      calculation_methodology: [],
+      limitations: [],
+    },
+    verified_domains: ["test.vn"],
+    first_seen_at: "2026-12-01T00:00:00Z",
+    last_seen_at: "2026-12-02T00:00:00Z",
+    providers: ["toolzerhub"],
+    creative_media_types: ["video", "image"],
+    ready_to_scale_eligible: false,
+    weekly_breakout_eligible: false,
+    similar_creative_count: 4,
+    running_days: 5,
+    ...overrides,
+  };
+}
+
+describe("TASK 17 Customer Dashboard Core Components", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders single AdCard with all 6 platform badges, distinct CTA destination, manual video play, null fallback, and mandatory TASK 04.4 buttons", async () => {
+    const ad = makeAd();
+    const resolveSpy = vi
+      .spyOn(customerApi, "resolveAdDownload")
+      .mockRejectedValueOnce(new ApiClientError(422, "DOWNLOAD_UNAVAILABLE", "Chưa có CDN hợp lệ"));
+
+    render(<AdCard ad={ad} />);
+
+    // All 6 Meta platforms displayed clearly on ONE card + distinct CTA app badge
+    expect(screen.getByText("Facebook")).toBeInTheDocument();
+    expect(screen.getByText("Instagram")).toBeInTheDocument();
+    expect(screen.getByText("WhatsApp")).toBeInTheDocument();
+    expect(screen.getByText("Messenger")).toBeInTheDocument();
+    expect(screen.getByText("Threads")).toBeInTheDocument();
+    expect(screen.getByText("Audience Network")).toBeInTheDocument();
+    expect(screen.getByText("CTA → WhatsApp")).toBeInTheDocument();
+
+    // Missing spend/reach shows explicit insufficient-data label, never fabricated zeros
+    expect(screen.getAllByText("Chưa đủ dữ liệu").length).toBeGreaterThanOrEqual(2);
+
+    // No autoplay <video> on initial render; requires explicit click
+    expect(document.querySelector("video")).toBeNull();
+    expect(screen.getByRole("button", { name: /Phát video/i })).toBeInTheDocument();
+
+    // All mandatory TASK 04.4 buttons present
+    expect(screen.getByRole("button", { name: /Tải video/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tải ảnh/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Sao chép Library ID/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tìm quảng cáo tương tự/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Phân tích quảng cáo/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Lưu quảng cáo/i })).toBeInTheDocument();
+
+    // Unavailable download feedback renders typed error cleanly
+    fireEvent.click(screen.getByRole("button", { name: /Tải video/i }));
+    await waitFor(() => {
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/DOWNLOAD_UNAVAILABLE/i)).toBeInTheDocument();
+    });
+  });
+
+  it("keeps All platforms default and only executes keyword search on explicit submit", async () => {
+    vi.spyOn(AuthContext, "useAuth").mockReturnValue({
+      loading: false,
+      authenticated: true,
+      user: {
+        user_id: "u1",
+        tenant_id: "t1",
+        email: "demo@example.com",
+        full_name: "Demo",
+        role: "customer",
+        status: "active",
+        last_login_at: null,
+        created_at: "2026-12-02T00:00:00Z",
+      },
+      tenant: null,
+      subscription: null,
+      usage: null,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+      refreshWorkspace: vi.fn(),
+    });
+
+    const libSpy = vi.spyOn(customerApi, "browseLibrary").mockResolvedValue({
+      tab: "all",
+      tab_rule: "Local scope",
+      search_response: {
+        items: [],
+        returned_count: 0,
+        has_more: false,
+        next_cursor: null,
+        search_mode: "local_only",
+        data_source: "local",
+        freshness_status: "empty",
+        coverage_status: "empty",
+        last_observed_at: null,
+        freshness: { status: "empty", note: "Empty", last_observed_at: null },
+        coverage: { status: "empty", scope_description: "Local", disclaimer: "Local scope" },
+      },
+      items: [],
+      returned_count: 0,
+      has_more: false,
+      next_cursor: null,
+      applied_sort: "last_seen_at",
+      sort_direction: "desc",
+      disclaimer: "Local warehouse disclaimer",
+    });
+
+    const searchSpy = vi.spyOn(customerApi, "searchLocal").mockResolvedValue({
+      items: [makeAd()],
+      returned_count: 1,
+      has_more: false,
+      next_cursor: null,
+      search_mode: "local_only",
+      data_source: "local",
+      freshness_status: "fresh",
+      coverage_status: "partial_observed",
+      last_observed_at: "2026-12-02T00:00:00Z",
+      freshness: { status: "fresh", note: "Fresh", last_observed_at: "2026-12-02T00:00:00Z" },
+      coverage: { status: "partial_observed", scope_description: "Local", disclaimer: "Local scope" },
+    });
+    vi.spyOn(customerApi, "recordHistory").mockResolvedValue({});
+
+    render(<SearchWorkspace />);
+
+    await waitFor(() => expect(libSpy).toHaveBeenCalledTimes(1));
+    expect(searchSpy).not.toHaveBeenCalled();
+
+    // Typing keystrokes MUST NOT invoke searchLocal
+    const input = screen.getByPlaceholderText(/Nhập từ khóa sản phẩm/i);
+    fireEvent.change(input, { target: { value: "Dép nam" } });
+    expect(searchSpy).not.toHaveBeenCalled();
+
+    // Explicit submit fires searchLocal with default empty publisher_platforms (All platforms)
+    fireEvent.click(screen.getByRole("button", { name: /^Tìm kiếm$/i }));
+    await waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(searchSpy.mock.calls[0][0].keyword).toBe("Dép nam");
+    expect(searchSpy.mock.calls[0][0].filters?.publisher_platforms).toEqual([]);
+  });
+});
