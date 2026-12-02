@@ -1,8 +1,8 @@
 # TASK 09 — ADS Tracking & Growth History
 
 Updated: 2026-12-02 (UTC+7)<br>
-Status: **DONE OFFLINE — NEON MIGRATION PENDING** (`de0a6b6edd30` chưa áp dụng trên Neon; đã kiểm thử đầy đủ offline + PostgreSQL 17 cục bộ)<br>
-Baseline: Commit `566b8de` | `804 passed, 0 skipped` | Alembic head cũ: `6b3b8659c3af` | Tiến độ: **8/19** (**TASK 10 NEXT**, TASK 04 vẫn **IN PROGRESS**).
+Status: **DONE — Neon schema verified** (commit code `90e2213`; Alembic revision `de0a6b6edd30` đã đồng bộ & xác minh trên Neon `toolnet-ads-search`, chained sau `6b3b8659c3af`)<br>
+Baseline: Commit `90e2213` | `812 passed, 0 skipped` (PostgreSQL 17 local) | Alembic head: `de0a6b6edd30` | Tiến độ: **8/19** (**TASK 10 NEXT**, TASK 04 vẫn **IN PROGRESS**).
 
 ---
 
@@ -54,8 +54,29 @@ Thực hiện hoàn toàn offline với fixture và PostgreSQL 17 cục bộ (`t
 
 ---
 
-## 3. Giới hạn & Hành động tiếp theo
+## 3. Nghiệm thu Neon Database (`de0a6b6edd30`)
 
-- **NEON MIGRATION PENDING**: Revision **`de0a6b6edd30`** (nối tiếp `6b3b8659c3af`) chưa được chạy trên Neon `toolnet-ads-search`. Cần xác minh và chạy `alembic upgrade head` qua `SEARCH_DIRECT_DATABASE_URL` trước khi khai thác schema mới trên Neon.
+- **Xác minh kết nối & database riêng**: cả `SEARCH_DATABASE_URL` (pooled `-pooler`) và `SEARCH_DIRECT_DATABASE_URL` (direct) cùng trỏ đúng Neon database **`toolnet-ads-search`**, `schema = public`, PostgreSQL `17.12 (82f091e)`, `transaction_read_only = off`, `alembic_version = 6b3b8659c3af`, 11 bảng ứng dụng ban đầu có `0` bản ghi. Toàn bộ cờ live/collector/sync/cleanup/vision/video-url giữ nguyên `False` (`local_search_enabled = True`).
+- **Migration qua direct endpoint (`SEARCH_DIRECT_DATABASE_URL`)**:
+  - `alembic current`: `6b3b8659c3af`
+  - `alembic heads`: `de0a6b6edd30 (head)`
+  - `alembic upgrade head`: `6b3b8659c3af -> de0a6b6edd30`
+  - `alembic current`: **`de0a6b6edd30 (head)`**
+  - `alembic check`: **`No new upgrade operations detected.`**
+- **Xác minh catalog qua pooled endpoint (`SEARCH_DATABASE_URL`)**:
+  - 5 bảng mới tồn tại hợp lệ: `ad_tracking_snapshots` (`24` cột), `ad_snapshot_domains` (`3` cột), `fanpage_tracking_snapshots` (`15` cột), `creative_group_snapshots` (`15` cột), `creative_group_snapshot_members` (`9` cột).
+  - 4 cột mới trong `advertisement_observations`: `last_confirmed_at` (`timestamptz`), `confirmation_count` (`int4`), `is_verified_observation` (`bool`), `creative_count` (`int4`).
+  - Tổng **89 valid indexes** (`indisvalid = True`, `indisready = True`, `0` invalid), bao gồm đầy đủ **16 index mới** (`ix_fanpage_tracking_snapshots_fanpage_id`, `ix_fanpage_tracking_snapshots_page_date`, `ix_ad_tracking_snapshots_ad_date`, `ix_ad_tracking_snapshots_ad_observed_at`, `ix_ad_tracking_snapshots_date_ad`, `ix_ad_tracking_snapshots_page_date`, `ix_ad_tracking_snapshots_provider_observed`, `ix_cg_snapshots_date`, `ix_cg_snapshots_group_id_date`, `ix_cg_snapshots_group_key_date`, `ix_ad_snapshot_domains_domain_snapshot`, `ix_cg_snapshot_members_ad_snapshot`, `ix_cg_snapshot_members_page_snapshot`, `ix_cg_snapshot_members_snapshot_id`, `ix_advertisement_observations_ad_observed_at`, `ix_advertisement_observations_verified_observed`).
+  - Tổng **150 validated constraints** (`98` CHECK, `19` FK, `18` UNIQUE, `15` PK, `convalidated = True`, `0` unvalidated), trong đó **48** constraint thuộc các bảng TASK 09 và cột mới trên `advertisement_observations`.
+- **Smoke test chỉ đọc qua pooled URL** (`SET TRANSACTION READ ONLY`, không insert dữ liệu giả, không gọi AI/Gateway; thử cả `SourcePolicyRegistry()` rỗng mặc định và policy read-only trong bộ nhớ để thực thi SQL thật trên Neon):
+  - `get_advertisement_history`, `get_creative_group_history`, `get_fanpage_history`, `get_domain_history` trên DB rỗng đều trả `HistoryTargetNotFoundError` đúng contract.
+  - `get_growth_overview` cho các cửa sổ `5d`, `7d`, `14d`, `30d` đều trả `observed_ads=0`, `daily_timeline=[]`, `period_comparison.comparison_status="insufficient_data"`, `percentage_change=None`, `latest_observation_at=None`.
+  - `data_coverage` tương ứng trả `0/5`, `0/7`, `0/14`, `0/30` với `interpolated=False` và `missing_observation_dates` đầy đủ.
+  - Sau smoke test, toàn bộ **16** bảng ứng dụng trên Neon giữ nguyên **`0` bản ghi**, `alembic_version = de0a6b6edd30`, và toàn bộ cờ live/collector/sync/cleanup/vision/video-url giữ **`False`**.
+
+---
+
+## 4. Giới hạn còn lại
+
 - Chưa có dữ liệu thu thập live từ Gateway/Provider; chưa mở public HTTP routes hoặc giao diện Customer/Admin cho lịch sử theo dõi & biểu đồ (thuộc TASK 17).
 - Chưa triển khai Burst Index hoặc Scaling Score (thuộc **TASK 10**).
