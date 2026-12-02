@@ -249,3 +249,142 @@ quyền media, MIME/redirect/auth và giới hạn nguồn đã được xác mi
 mới triển khai adapter cụ thể hoặc đăng ký nguồn thực, chưa tự thực hiện live.
 TASK 04 vẫn IN PROGRESS và tiến độ **3/19**; giữ nguyên Keyword/Local-first/ADS
 Discovery v0.3. Không triển khai TASK 05, DB, frontend hoặc deploy trong 04.3.
+
+---
+
+## Tích hợp Facebook & Instagram Source Backends (2026-12-02)
+
+Đã kiểm tra trực tiếp `/openapi.json`, `/docs`, `/health` và `/ready` trên hai
+backend nguồn được cung cấp (chỉ đọc đặc tả, không gọi AI/ADS API hoặc tải
+video thật), sau đó tích hợp tầng `providers/media/` và nối luồng xử lý hoàn
+chỉnh ở chế độ offline HTTP Mock. **TASK 04 tổng thể vẫn giữ `IN PROGRESS`**
+(tiến độ tổng roadmap hiện giữ **12/19**, **TASK 14 NEXT**).
+
+### 1. Endpoint thực tế, Authentication Contract & Chức năng còn thiếu
+
+#### A. Facebook Data API (`https://facebook-data-api.onrender.com`, OpenAPI `4.0.0`)
+
+- **Authentication contract**: Security scheme `APIKeyHeader` — HTTP header
+  `X-API-Key` (cấp qua biến môi trường `FACEBOOK_API_TOKEN` trong `.env`,
+  không commit secret vào Git). `/health` và `/ready` không yêu cầu header này.
+- **Endpoints thực tế đã xác minh**:
+  - `GET /health` → `{"status":"ok","service":"facebook-data-api"}`
+  - `GET /ready` → `{"status":"ready","engine":"http-only"}`
+  - `GET /v1/facebook/uid` và `POST /v1/facebook/uid` (`url`) → `IdentityOutput`
+    (`source`, `uid`, `kind`, `method`, `resolved_url`)
+  - `GET /v1/facebook/reels` và `POST /v1/facebook/reels` (`url`, `limit`
+    1..20000 default 1000, `cursor`) → `ReelsOutput` (`source`, `uid`,
+    `uid_method`, `total`, `reels: list[str]`, `scan: ScanDetails`, `warnings`,
+    `next_cursor`, `has_more`, `upstream_status`, `retry_after`)
+  - `GET /page/details` (`url`) → `PageDetails` (`uid`, `reels_page_id`, `name`,
+    `username`, `profile_url`, `profile_picture`, `followers`, `description`,
+    `category`, `resolved`, `status`)
+  - `GET /page/reels` (`reels_page_id`, `limit` default 50, `cursor`) →
+    `PageReels` (`items: list[ReelItem]` với `id`, `url`, `caption`, `owner_uid`,
+    `created_at`, `thumbnail`; `pagination`, `upstream_status`, `retry_after`,
+    `warnings`)
+- **Chức năng còn thiếu (BLOCKED cho single-video download)**:
+  1. **Không có endpoint phân giải một URL Facebook Video (`/watch/?v=...`,
+     `/{page}/videos/{id}`) hoặc Reel (`/reel/{id}`) sang direct downloadable
+     `.mp4`/WebM/MOV media URL**: `/v1/facebook/reels` và `/page/reels` chỉ là
+     API thu thập danh sách Reels của một Page (`reels: list[str]`, `ReelItem`
+     chỉ có `url` permalink và `thumbnail`, không có `video_url` hay
+     `download_url`).
+  2. Không khai báo error response schema chuẩn cho `401`/`403`/`404`/`429`/`5xx`
+     trong OpenAPI (chỉ có `422 HTTPValidationError`).
+  3. Không khai báo danh sách CDN `allowed_media_hosts` cho SSRF allowlist của
+     `VideoDownloadService`.
+  → `FacebookVideoAdapter` giữ fail-closed (`VideoSourceContractError`), không
+  tự đoán endpoint ngoài OpenAPI.
+
+#### B. Instagram Data API (`https://instagram-api-27y8.onrender.com`, OpenAPI `2.1.0`)
+
+- **Authentication contract**: Parameter header `x-api-key` khai báo trên các
+  route nghiệp vụ (cấp qua biến môi trường `INSTAGRAM_API_TOKEN` trong `.env`).
+  OpenAPI không khai báo `components.securitySchemes`.
+- **Endpoints thực tế đã xác minh**:
+  - `GET /health` → `{"status":"ok"}`
+  - `GET /ready` → `{"status":"ready","provider_mode":"session","providers":{"instagram_session":true,"instagram_graph_business_discovery":false,"instagram_graph_own_account":false,"instagram_login_own_account":false}}`
+  - `GET /v1/instagram/session/status` (`probe: bool = false`)
+  - `GET /v1/instagram/uid` và `POST /v1/instagram/uid` (`provider`, `username`, `url`)
+  - `GET /user/details`, `GET /v1/instagram/me/details`
+  - `GET /user/reels`, `GET /v1/instagram/reels`, `POST /v1/instagram/reels`,
+    `GET /v1/instagram/me/reels` (`limit` 1..100, `cursor`, `provider`,
+    `username`, `url`)
+  - `GET /reel/details` (tag `media`; query: `url`, `username`, `media_id`,
+    `provider` trong `graph|session|auto`)
+  - `GET /v1/instagram/media/{media_id}` (tag `media`; path `media_id`)
+- **Chức năng còn thiếu / chưa xác minh**:
+  1. Response `200` của `GET /reel/details` và `GET /v1/instagram/media/{media_id}`
+     trong `/openapi.json` là **rỗng (`"schema": {}`)** — chưa đặc tả tên
+     trường trả về direct video URL, duration, MIME hay CDN host allowlist.
+  2. Không khai báo error response schema chuẩn cho `401`/`403`/`404`/`429`/`5xx`.
+  3. `/ready` báo `provider_mode="session"` (`instagram_graph_business_discovery=false`),
+     nên cần quyền và schema phản hồi xác minh trước khi bật live.
+  → `InstagramVideoAdapter` giữ fail-closed mặc định nếu thiếu đồng thời
+  `SourceContract` (`allowed_media_hosts`), `InstagramMediaProvider`, và
+  `media_url_path` đã xác minh rõ ràng.
+
+#### C. TikTok
+
+- `.env` giữ `TIKTOK_API_BASE_URL=` và `TIKTOK_API_TOKEN=` rỗng; chưa có API nguồn
+  được xác minh → `TikTokVideoAdapter` tiếp tục ở trạng thái **PENDING / BLOCKED**.
+
+### 2. Kiến trúc & Module bổ sung
+
+- `backend/app/core/config.py` & `.env.example`: bổ sung cấu hình
+  `VIDEO_SOURCE_LIVE_REQUESTS_ENABLED=false`, `FACEBOOK_API_*`,
+  `INSTAGRAM_API_*`, `TIKTOK_API_*`, đồng thời ghi rõ cấu hình Vision
+  (`VISION_API_BASE_URL=https://api.toolnet.tech/v1`,
+  `VISION_MODEL=toolnet-ads-search`) và `VIDEO_SELECTED_FRAMES=3` trong
+  `.env.example` (giữ default `Settings(_env_file=None)` an toàn của TASK
+  04.1/04.2 để không làm vỡ regression hiện hữu; không chứa token thật).
+- `backend/app/providers/media/`:
+  - `_client.py`: shared HTTPS JSON transport (`trust_env=False`,
+    `follow_redirects=False`, streaming cap 2 MiB, kill-switch
+    `video_source_live_requests_enabled` chỉ mở cho `httpx.MockTransport` ở
+    DEV), phân loại lỗi chuẩn (`401`/`403` token vs private, `404` không tồn tại,
+    `429` rate limit, `408`/`504` timeout, `5xx`/network không khả dụng).
+  - `facebook.py` (`FacebookMediaProvider`): client cho `/health`, `/ready`,
+    `/v1/facebook/uid`, `/v1/facebook/reels`, `/page/details`, `/page/reels`
+    với header `X-API-Key`.
+  - `instagram.py` (`InstagramMediaProvider`): client cho `/health`, `/ready`,
+    `/v1/instagram/session/status`, `/v1/instagram/uid`, `/user/details`,
+    `/v1/instagram/reels`, `/reel/details`, `/v1/instagram/media/{media_id}`
+    với header `x-api-key`.
+  - `exceptions.py` & `schemas.py` & `__init__.py` (23 exports).
+- `backend/app/services/media/sources/`:
+  - `exceptions.py`: bổ sung `VideoSourceLiveRequestsDisabledError`,
+    `VideoSourceAuthenticationError`, `VideoSourcePrivateError`,
+    `VideoSourceNotFoundError`, `VideoSourceRateLimitError`,
+    `VideoSourceUnavailableError`, `VideoSourceResponseError` (đã sanitize, không
+    lộ token/URL/body).
+  - `resolver.py`: hỗ trợ thêm `/reels/{shortcode}/` chuẩn hóa về
+    `https://www.instagram.com/reel/{shortcode}/`, tiếp tục chặn `/p/...` và SSRF.
+  - `adapters/_social.py`, `adapters/facebook.py`, `adapters/instagram.py`,
+    `registry.py`: tích hợp `FacebookVideoAdapter` và `InstagramVideoAdapter` vào
+    `VideoSourceRegistry` với guard fail-closed (object `SourceContract` trần vẫn bị
+    từ chối).
+  - `pipeline.py` (`VideoSearchPipelineService`, `VideoSearchPipelineResult`):
+    nối luồng `URL → VideoURLResolver → VideoSourceRegistry → VideoDownloadService
+    → VideoProcessingService (tối đa 3 frame) → OpenAICompatibleVisionClient
+    (model toolnet-ads-search) → ProductProfile → ADS Search (SearchService /
+    LocalSearchService / LocalFirstSearchOrchestrator) → ProductMatchingService`.
+
+### 3. Kết quả kiểm thử offline
+
+- Tests mới thêm: `tests/unit/test_social_media_providers.py`,
+  `tests/unit/test_social_source_adapters.py`,
+  `tests/integration/test_social_video_search_pipeline.py` (tất cả dùng HTTP Mock
+  & `tests/conftest.py` chặn socket thật).
+- **Ruff** (`.venv/bin/ruff check backend tests migrations`): `All checks passed!`
+- **Mypy** (`.venv/bin/mypy --follow-imports=silent` trên 27 file liên quan):
+  `Success: no issues found in 27 source files`
+- **Offline import / `create_app()` / Static DAG**:
+  `STATIC_ALL_OK modules=203 cycles=0 api_routes=0 provider_exports=23 source_exports=9`
+- **Full Pytest Suite** (PostgreSQL 17 local cô lập, offline):
+  **`982 passed, 1 warning in 120.73s`** (`0 skipped`; từ baseline 945 tăng thêm
+  37 ca kiểm thử mới).
+- Các file lõi TASK 04.1/04.2 (`video.py`, `probe.py`, `extractor.py`, `selector.py`,
+  `recognition.py`, `vision/client.py`), ToolNet ADS API và Neon database không bị
+  chỉnh sửa; không có live requests.

@@ -121,6 +121,17 @@ class Settings(BaseSettings):
     video_source_tiktok_enabled: bool = False
     video_source_instagram_enabled: bool = False
     video_source_direct_enabled: bool = False
+    video_source_live_requests_enabled: bool = False
+
+    # External video source backends (opt-in transport; live requests disabled by default)
+    facebook_api_base_url: str = ""
+    facebook_api_token: SecretStr | None = None
+    facebook_api_timeout: float = Field(default=30, gt=0, le=300, allow_inf_nan=False)
+    instagram_api_base_url: str = ""
+    instagram_api_token: SecretStr | None = None
+    instagram_api_timeout: float = Field(default=30, gt=0, le=300, allow_inf_nan=False)
+    tiktok_api_base_url: str = ""
+    tiktok_api_token: SecretStr | None = None
 
     # Media object-storage compatibility configuration
     r2_account_id: str = ""
@@ -271,25 +282,33 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.app_env == "production"
 
+    @staticmethod
+    def _has_secret(value: SecretStr | None) -> bool:
+        return value is not None and bool(value.get_secret_value().strip())
+
     @property
     def has_toolzerhub_key(self) -> bool:
-        if self.toolzerhub_api_key is None:
-            return False
-
-        return bool(self.toolzerhub_api_key.get_secret_value().strip())
+        return self._has_secret(self.toolzerhub_api_key)
 
     @property
     def has_ads_api_internal_key(self) -> bool:
-        if self.ads_api_internal_key is None:
-            return False
-
-        return bool(self.ads_api_internal_key.get_secret_value().strip())
+        return self._has_secret(self.ads_api_internal_key)
 
     @property
     def has_vision_api_key(self) -> bool:
-        if self.vision_api_key is None:
-            return False
-        return bool(self.vision_api_key.get_secret_value().strip())
+        return self._has_secret(self.vision_api_key)
+
+    @property
+    def has_facebook_api_token(self) -> bool:
+        return self._has_secret(self.facebook_api_token)
+
+    @property
+    def has_instagram_api_token(self) -> bool:
+        return self._has_secret(self.instagram_api_token)
+
+    @property
+    def has_tiktok_api_token(self) -> bool:
+        return self._has_secret(self.tiktok_api_token)
 
     def prepare_directories(self) -> None:
         directories = (

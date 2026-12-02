@@ -28,11 +28,16 @@ def source_enabled(settings: Settings, platform: SourcePlatform) -> bool:
 
 class VideoSourceRegistry:
     def __init__(
-        self, settings: Settings, *, contracts: Sequence[SourceContract] = ()
+        self,
+        settings: Settings,
+        *,
+        contracts: Sequence[SourceContract] = (),
+        facebook_adapter: FacebookVideoAdapter | None = None,
+        instagram_adapter: InstagramVideoAdapter | None = None,
     ) -> None:
         self.settings = settings
-        # Only the generic media GET protocol has an implementation. No social API
-        # may become "supported" merely by supplying a contract-shaped object.
+        # Bare SourceContract objects never enable social adapters on their own; social
+        # sources require a verified backend adapter/contract binding.
         if any(
             contract.source_platform not in {"direct", "ads_api"}
             for contract in contracts
@@ -42,8 +47,8 @@ class VideoSourceRegistry:
             raise VideoSourceContractError()
         by_platform = {contract.source_platform: contract for contract in contracts}
         self._adapters: dict[SourcePlatform, VideoSourceAdapter] = {
-            "facebook": FacebookVideoAdapter(),
-            "instagram": InstagramVideoAdapter(),
+            "facebook": facebook_adapter or FacebookVideoAdapter(),
+            "instagram": instagram_adapter or InstagramVideoAdapter(),
             "tiktok": TikTokVideoAdapter(),
             "direct": DirectVideoAdapter(by_platform.get("direct")),
             "ads_api": DirectVideoAdapter(by_platform.get("ads_api"), ads_media=True),

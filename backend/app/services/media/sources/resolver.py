@@ -47,7 +47,7 @@ class VideoURLResolver:
                     )
             raise VideoURLValidationError()
         if host in INSTAGRAM_HOSTS:
-            match = re.fullmatch(r"/reel/([A-Za-z0-9_-]{1,64})/?", parts.path)
+            match = re.fullmatch(r"/reels?/([A-Za-z0-9_-]{1,64})/?", parts.path)
             if match:
                 normalized = f"https://www.instagram.com/reel/{match[1]}/"
                 return ResolvedVideoURL(
