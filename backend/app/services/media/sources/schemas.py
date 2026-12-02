@@ -3,8 +3,8 @@ from typing import Literal
 
 from pydantic import Field, SecretStr
 
+from backend.app.schemas.search import SearchQuery
 from backend.app.services.media.schemas import MediaSchema, PositiveFloat, Sha256
-from backend.app.services.search.schemas import SearchQuery
 from backend.app.services.vision.schemas import KeywordSuggestions, ProductRecognition
 
 SourcePlatform = Literal["facebook", "instagram", "tiktok", "direct", "ads_api"]

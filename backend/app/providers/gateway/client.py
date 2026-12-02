@@ -2,6 +2,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
 from backend.app.core.config import Settings, get_settings
@@ -64,10 +65,11 @@ class GatewayClient:
         return root
 
     def _api_key(self) -> str:
-        if not self.settings.has_ads_api_internal_key:
+        api_key = self.settings.ads_api_internal_key
+        if api_key is None or not self.settings.has_ads_api_internal_key:
             raise GatewayUnavailableError()
 
-        return self.settings.ads_api_internal_key.get_secret_value().strip()
+        return api_key.get_secret_value().strip()
 
     @staticmethod
     def _error_code(response: httpx.Response) -> str | None:
@@ -234,7 +236,7 @@ class GatewayClient:
 
     @staticmethod
     def _validate_request(
-        model: type, **values: Any
+        model: type[BaseModel], **values: Any
     ) -> dict[str, Any]:
         try:
             fields = {

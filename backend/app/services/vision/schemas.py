@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from backend.app.services.search.schemas import SearchQuery
+from backend.app.schemas.search import SearchQuery
 
 ShortProductText = Annotated[str, Field(min_length=1, max_length=120)]
 KeywordText = Annotated[str, Field(min_length=1, max_length=200)]

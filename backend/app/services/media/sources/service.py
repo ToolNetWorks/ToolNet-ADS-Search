@@ -2,7 +2,8 @@ import asyncio
 import time
 
 from backend.app.core.config import Settings, get_settings
-from backend.app.providers.gateway.schemas import AdMedia, GatewayRequest
+from backend.app.providers.gateway.schemas import GatewayRequest
+from backend.app.schemas.ads import AdMedia
 from backend.app.services.media.recognition import VideoProductRecognitionService
 from backend.app.services.media.sources.downloader import VideoDownloadService
 from backend.app.services.media.sources.exceptions import (

@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 
-from backend.app.providers.gateway.schemas import NormalizedAd
+from backend.app.schemas.ads import NormalizedAd
+from backend.app.schemas.search import SearchQuery
 from backend.app.services.matching.exceptions import MatchingInputError
 from backend.app.services.matching.schemas import (
     MatchCandidate,
@@ -10,7 +11,6 @@ from backend.app.services.matching.schemas import (
 )
 from backend.app.services.matching.text import normalize_label
 from backend.app.services.media.recognition_schemas import VideoProductRecognitionResult
-from backend.app.services.search.schemas import SearchQuery
 from backend.app.services.vision.schemas import (
     ProductRecognition,
     ProductRecognitionResult,

@@ -1,12 +1,12 @@
 from pydantic import Field, computed_field
 
+from backend.app.schemas.search import SearchQuery
 from backend.app.services.media.schemas import (
     FrameQuality,
     MediaSchema,
     PositiveFloat,
     Sha256,
 )
-from backend.app.services.search.schemas import SearchQuery
 from backend.app.services.vision.schemas import KeywordSuggestions, ProductRecognition
 
 

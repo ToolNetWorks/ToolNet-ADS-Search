@@ -1,0 +1,211 @@
+# ToolNet ADS Search Architecture
+
+Updated: 2026-12-02 (UTC+7)
+Status: modular monolith; TASK 06.1 and TASK 06.A are complete within their documented scope. TASK 06.2 is next. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+
+## Overall architecture
+
+The backend is one Python modular monolith, not a set of services. Domain packages have explicit responsibilities, use injected collaborators, and are composed by `backend/app/main.py`. External ADS traffic goes through the ToolNet ADS API Gateway. The frontend and admin system are separate future clients; they do not own backend business rules or database access.
+
+Current implementation is primarily offline-capable domain services and persistence foundations. There are no customer API routes, authentication flows, collector workers, subscription/payment workflows, or deployment manifests yet. The ASGI app factory starts without connecting to PostgreSQL, AI, or an external API; its OpenAPI document currently has no product routes.
+
+## Current committed directory tree
+
+```text
+.
+├── AGENTS.md
+├── ARCHITECTURE.md
+├── MASTER_PLAN.md
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── __init__.py
+│   │   │   └── error_handlers.py
+│   │   ├── core/
+│   │   │   ├── config.py
+│   │   │   ├── exceptions.py
+│   │   │   ├── logging.py
+│   │   │   └── error_handlers.py       # deprecated compatibility re-export
+│   │   ├── db/
+│   │   │   ├── base.py
+│   │   │   ├── health.py
+│   │   │   ├── session.py
+│   │   │   └── url_safety.py           # deprecated compatibility re-export
+│   │   ├── models/                     # advertisements, fanpages, creatives,
+│   │   │                                # domains, observations, provenance, jobs
+│   │   ├── providers/
+│   │   │   ├── gateway/                # ADS API client and wire contracts
+│   │   │   ├── vision/                 # OpenAI-compatible HTTP boundary
+│   │   │   └── toolzerhub/             # legacy fail-closed compatibility shim
+│   │   ├── repositories/               # async, session-injected persistence
+│   │   ├── schemas/
+│   │   │   ├── ads.py                  # provider-neutral normalized ADS
+│   │   │   └── search.py               # shared submitted SearchQuery contract
+│   │   ├── services/
+│   │   │   ├── matching/
+│   │   │   ├── media/                  # processing and authorized URL adapters
+│   │   │   ├── search/
+│   │   │   └── vision/                 # use cases, prompts and validation
+│   │   ├── utils/
+│   │   │   └── url_safety.py           # shared public-link sanitization
+│   │   └── main.py                     # ASGI composition root / create_app()
+│   ├── requirements*.txt
+│   └── requirements.lock.txt
+├── data/raw/test_ads.json              # existing offline fixture only
+├── docs/                               # task reports
+├── migrations/                         # root Alembic history; preserve revisions
+└── tests/
+    ├── fixtures/                       # synthetic offline fixtures (gateway, vision, video, matching)
+    ├── integration/
+    │   ├── test_database_foundation_postgres.py
+    │   ├── test_matching_integration.py
+    │   └── test_video_source_integration.py
+    └── unit/                            # domain/provider/config/startup tests
+```
+
+`frontend/`, `admin/`, `scripts/`, `infra/` and `.github/workflows/` have no committed implementation files at this point. In particular, no production/deployment configuration is implied by local empty workspace directories. There is no committed top-level `tests/contract/`; contract tests should be added when there are actual provider/API contracts to verify independently of unit mocks.
+
+## Target expansion tree (planned, not pre-created)
+
+Add a directory only with the first real module in its assigned task. Do not commit empty `__init__.py` placeholders.
+
+```text
+backend/app/
+├── api/v1/routers/                     # versioned HTTP endpoints (planned)
+├── core/                               # existing
+├── db/                                 # existing
+├── models/                             # existing
+├── repositories/                       # existing
+├── schemas/                            # existing shared contracts
+├── providers/
+│   ├── gateway/                        # existing; ADS API is the only ADS upstream
+│   ├── vision/                         # existing
+│   └── media/                          # planned if source transport needs extraction
+├── services/
+│   ├── search/                         # existing
+│   ├── vision/                         # existing
+│   ├── media/                          # existing
+│   ├── matching/                       # existing
+│   ├── collector/                      # planned
+│   ├── discovery/                      # planned
+│   ├── tracking/                       # planned
+│   ├── analytics/
+│   │   ├── duplicate/                  # planned
+│   │   ├── domain/                     # planned
+│   │   ├── fanpage/                    # planned
+│   │   ├── growth/                     # planned
+│   │   └── estimation/                 # planned
+│   ├── campaign/                       # planned
+│   ├── auth/                           # planned
+│   ├── users/                          # planned
+│   ├── subscriptions/                  # planned
+│   └── payments/                      # planned
+├── workers/                            # planned job entrypoints
+├── middleware/                         # planned HTTP concerns
+└── utils/                              # existing; only genuinely shared helpers
+
+frontend/                               # independent customer website (planned)
+admin/                                  # independent operations UI (planned)
+scripts/{dev,database,maintenance,deployment}/  # planned as needed
+infra/{docker,render,vercel}/           # planned only for real deployments
+.github/workflows/                      # planned when CI is introduced
+tests/{unit,integration,contract,fixtures}/     # existing except contract/
+```
+
+The planned domain names follow the roadmap. Do not create speculative services, packages or infrastructure merely to match this tree. `analytics/*` are separate bounded domains, not one large analytics service.
+
+## Directory responsibilities
+
+| Directory | Responsibility and constraints |
+|---|---|
+| `backend/app/api/` | HTTP routing/composition, dependencies, authentication and request/response validation. Keep routes thin; delegate use cases. Active error mapping exists; product routes do not. |
+| `core/` | One Pydantic Settings source, shared security/logging/exceptions. HTTP handlers now live under `api/`; the old path is a compatibility bridge only. |
+| `db/` | Async engine/session, base metadata, and transaction/health lifecycle. URL sanitization implementation is in `utils/`; the old db path is compatibility-only. |
+| `models/` | SQLAlchemy persistence mappings and storage invariants. No API or service imports. |
+| `repositories/` | Bounded database queries and persistence on an injected `AsyncSession`; do not commit independently and do not import routes or HTTP clients. |
+| `schemas/` | Stable contracts genuinely shared across domains (`SearchQuery`, normalized ADS). Provider wire schemas stay with the provider. |
+| `providers/` | External protocol, credentials, transport, wire serialization and provider error translation. No customer policy, ranking, entitlement or orchestration. |
+| `services/<domain>/` | Domain use cases, validation and business rules. No SQLAlchemy session construction or raw external HTTP calls. Inject repositories/provider ports where needed. |
+| `workers/` | Future queue/scheduler entrypoints only; parse job input, invoke services, report outcome. No duplicated business rules. |
+| `middleware/` | Future cross-cutting HTTP request processing only; not domain policy. |
+| `utils/` | Small deterministic helpers shared by multiple domains; do not use as a catch-all. |
+| `tests/unit/` | Focused tests of one module/use case with dependencies mocked or injected. |
+| `tests/integration/` | Real local PostgreSQL or composed domain flows with controlled dependencies; never Neon for destructive tests. |
+| `tests/contract/` | Planned provider/API contract verification when applicable. |
+| `tests/fixtures/` | Small, synthetic, reviewed fixtures; no secrets, runtime uploads or raw sensitive data. |
+| `frontend/`, `admin/` | Independent deployable client projects when implemented. Keep API contracts and backend authorization authoritative. |
+| `scripts/`, `infra/`, `.github/workflows/` | Add only real developer/database/maintenance/deployment/CI artifacts; never fake service manifests. |
+
+## Dependency rules
+
+```text
+API → Services → Repositories → DB
+                 Services → Providers (external connections)
+Workers → Services
+Models → DB base/shared utilities only
+```
+
+- The API may depend on `core`, `schemas` and services. Services may call injected repositories and providers. Repositories may use models and an injected session. Models must not import API/services; repositories must not import HTTP routes.
+- Provider adapters may depend on `core` settings/shared schemas and protocol libraries, but not on customer business logic. External ADS searches go through `providers/gateway`; do not call ToolzerHub or RapidAPI directly from ADS Search. `providers/toolzerhub` is a legacy compatibility shim whose request methods fail closed; do not use it for traffic.
+- `providers/vision` owns the OpenAI-compatible HTTP request/response transport. `services/vision` builds the product-recognition use case and validates the domain result. `services/media/sources` retains its tightly coupled, permission-gated download/security boundary because SSRF checks, DNS pinning, redirect policy and cleanup form one tested source adapter; do not replace it with an unrestricted generic downloader.
+- `schemas.ads` and `schemas.search` are provider-neutral shared contracts. `providers/gateway.schemas` re-exports the normalized ADS types to preserve existing import compatibility. `services.search.schemas` re-exports `SearchQuery` for the same reason.
+- Two compatibility shims remain intentionally: `core.error_handlers` re-exports the API handler implementation; `db.url_safety` re-exports the shared URL sanitizer. New code must import from `api` and `utils` respectively. Remove a shim only in a separately scoped compatibility change.
+- Avoid package-level eager import cycles. Keep imports concrete and one-way; do not use `sys.path` mutation to mask package errors. Application-wide import smoke testing must work without network access.
+
+## Database access pattern
+
+`core.config.get_settings()` is the single cached Settings accessor. `db.session` lazily creates the pooled async engine and session factory; import/startup must not connect. API/service composition injects a session/repository. A repository flushes but does not commit. The caller owns one explicit `session_transaction()` and rolls back on failure. Database migrations remain in root `migrations/`; do not relocate or rewrite applied revisions for organization reasons. Alembic uses the direct Neon endpoint and must verify database identity before DDL.
+
+## Provider integration pattern
+
+Services depend on an injected provider adapter or a stable provider-neutral contract. The ADS Gateway client is the only ADS upstream path and has no automatic retry/fallback. Vision requests are disabled by default; offline tests use `httpx.MockTransport`. Media URL ingestion is opt-in and requires its existing permission/host contract, DNS pinning, peer verification, redirect checks, byte/time limits and cleanup. New adapters require verified API/source contracts and explicit authorization; do not test against live providers by default.
+
+## API naming and error handling
+
+- Future public routes are versioned below `/api/v1`, use lowercase plural resource names (`/ads`, `/fanpages`, `/subscriptions`), standard HTTP verbs, explicit pagination/filter contracts and Pydantic request/response models. Search operations may use action-oriented paths when they are commands, not CRUD resources.
+- Routes perform authentication, input binding and response translation only; services own business behavior. Return the established response envelope and stable error `code`; do not expose stack traces, provider bodies, credentials or raw database errors.
+- Raise typed `ToolNetError` subclasses for expected failures. `api.error_handlers` maps them to stable HTTP responses and request IDs. Unexpected errors are logged with structured fields and a request ID, without exception text or user payloads.
+
+## Background worker architecture
+
+There are currently no committed worker entrypoints. When TASK 06.2 or a later task requires one, add only the real runner under `backend/app/workers/`. Validate a bounded job payload, claim/record idempotency in the database, invoke the same service used by API flows, use configured concurrency/timeouts, and persist outcome/counts. Keep provider quotas and customer entitlements separate. A worker must not duplicate service rules or trigger unrequested page scans. Do not add Celery/Redis/another queue until a real workload justifies it.
+
+## Configuration strategy
+
+`Settings` in `core/config.py` is the sole Pydantic Settings class, loaded from the repository `.env` and environment, and returned by one `@lru_cache(maxsize=1)` `get_settings()`. Production code uses `get_settings()` or explicitly injects a `Settings`; tests may construct isolated settings with `_env_file=None`.
+
+Existing fields are grouped by Application, Database, ADS Gateway, Vision, Media, Collector/worker, Search, Authentication, Payment and Logging. Subscription currently has no implemented settings and must not get speculative fields. Existing ENV names remain unchanged. Legacy ToolzerHub, vector-store, AI-gateway and object-storage fields are retained for compatibility; do not activate an integration just because a setting exists. Never log `SecretStr` values. `.env` is ignored; only sanitized `.env.example` belongs in Git.
+
+## Testing strategy
+
+- Unit tests cover domain behavior, validation, failures, budgets and mock transport; no real API/AI call or credit consumption.
+- Integration tests cover composed service flows and explicit loopback PostgreSQL tests. Database tests accept only the named local test database and use rollback-isolated data. Never point downgrade/reset tests at Neon.
+- Add contract tests only for verified external contracts; avoid duplicating existing unit assertions. Preserve offline fixtures and test counts honestly.
+- Run the affected tests after refactors. Run full pytest once at final acceptance when source changes. Run scoped Ruff/Mypy, a socket-disabled import/startup smoke test, `git diff --check`, and a staged secret/artifact scan.
+
+## Deployment strategy
+
+The backend remains one deployable modular monolith. Frontend and admin may later be built/deployed independently against its versioned API; their code and releases must not be coupled to backend internals. No current deployment manifests or CI workflows are committed. Add real environment-specific configuration only when a deployment task is authorized and its target/rollback/security are verified. Do not create mock Render/Vercel/Docker production configs or split the monolith into microservices preemptively.
+
+## Adding or extending a module
+
+### Long-term structural rules
+
+Every subsequent task (TASK 06.2 onward) must comply with the standardized architecture:
+
+- **Domain placement**: place every new module in its owning directory and business domain (`services/<domain>/`, `providers/<provider>/`, `repositories/`, `models/`, `api/v1/routers/`, `workers/`).
+- **No parallel structures**: never create shadow trees, duplicate domain layers, or competing schema/config/plan hierarchies.
+- **No monolithic files**: never concentrate all logic into a single file; split contracts, validation, rules, and boundaries cleanly.
+- **No redundant files or directories**: never create speculative files, empty placeholder folders, or empty `__init__.py` packages.
+- **Client/backend boundaries**: keep strict separation between Backend (`backend/`), Customer Frontend (`frontend/`), and Admin (`admin/`). Frontend and admin apps communicate only over versioned backend APIs and never own backend business logic or database access.
+- **Layer responsibility separation**: keep API, Services, Repositories, Models, Providers, and Workers strictly separated (`API → Services → Repositories → DB`; `Services → Providers`; `Workers → Services`).
+- **Guard Clauses / Early Return**: mandatory across validation, service, provider, and repository code to keep control flow shallow and failure paths explicit.
+
+### Extension checklist
+
+1. Read `AGENTS.md`, this document and `MASTER_PLAN.md`; identify the assigned task, existing contract and tests.
+2. Search for an existing domain implementation before adding a file. Extend the owning domain when responsibilities match; create a new package only when a real use case is due. Never create an empty future module.
+3. Put transport/wire code in a provider; keep provider-neutral schemas shared and domain behavior in services. Inject repositories/providers at the boundary. Keep API routes/worker entrypoints thin.
+4. Preserve current public imports/behavior during moves with a documented compatibility export when needed. Use `git mv`, update imports/exports and tests, and do not change database behavior or applied migration history as a side effect.
+5. Add tests for new behavior and boundaries, not duplicates. Keep tests offline unless a live contract check is explicitly authorized.
+6. Update docs and `MASTER_PLAN.md` with measured results and remaining limits. Inspect staged paths, secrets/artifacts and final Git status before commit.

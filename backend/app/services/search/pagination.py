@@ -1,12 +1,12 @@
 import hashlib
 import json
 
-from backend.app.providers.gateway.schemas import NormalizedAd
+from backend.app.schemas.ads import NormalizedAd
+from backend.app.schemas.search import SearchQuery
 from backend.app.services.search.exceptions import InvalidPaginationError
 from backend.app.services.search.schemas import (
     PageAdsQuery,
     PaginationState,
-    SearchQuery,
 )
 
 

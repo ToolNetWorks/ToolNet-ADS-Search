@@ -9,10 +9,27 @@ from pydantic import (
     model_validator,
 )
 
-CacheState = Literal["hit", "miss", "stale", "bypass"]
-Cursor = Annotated[
-    str, StringConstraints(strip_whitespace=False, min_length=1, max_length=32768)
+from backend.app.schemas.ads import AdMedia, MetricRange, NormalizedAd
+from backend.app.schemas.search import Cursor
+
+__all__ = [
+    "AdIdentifier",
+    "AdMedia",
+    "CacheState",
+    "Cursor",
+    "DetailsRequest",
+    "GatewayAdsPage",
+    "GatewayPageMetadata",
+    "GatewayRequest",
+    "GatewayResponse",
+    "MetricRange",
+    "NormalizedAd",
+    "PageRequest",
+    "ProviderInfo",
+    "SearchRequest",
 ]
+
+CacheState = Literal["hit", "miss", "stale", "bypass"]
 AdIdentifier = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,64}$")]
 
 
@@ -79,44 +96,6 @@ class ProviderInfo(BaseModel):
     kind: str
     capabilities: list[str] = Field(default_factory=list)
     mapping_configured: bool = False
-
-
-class AdMedia(BaseModel):
-    model_config = ConfigDict(extra="allow", strict=True)
-
-    type: Literal["image", "video"]
-    url: str
-    thumbnail_url: str | None = None
-
-
-class MetricRange(BaseModel):
-    model_config = ConfigDict(extra="allow", strict=True)
-
-    lower: int | None = None
-    upper: int | None = None
-
-
-class NormalizedAd(BaseModel):
-    """ADS API v1 normalized contract; never normalize raw provider snapshots here."""
-
-    model_config = ConfigDict(extra="allow", strict=True)
-
-    provider: str
-    library_id: str
-    page_id: str | None = None
-    page_name: str | None = None
-    page_url: str | None = None
-    title: str | None = None
-    body: str | None = None
-    description: str | None = None
-    cta_text: str | None = None
-    landing_url: str | None = None
-    start_date: str | None = None
-    end_date: str | None = None
-    is_active: bool | None = None
-    platforms: list[str] = Field(default_factory=list)
-    media: list[AdMedia] = Field(default_factory=list)
-    impressions: MetricRange | None = None
 
 
 class GatewayPageMetadata(BaseModel):

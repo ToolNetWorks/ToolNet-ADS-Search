@@ -2,15 +2,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
+from backend.app.schemas.search import SearchQuery
 from backend.app.services.search.exceptions import (
     UnsupportedFilterError,
     UnsupportedProviderError,
 )
-from backend.app.services.search.schemas import (
-    AdDetailsQuery,
-    PageAdsQuery,
-    SearchQuery,
-)
+from backend.app.services.search.schemas import AdDetailsQuery, PageAdsQuery
 
 Operation = Literal["search", "page", "details"]
 

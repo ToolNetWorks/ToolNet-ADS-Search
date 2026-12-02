@@ -15,7 +15,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from backend.app.db.base import Base, UTCDateTime, UUIDPrimaryKey
-from backend.app.db.url_safety import public_url_for_storage
+from backend.app.utils.url_safety import public_url_for_storage
 
 if TYPE_CHECKING:
     from backend.app.models.advertisement import Advertisement

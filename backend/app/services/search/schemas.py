@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.providers.gateway.schemas import (
     AdIdentifier,
@@ -8,30 +8,23 @@ from backend.app.providers.gateway.schemas import (
     GatewayPageMetadata,
     GatewayRequest,
     GatewayResponse,
-    NormalizedAd,
     PageRequest,
-    SearchRequest,
 )
+from backend.app.schemas.ads import NormalizedAd
+from backend.app.schemas.search import SearchMode, SearchQuery
 
-SearchMode = Literal["keyword", "product", "exact"]
-
-
-class SearchQuery(SearchRequest):
-    mode: SearchMode = "keyword"
-    media_type: Literal["all", "image", "video"] = "all"
-
-    @field_validator("keyword")
-    @classmethod
-    def searchable_text(cls, value: str) -> str:
-        if not any(character.isalnum() for character in value):
-            raise ValueError("Search query must contain letters or numbers")
-        return value
-
-    @model_validator(mode="after")
-    def apply_exact_mode(self) -> "SearchQuery":
-        if self.mode == "exact":
-            self.exact_match = True
-        return self
+__all__ = [
+    "AdDetailsQuery",
+    "AdDetailsResponse",
+    "PageAdsQuery",
+    "PaginationState",
+    "RelevanceScore",
+    "SearchAd",
+    "SearchMode",
+    "SearchQuery",
+    "SearchResponse",
+    "SearchResults",
+]
 
 
 class PageAdsQuery(PageRequest):

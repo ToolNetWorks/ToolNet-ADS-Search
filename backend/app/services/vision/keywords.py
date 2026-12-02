@@ -1,8 +1,8 @@
 import re
 import unicodedata
 
+from backend.app.schemas.search import SearchQuery
 from backend.app.services.search.relevance import normalize_text
-from backend.app.services.search.schemas import SearchQuery
 from backend.app.services.vision.schemas import (
     KeywordSuggestions,
     ProductRecognition,

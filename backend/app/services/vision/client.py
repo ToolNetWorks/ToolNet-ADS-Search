@@ -4,12 +4,21 @@ from collections.abc import Sequence
 from hashlib import sha256
 from math import isfinite
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 from pydantic import ValidationError as PydanticValidationError
 
 from backend.app.core.config import Settings, get_settings
+from backend.app.core.exceptions import (
+    ConfigurationError,
+    LiveRequestsDisabledError,
+    ProviderAuthenticationError,
+    ProviderResponseError,
+    ProviderTimeoutError,
+    ProviderUnavailableError,
+    RateLimitError,
+)
+from backend.app.providers.vision import OpenAICompatibleVisionProvider
 from backend.app.services.vision.exceptions import (
     VisionAuthenticationError,
     VisionConfigurationError,
@@ -35,41 +44,19 @@ from backend.app.services.vision.schemas import (
 
 
 class OpenAICompatibleVisionClient:
-    """Single-request OpenAI-compatible multimodal JSON client. Never retries."""
+    """Build Vision use-case payloads and validate provider responses."""
 
-    MAX_RESPONSE_BYTES = 1_048_576
+    MAX_RESPONSE_BYTES = OpenAICompatibleVisionProvider.MAX_RESPONSE_BYTES
     MAX_VIDEO_FRAMES = 4
 
     def __init__(
         self,
         settings: Settings | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        provider: OpenAICompatibleVisionProvider | None = None,
     ) -> None:
         self.settings = settings or get_settings()
-        self._transport = transport
-
-    def _endpoint(self) -> str:
-        value = self.settings.vision_api_base_url.strip()
-        if not value:
-            raise VisionConfigurationError()
-        parts = urlsplit(value)
-        if (
-            parts.scheme != "https"
-            or not parts.netloc
-            or parts.username is not None
-            or parts.password is not None
-            or parts.query
-            or parts.fragment
-            or parts.path.endswith("/chat/completions")
-        ):
-            raise VisionConfigurationError()
-        return f"{value.rstrip('/')}/chat/completions"
-
-    def _api_key(self) -> str:
-        api_key = self.settings.vision_api_key
-        if api_key is None or not self.settings.has_vision_api_key:
-            raise VisionConfigurationError()
-        return api_key.get_secret_value().strip()
+        self.provider = provider or OpenAICompatibleVisionProvider(transport)
 
     async def analyze(self, image: PreparedImage) -> ProductRecognition:
         return await self._analyze(
@@ -157,55 +144,29 @@ class OpenAICompatibleVisionClient:
     async def _analyze(
         self, system_prompt: str, content: list[dict[str, Any]]
     ) -> ProductRecognition:
-        endpoint = self._endpoint()
-        api_key = self._api_key()
-        if not self.settings.vision_live_requests_enabled and not isinstance(
-            self._transport, httpx.MockTransport
-        ):
-            raise VisionLiveRequestsDisabledError()
-
-        model = self.settings.vision_model.strip()
-        if not model or self.settings.vision_max_attempts != 1:
-            raise VisionConfigurationError()
-
-        payload = {
-            "model": model,
-            "temperature": 0,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": content},
-            ],
-        }
-
-        response_body = bytearray()
         try:
-            async with (
-                httpx.AsyncClient(
-                    headers={
-                        "Accept": "application/json",
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    timeout=httpx.Timeout(self.settings.vision_timeout),
-                    follow_redirects=False,
-                    trust_env=False,
-                    transport=self._transport,
-                ) as client,
-                client.stream("POST", endpoint, json=payload) as response,
-            ):
-                self._check_status(response)
-                async for chunk in response.aiter_bytes():
-                    if len(response_body) + len(chunk) > self.MAX_RESPONSE_BYTES:
-                        raise VisionResponseError()
-                    response_body.extend(chunk)
-        except httpx.TimeoutException:
+            payload = await self.provider.chat_completion(
+                system_prompt,
+                content,
+                settings=self.settings,
+            )
+        except ConfigurationError:
+            raise VisionConfigurationError() from None
+        except LiveRequestsDisabledError:
+            raise VisionLiveRequestsDisabledError() from None
+        except ProviderAuthenticationError:
+            raise VisionAuthenticationError() from None
+        except RateLimitError:
+            raise VisionRateLimitError() from None
+        except ProviderTimeoutError:
             raise VisionTimeoutError() from None
-        except httpx.RequestError:
+        except ProviderUnavailableError:
             raise VisionUnavailableError() from None
+        except ProviderResponseError:
+            raise VisionResponseError() from None
 
         try:
-            response_content = self._content(json.loads(response_body))
+            response_content = self._content(payload)
             result = ProductRecognition.model_validate(json.loads(response_content))
         except (
             ValueError,
@@ -246,17 +207,3 @@ class OpenAICompatibleVisionClient:
             if chunks:
                 return "".join(chunks)
         raise ValueError
-
-    @staticmethod
-    def _check_status(response: httpx.Response) -> None:
-        if 200 <= response.status_code < 300:
-            return
-        if response.status_code in (401, 403):
-            raise VisionAuthenticationError()
-        if response.status_code in (408, 504):
-            raise VisionTimeoutError()
-        if response.status_code == 429:
-            raise VisionRateLimitError()
-        if response.status_code >= 500:
-            raise VisionUnavailableError()
-        raise VisionResponseError()

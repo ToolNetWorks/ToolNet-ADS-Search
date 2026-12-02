@@ -1,7 +1,7 @@
 import re
 import unicodedata
 
-from backend.app.providers.gateway.schemas import NormalizedAd
+from backend.app.schemas.ads import NormalizedAd
 from backend.app.services.search.schemas import RelevanceScore, SearchAd, SearchMode
 
 

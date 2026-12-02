@@ -4,7 +4,8 @@ from typing import Any
 from pydantic import ValidationError as SchemaValidationError
 
 from backend.app.providers.gateway import GatewayClient, GatewayResponseError
-from backend.app.providers.gateway.schemas import GatewayAdsPage, NormalizedAd
+from backend.app.providers.gateway.schemas import GatewayAdsPage
+from backend.app.schemas.ads import NormalizedAd
 from backend.app.services.search.exceptions import (
     AdNotFoundError,
     NoNextPageError,

@@ -1,14 +1,11 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.app.core.error_handlers import (
-    register_error_handlers,
-)
+from backend.app.api.error_handlers import register_error_handlers
 from backend.app.core.exceptions import (
     LiveRequestsDisabledError,
     ProviderTimeoutError,
 )
-
 
 app = FastAPI(debug=False)
 register_error_handlers(app)

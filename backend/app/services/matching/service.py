@@ -1,6 +1,6 @@
 from collections.abc import Mapping, Sequence
 
-from backend.app.providers.gateway.schemas import NormalizedAd
+from backend.app.schemas.ads import NormalizedAd
 from backend.app.services.matching.exceptions import MatchingInputError
 from backend.app.services.matching.normalization import ProductProfileNormalizer
 from backend.app.services.matching.schemas import (

@@ -10,6 +10,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 class Settings(BaseSettings):
+    """Single Pydantic Settings source for runtime and compatibility config."""
+
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",
@@ -27,21 +29,21 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
 
-    # ToolzerHub
-    # Retained for migration compatibility; direct provider calls are disabled.
+    # Legacy ToolzerHub configuration retained for environment compatibility.
+    # Provider traffic must use the ADS Gateway; the direct client is disabled.
     toolzerhub_api_key: SecretStr | None = None
     toolzerhub_base_url: str = "https://api.toolzerhub.com"
 
     toolzerhub_timeout: int = Field(default=90, ge=5, le=300)
     toolzerhub_page_size: int = Field(default=10, ge=1, le=10)
 
-    # ToolNet ADS API Gateway
+    # ADS Gateway
     ads_api_base_url: str = "https://toolnet-ads-api.onrender.com"
     ads_api_internal_key: SecretStr | None = None
     ads_api_timeout: int = Field(default=120, ge=1, le=300)
     ads_api_max_attempts: int = Field(default=1, ge=1, le=1)
 
-    # Credit protection
+    # ADS Gateway request guardrails
     ads_live_requests_enabled: bool = False
     ads_max_requests_per_job: int = Field(default=3, ge=1)
     ads_daily_request_limit: int = Field(default=10, ge=1)
@@ -70,11 +72,11 @@ class Settings(BaseSettings):
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = "toolnet_ads_vectors"
 
-    # AI Gateway
+    # Vision provider compatibility configuration
     toolnet_api_base_url: str = ""
     toolnet_api_key: SecretStr | None = None
 
-    # AI Vision
+    # Vision processing and request budgets
     vision_device: Literal["cpu", "cuda"] = "cpu"
     vision_workers: int = Field(default=1, ge=1)
     vision_batch_size: int = Field(default=4, ge=1)
@@ -88,7 +90,7 @@ class Settings(BaseSettings):
     vision_max_image_dimension: int = Field(default=1600, ge=1, le=1600)
     vision_live_requests_enabled: bool = False
 
-    # Media Processing
+    # Media processing
     media_workers: int = Field(default=1, ge=1)
     max_image_size_mb: int = Field(default=10, ge=1)
     video_max_bytes: int = Field(default=104_857_600, ge=1, le=104_857_600)
@@ -112,19 +114,19 @@ class Settings(BaseSettings):
     video_source_instagram_enabled: bool = False
     video_source_direct_enabled: bool = False
 
-    # Cloudflare R2
+    # Media object-storage compatibility configuration
     r2_account_id: str = ""
     r2_access_key_id: SecretStr | None = None
     r2_secret_access_key: SecretStr | None = None
     r2_bucket_name: str = "toolnet-ads-media"
 
-    # Workers
+    # Collector and background-worker runtime
     worker_concurrency: int = Field(default=1, ge=1)
     worker_max_retries: int = Field(default=2, ge=0)
     job_timeout: int = Field(default=300, ge=1)
     job_retention_hours: int = Field(default=24, ge=1)
 
-    # Security
+    # Authentication
     jwt_secret: SecretStr | None = None
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = Field(default=30, ge=1)
