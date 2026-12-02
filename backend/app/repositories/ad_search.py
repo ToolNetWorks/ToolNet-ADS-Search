@@ -28,6 +28,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    tuple_,
     union,
 )
 from sqlalchemy.dialects.postgresql import JSONB, distinct_on
@@ -119,6 +120,8 @@ class LocalAdSearchCriteria:
     domain_match_mode: Literal["exact", "fuzzy"] = "exact"
     verified_domains_any: tuple[str, ...] = ()
     category: str | None = None
+    include_advertisement_ids: tuple[UUID, ...] = ()
+    include_platform_library_pairs: tuple[tuple[str, str], ...] = ()
     exclude_advertisement_ids: tuple[UUID, ...] = ()
     start_date_from: date | None = None
     start_date_to: date | None = None
@@ -1299,6 +1302,20 @@ def _filter_predicates(
                 Domain.registrable_domain.in_(sorted(set(criteria.verified_domains_any))),
             )
         )
+
+    if criteria.include_advertisement_ids or criteria.include_platform_library_pairs:
+        include_clauses: list[Any] = []
+        if criteria.include_advertisement_ids:
+            include_clauses.append(
+                Advertisement.id.in_(criteria.include_advertisement_ids)
+            )
+        if criteria.include_platform_library_pairs:
+            include_clauses.append(
+                tuple_(Advertisement.platform, Advertisement.library_id).in_(
+                    criteria.include_platform_library_pairs
+                )
+            )
+        predicates.append(or_(*include_clauses))
 
     if criteria.exclude_advertisement_ids:
         predicates.append(Advertisement.id.not_in(criteria.exclude_advertisement_ids))

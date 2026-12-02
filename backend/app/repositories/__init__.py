@@ -14,6 +14,11 @@ from backend.app.repositories.duplicates import DuplicateRepository
 from backend.app.repositories.estimation import EstimationRepository
 from backend.app.repositories.fanpages import FanpageRepository
 from backend.app.repositories.history import HistoryRepository
+from backend.app.repositories.history_favorites import (
+    FavoriteAdHydrationRepository,
+    InMemoryFavoritesRepository,
+    InMemorySearchHistoryRepository,
+)
 from backend.app.repositories.ingestion import (
     CollectorJobRepository,
     IngestionBatchRepository,
@@ -38,8 +43,11 @@ __all__ = [
     "DuplicateRepository",
     "EstimationRepository",
     "FanpageRepository",
+    "FavoriteAdHydrationRepository",
     "HistoryRepository",
     "InMemoryCampaignDraftStore",
+    "InMemoryFavoritesRepository",
+    "InMemorySearchHistoryRepository",
     "IngestionBatchRepository",
     "MetricEvidenceRepository",
     "RetentionRepository",

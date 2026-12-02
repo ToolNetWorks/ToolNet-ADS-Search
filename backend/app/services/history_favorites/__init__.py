@@ -1,0 +1,63 @@
+"""Search History and Favorites domain services and contracts (TASK 14)."""
+
+from backend.app.services.history_favorites.exceptions import (
+    FavoriteCollectionConflictError,
+    FavoriteCollectionNotFoundError,
+    FavoriteEntitlementError,
+    FavoriteInvalidInputError,
+    FavoriteNotFoundError,
+    HistoryEntitlementError,
+    HistoryEntryNotFoundError,
+    HistoryFavoritesError,
+    HistoryInvalidQueryError,
+    SavedAdSourceUnavailableError,
+)
+from backend.app.services.history_favorites.favorites import FavoritesService
+from backend.app.services.history_favorites.history import SearchHistoryService
+from backend.app.services.history_favorites.schemas import (
+    FavoriteCollectionCreate,
+    FavoriteCollectionPage,
+    FavoriteCollectionSummary,
+    FavoriteCollectionUpdate,
+    FavoriteSortField,
+    FavoritesPage,
+    FavoritesQuery,
+    HistoryRerunResult,
+    HydratedFavoriteItem,
+    RecordSearchHistoryInput,
+    SaveFavoriteInput,
+    SaveFavoriteResult,
+    SearchHistoryItem,
+    SearchHistoryPage,
+    SearchHistoryQuery,
+)
+
+__all__ = [
+    "FavoriteCollectionConflictError",
+    "FavoriteCollectionCreate",
+    "FavoriteCollectionNotFoundError",
+    "FavoriteCollectionPage",
+    "FavoriteCollectionSummary",
+    "FavoriteCollectionUpdate",
+    "FavoriteEntitlementError",
+    "FavoriteInvalidInputError",
+    "FavoriteNotFoundError",
+    "FavoriteSortField",
+    "FavoritesPage",
+    "FavoritesQuery",
+    "FavoritesService",
+    "HistoryEntitlementError",
+    "HistoryEntryNotFoundError",
+    "HistoryFavoritesError",
+    "HistoryInvalidQueryError",
+    "HistoryRerunResult",
+    "HydratedFavoriteItem",
+    "RecordSearchHistoryInput",
+    "SaveFavoriteInput",
+    "SaveFavoriteResult",
+    "SavedAdSourceUnavailableError",
+    "SearchHistoryItem",
+    "SearchHistoryPage",
+    "SearchHistoryQuery",
+    "SearchHistoryService",
+]

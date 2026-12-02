@@ -318,120 +318,131 @@ class LocalSearchService:
     def _to_local_search_ad(
         self, row: LocalAdSearchRow, *, query: LocalSearchQuery
     ) -> LocalSearchAd:
-        providers = sorted({source.provider for source in row.sources})
-        primary_provider = providers[0] if providers else "unknown"
-
-        permitted_media: list[AdMedia] = []
-        creative_media_types: set[str] = set()
-        for creative in row.creatives:
-            if creative.media_type in {"image", "video"}:
-                creative_media_types.add(creative.media_type)
-            policy = self.policy_registry.get(creative.source_provider)
-            if (
-                policy.storage_right == "storable"
-                and policy.allow_creative_urls
-                and creative.media_url_kind == "public"
-                and creative.media_url is not None
-                and creative.media_type in {"image", "video"}
-            ):
-                media_type = cast("str", creative.media_type)
-                permitted_media.append(
-                    AdMedia(
-                        type=media_type,  # type: ignore[arg-type]
-                        url=creative.media_url,
-                        thumbnail_url=creative.thumbnail_url,
-                    )
-                )
-
-        impressions = (
-            MetricRange(lower=row.impressions_min, upper=row.impressions_max)
-            if row.impressions_min is not None or row.impressions_max is not None
-            else None
+        return row_to_local_search_ad(
+            row, policy_registry=self.policy_registry, query=query
         )
-        is_active: bool | None
-        if row.status == "active":
-            is_active = True
-        elif row.status == "inactive":
-            is_active = False
-        else:
-            is_active = None
 
-        relevance: RelevanceScore | None = None
-        if query.keyword is not None:
-            relevance = _build_relevance_score(
-                row=row, primary_provider=primary_provider, query=query
+
+def row_to_local_search_ad(
+    row: LocalAdSearchRow,
+    *,
+    policy_registry: SourcePolicyRegistry,
+    query: LocalSearchQuery,
+) -> LocalSearchAd:
+    providers = sorted({source.provider for source in row.sources})
+    primary_provider = providers[0] if providers else "unknown"
+
+    permitted_media: list[AdMedia] = []
+    creative_media_types: set[str] = set()
+    for creative in row.creatives:
+        if creative.media_type in {"image", "video"}:
+            creative_media_types.add(creative.media_type)
+        policy = policy_registry.get(creative.source_provider)
+        if (
+            policy.storage_right == "storable"
+            and policy.allow_creative_urls
+            and creative.media_url_kind == "public"
+            and creative.media_url is not None
+            and creative.media_type in {"image", "video"}
+        ):
+            media_type = cast("str", creative.media_type)
+            permitted_media.append(
+                AdMedia(
+                    type=media_type,  # type: ignore[arg-type]
+                    url=creative.media_url,
+                    thumbnail_url=creative.thumbnail_url,
+                )
             )
 
-        return LocalSearchAd(
-            analytics=_row_analytics(row),
-            provider=primary_provider,
-            library_id=row.library_id,
-            page_id=row.page_id,
-            page_name=row.page_name,
-            page_url=row.page_url,
-            title=row.title,
-            body=row.body,
-            description=row.description,
-            cta_text=row.cta,
-            landing_url=row.landing_url,
-            start_date=row.start_date.isoformat() if row.start_date else None,
-            end_date=row.end_date.isoformat() if row.end_date else None,
-            is_active=is_active,
-            platforms=list(row.publisher_platforms),
-            media=permitted_media,
-            impressions=impressions,
-            relevance=relevance,
-            platform=row.platform,
-            status=cast(LocalAdStatus, row.status),
-            country_code=row.country_code,
-            language=row.language,
-            category=row.category,
-            verified_domains=list(row.verified_domains),
-            first_seen_at=row.first_seen_at,
-            last_seen_at=row.last_seen_at,
-            source_updated_at=(
-                row.latest_observation.source_updated_at
-                if row.latest_observation is not None
-                else None
-            ),
-            running_days=row.running_days,
-            running_days_basis=row.running_days_basis,
-            running_days_cutoff=row.running_days_cutoff,
-            providers=providers,
-            observed_scope=(
-                row.latest_observation.observed_scope
-                if row.latest_observation is not None
-                else None
-            ),
-            creative_media_types=sorted(creative_media_types),
-            creative_group_id=row.creative_group_id,
-            duplicate_count=row.duplicate_count,
-            similar_creative_count=row.similar_creative_count,
-            duplicate_classification=row.duplicate_classification,
-            duplicate_scope_note=(
-                "Observed count across authorized local advertisements only."
-                if row.duplicate_count is not None
-                else "Duplicate evidence insufficient or not yet evaluated across stored creatives."
-            ),
-            estimated_spend_min=row.estimated_spend_min,
-            estimated_spend_max=row.estimated_spend_max,
-            estimated_reach_min=row.estimated_reach_min,
-            estimated_reach_max=row.estimated_reach_max,
-            estimation_context=query.filters.estimation_context,
-            metric_estimates=row.metric_estimates,
-            burst_index=row.burst_index,
-            scaling_score=row.scaling_score,
-            scoring_status=row.scoring_status,
-            scoring_algorithm_version=row.scoring_algorithm_version,
-            scoring_config_version=row.scoring_config_version,
-            ready_to_scale_eligible=row.ready_to_scale_eligible,
-            weekly_breakout_eligible=row.weekly_breakout_eligible,
-            scoring_scope_note=(
-                "Heuristic burst/scaling scores derived strictly from authorized local snapshots."
-                if row.burst_index is not None and row.scaling_score is not None
-                else "Scoring withheld or uncomputed due to eligibility, stale data, or missing history."
-            ),
+    impressions = (
+        MetricRange(lower=row.impressions_min, upper=row.impressions_max)
+        if row.impressions_min is not None or row.impressions_max is not None
+        else None
+    )
+    is_active: bool | None
+    if row.status == "active":
+        is_active = True
+    elif row.status == "inactive":
+        is_active = False
+    else:
+        is_active = None
+
+    relevance: RelevanceScore | None = None
+    if query.keyword is not None:
+        relevance = _build_relevance_score(
+            row=row, primary_provider=primary_provider, query=query
         )
+
+    return LocalSearchAd(
+        analytics=_row_analytics(row),
+        provider=primary_provider,
+        library_id=row.library_id,
+        page_id=row.page_id,
+        page_name=row.page_name,
+        page_url=row.page_url,
+        title=row.title,
+        body=row.body,
+        description=row.description,
+        cta_text=row.cta,
+        landing_url=row.landing_url,
+        start_date=row.start_date.isoformat() if row.start_date else None,
+        end_date=row.end_date.isoformat() if row.end_date else None,
+        is_active=is_active,
+        platforms=list(row.publisher_platforms),
+        media=permitted_media,
+        impressions=impressions,
+        relevance=relevance,
+        platform=row.platform,
+        status=cast(LocalAdStatus, row.status),
+        country_code=row.country_code,
+        language=row.language,
+        category=row.category,
+        verified_domains=list(row.verified_domains),
+        first_seen_at=row.first_seen_at,
+        last_seen_at=row.last_seen_at,
+        source_updated_at=(
+            row.latest_observation.source_updated_at
+            if row.latest_observation is not None
+            else None
+        ),
+        running_days=row.running_days,
+        running_days_basis=row.running_days_basis,
+        running_days_cutoff=row.running_days_cutoff,
+        providers=providers,
+        observed_scope=(
+            row.latest_observation.observed_scope
+            if row.latest_observation is not None
+            else None
+        ),
+        creative_media_types=sorted(creative_media_types),
+        creative_group_id=row.creative_group_id,
+        duplicate_count=row.duplicate_count,
+        similar_creative_count=row.similar_creative_count,
+        duplicate_classification=row.duplicate_classification,
+        duplicate_scope_note=(
+            "Observed count across authorized local advertisements only."
+            if row.duplicate_count is not None
+            else "Duplicate evidence insufficient or not yet evaluated across stored creatives."
+        ),
+        estimated_spend_min=row.estimated_spend_min,
+        estimated_spend_max=row.estimated_spend_max,
+        estimated_reach_min=row.estimated_reach_min,
+        estimated_reach_max=row.estimated_reach_max,
+        estimation_context=query.filters.estimation_context,
+        metric_estimates=row.metric_estimates,
+        burst_index=row.burst_index,
+        scaling_score=row.scaling_score,
+        scoring_status=row.scoring_status,
+        scoring_algorithm_version=row.scoring_algorithm_version,
+        scoring_config_version=row.scoring_config_version,
+        ready_to_scale_eligible=row.ready_to_scale_eligible,
+        weekly_breakout_eligible=row.weekly_breakout_eligible,
+        scoring_scope_note=(
+            "Heuristic burst/scaling scores derived strictly from authorized local snapshots."
+            if row.burst_index is not None and row.scaling_score is not None
+            else "Scoring withheld or uncomputed due to eligibility, stale data, or missing history."
+        ),
+    )
 
 
 def _row_analytics(row: LocalAdSearchRow) -> AdAnalytics:

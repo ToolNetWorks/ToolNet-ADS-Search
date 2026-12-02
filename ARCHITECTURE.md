@@ -1,9 +1,9 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith. TASK 04.1/04.2 (offline), TASK 04.3 Facebook/Instagram integration framework (offline HTTP mock, Facebook single-video MP4 endpoint missing on upstream OpenAPI v4.0.0; Instagram `/reel/details` `200` schema `{}` unverified; TikTok pending), TASK 04.4 Ultra-Lightweight ADS Media Downloader (`DIRECT_CDN_DOWNLOAD` / `HTTP_302_REDIRECT` offline, zero VPS media proxying), TASK 06.1/06.A/06.2/06.3/06.4, TASK 07, TASK 08, TASK 09, TASK 10, TASK 11/11.1, TASK 12, and TASK 13 (offline) are complete within their documented database/offline scopes. TASK 12 is **DONE — Neon schema verified** at Alembic head `9e61a1f84c20` (report: `docs/TASK_12_WINNING_PRODUCT_DISCOVERY.md`). TASK 13 (Campaign Builder & Budget Planner) is **DONE OFFLINE**, reusing schema `9e61a1f84c20` (report: `docs/TASK_13_CAMPAIGN_BUILDER.md`). **TASK 14 NEXT; TASK 04 remains IN PROGRESS; progress 12/19.** Live collection and source-storage permissions remain unverified; this document distinguishes implemented scope from future expansion.
+Status: modular monolith. TASK 04.1/04.2 (offline), TASK 04.3 Facebook/Instagram integration framework (offline HTTP mock, Facebook single-video MP4 endpoint missing on upstream OpenAPI v4.0.0; Instagram `/reel/details` `200` schema `{}` unverified; TikTok pending), TASK 04.4 Ultra-Lightweight ADS Media Downloader (`DIRECT_CDN_DOWNLOAD` / `HTTP_302_REDIRECT` offline, zero VPS media proxying), TASK 06.1/06.A/06.2/06.3/06.4, TASK 07, TASK 08, TASK 09, TASK 10, TASK 11/11.1, TASK 12, TASK 13 (offline), and TASK 14 (offline) are complete within their documented database/offline scopes. TASK 12 is **DONE — Neon schema verified** at Alembic head `9e61a1f84c20` (report: `docs/TASK_12_WINNING_PRODUCT_DISCOVERY.md`). TASK 13 (Campaign Builder & Budget Planner) is **DONE OFFLINE**, reusing schema `9e61a1f84c20` (report: `docs/TASK_13_CAMPAIGN_BUILDER.md`). TASK 14 (Search History & Favorites) is **DONE OFFLINE**, reusing schema `9e61a1f84c20` until TASK 15 introduces `users` and `tenants` tables (report: `docs/TASK_14_SEARCH_HISTORY_FAVORITES.md`). **TASK 15 NEXT; TASK 04 remains IN PROGRESS; progress 13/19.** Live collection and source-storage permissions remain unverified; this document distinguishes implemented scope from future expansion.
 
-TASK 11.1 (Advanced ADS Cost & Performance Intelligence) is **DONE — Neon schema verified** at `d4ca08fcb15b`. Finalize applied `3488a1c99641 → d4ca08fcb15b` through the verified direct endpoint; pooled read-only acceptance passed with all 20 application tables empty. TASK 12/13/17/18 responsibilities are documented in their respective roadmap sections. Current status: TASK 12 DONE, TASK 13 DONE OFFLINE, TASK 14 NEXT, TASK 04 IN PROGRESS, progress 12/19. See `docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md`.
+TASK 11.1 (Advanced ADS Cost & Performance Intelligence) is **DONE — Neon schema verified** at `d4ca08fcb15b`. Finalize applied `3488a1c99641 → d4ca08fcb15b` through the verified direct endpoint; pooled read-only acceptance passed with all 20 application tables empty. TASK 12/13/17/18 responsibilities are documented in their respective roadmap sections. Current status: TASK 12 DONE, TASK 13 DONE OFFLINE, TASK 14 DONE OFFLINE, TASK 15 NEXT, TASK 04 IN PROGRESS, progress 13/19. See `docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md`.
 
 ## Overall architecture
 
@@ -68,6 +68,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   │   ├── estimation_search.py    # optional estimate joins for local filters/sorts
 │   │   │   ├── fanpages.py
 │   │   │   ├── history.py              # tracking & immutable snapshot repository
+│   │   │   ├── history_favorites.py    # O(1) favorite ad batch hydration & offline user activity stores (TASK 14)
 │   │   │   ├── ingestion.py            # atomic claim, lease, batch & stale detection
 │   │   │   ├── metric_evidence.py      # provider/scope-specific metric evidence & policy
 │   │   │   ├── observations.py
@@ -80,6 +81,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   │   ├── ads.py                  # provider-neutral normalized ADS
 │   │   │   ├── analytics.py            # shared nullable source/cost/performance/budget response
 │   │   │   ├── campaign.py             # shared campaign ownership, entitlement & draft persistence contracts
+│   │   │   ├── history_favorites.py    # shared search history & favorites ownership, entitlement & repository protocols (TASK 14)
 │   │   │   ├── media_download.py       # shared ultra-lightweight CDN/302 download entitlement & usage stats contracts
 │   │   │   ├── metrics.py              # shared evidence, measurement scope & comparison context
 │   │   │   └── search.py               # shared submitted SearchQuery contract
@@ -104,6 +106,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   │   │   ├── schemas.py          # library & statistics contracts
 │   │   │   │   ├── statistics.py       # on-demand authorized repository metrics
 │   │   │   │   └── winning.py          # verified, page-bounded Winning Product Discovery
+│   │   │   ├── history_favorites/      # SearchHistoryService & FavoritesService (TASK 14)
 │   │   │   ├── matching/
 │   │   │   ├── media/                  # processing, authorized URL adapters, URL pipeline & ultra-lightweight CDN/302 downloads (TASK 04.4)
 │   │   │   ├── search/                 # Gateway SearchService + local-first search
@@ -145,6 +148,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
     │   ├── test_duplicate_postgres.py
     │   ├── test_estimation_postgres.py
     │   ├── test_growth_history_postgres.py
+    │   ├── test_history_favorites_postgres.py
     │   ├── test_local_search_postgres.py
     │   ├── test_matching_integration.py
     │   ├── test_performance_postgres.py
@@ -190,6 +194,7 @@ backend/app/
 │   │   ├── scoring/                    # existing (TASK 10 — Neon verified f8b5ec856d8c)
 │   │   └── estimation/                 # existing (TASK 11 — Neon verified 3488a1c99641)
 │   ├── campaign/                       # existing (TASK 13 offline — schema 9e61a1f84c20 reused)
+│   ├── history_favorites/              # existing (TASK 14 offline — schema 9e61a1f84c20 reused)
 │   ├── auth/                           # planned
 │   ├── users/                          # planned
 │   ├── subscriptions/                  # planned
@@ -303,6 +308,7 @@ Existing fields are grouped by Application, Database, ADS Gateway, Vision, Media
 - TASK 13 offline: 47 campaign public exports verified; static dependency graph covered 196 backend modules with zero cycles excluding `TYPE_CHECKING`; 195 offline imports, `create_app()` (0 product routes), and AST boundary checks passed with 0 violations. Ruff passed on `backend tests migrations`; scoped Mypy passed on 13 source/test files; Alembic local PG17 check remained clean at `9e61a1f84c20` (reused; no Neon migration). Full local PostgreSQL 17.12 pytest: **945 passed, 0 skipped** (116.36s, 1 existing Starlette deprecation warning). Report: `docs/TASK_13_CAMPAIGN_BUILDER.md`.
 - TASK 04.3 Facebook/Instagram integration offline: 23 `providers.media` exports and 9 `services.media.sources` exports verified; static dependency graph covered 203 backend modules with zero cycles excluding `TYPE_CHECKING`; offline imports & `create_app()` passed with 0 `/api/` product routes. Ruff passed on `backend tests migrations`; scoped Mypy passed on 27 source/test files. Full local PostgreSQL 17.12 pytest: **982 passed, 0 skipped** (120.73s, 1 existing Starlette deprecation warning). Report: `docs/TASK_04_3_VIDEO_URL_ADAPTER.md`.
 - TASK 04.4 Ultra-Lightweight ADS Media Downloader offline: 13 `services.media.downloads` exports verified; static dependency graph covered 210 backend modules with zero cycles excluding `TYPE_CHECKING`; offline imports & `create_app()` passed with 0 `/api/` product routes. Ruff passed on `backend tests migrations`; scoped Mypy passed on 8 files. Full local PostgreSQL 17.12 pytest: **1003 passed, 0 skipped** (121.73s, 1 existing Starlette deprecation warning). Report: `docs/TASK_04_4_ADS_MEDIA_DOWNLOADER.md`.
+- TASK 14 Search History & Favorites offline: 27 `services.history_favorites` exports verified; static dependency graph covered 218 backend modules with zero cycles excluding `TYPE_CHECKING`; 217 `backend.app.*` offline imports & `create_app()` passed with 0 `/api/` product routes and 0 schema-layer boundary violations. Ruff passed on `backend tests migrations`; scoped Mypy passed on 12 source/test files; Alembic head `9e61a1f84c20` reused unchanged. Full local PostgreSQL 17.12 pytest: **1010 passed, 0 skipped** (127.70s, 1 existing Starlette deprecation warning). Report: `docs/TASK_14_SEARCH_HISTORY_FAVORITES.md`.
 
 ## Deployment strategy
 
