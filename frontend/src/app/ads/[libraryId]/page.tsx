@@ -12,10 +12,17 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Info,
   Layers,
   Loader2,
+  MousePointerClick,
+  MessageCircle,
   Play,
   Store,
+  TrendingUp,
+  Users,
+  Wallet,
+  Zap,
 } from "lucide-react";
 import { ApiClientError, customerApi } from "@/lib/api";
 import {
@@ -64,6 +71,78 @@ function MetricRow({ label, metric }: { label: string; metric: AnalyticsMetric }
   );
 }
 
+function SnapshotTrendChart({
+  points,
+  metricMode,
+}: {
+  points: AdvertisementHistory["points"];
+  metricMode: "impressions" | "creatives";
+}) {
+  const numericPoints = points
+    .map((pt) => ({
+      date: formatShortDate(pt.snapshot_date),
+      value:
+        metricMode === "impressions"
+          ? pt.impressions_max ?? pt.impressions_min
+          : pt.creative_count,
+    }))
+    .filter((item): item is { date: string; value: number } => item.value !== null);
+
+  if (numericPoints.length < 2) {
+    return (
+      <div className="flex h-44 items-center justify-center rounded-lg border border-zinc-100 bg-zinc-50 text-xs text-zinc-500">
+        Chưa đủ mốc snapshot quan sát hợp lệ để vẽ biểu đồ xu hướng (cần tối thiểu 2 ngày snapshot).
+      </div>
+    );
+  }
+
+  const width = 640;
+  const height = 180;
+  const padX = 36;
+  const padY = 20;
+  const maxVal = Math.max(...numericPoints.map((p) => p.value), 1);
+  const coords = numericPoints.map((p, idx) => {
+    const x =
+      padX + (idx / Math.max(numericPoints.length - 1, 1)) * (width - padX * 2);
+    const y = height - padY - (p.value / maxVal) * (height - padY * 2);
+    return { ...p, x, y };
+  });
+  const pathD = coords
+    .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+    .join(" ");
+  const areaD = `${pathD} L ${coords[coords.length - 1].x.toFixed(1)} ${(height - padY).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(height - padY).toFixed(1)} Z`;
+
+  return (
+    <div className="w-full overflow-x-auto">
+      <svg viewBox={`0 0 ${width} ${height}`} className="h-48 w-full min-w-[420px]">
+        {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+          const y = height - padY - ratio * (height - padY * 2);
+          return (
+            <g key={ratio}>
+              <line x1={padX} y1={y} x2={width - padX} y2={y} stroke="#e4e4e7" strokeDasharray="2 3" />
+              <text x={padX - 6} y={y + 3} textAnchor="end" fontSize="9" fill="#71717a">
+                {formatNumeric(Math.round(maxVal * ratio))}
+              </text>
+            </g>
+          );
+        })}
+        <path d={areaD} fill="#f4f4f5" />
+        <path d={pathD} fill="none" stroke="#18181b" strokeWidth="2" strokeLinejoin="round" />
+        {coords.map((pt, idx) => (
+          <g key={`${pt.date}-${idx}`}>
+            <circle cx={pt.x} cy={pt.y} r="3.5" fill="#ffffff" stroke="#09090b" strokeWidth="1.75" />
+            {(idx === 0 || idx === coords.length - 1 || idx % Math.ceil(coords.length / 5) === 0) && (
+              <text x={pt.x} y={height - 4} textAnchor="middle" fontSize="9" fill="#71717a">
+                {pt.date}
+              </text>
+            )}
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
 function AdDetailContent() {
   const params = useParams<{ libraryId: string }>();
   const searchParams = useSearchParams();
@@ -76,13 +155,15 @@ function AdDetailContent() {
   const [relatedMode, setRelatedMode] = useState<"fanpage" | "domain" | "creative_group">("fanpage");
   const [relatedAds, setRelatedAds] = useState<LocalSearchAd[]>([]);
   const [historyWindow, setHistoryWindow] = useState<"5d" | "7d" | "14d" | "30d">("30d");
+  const [chartMetric, setChartMetric] = useState<"impressions" | "creatives">("impressions");
   const [selectedCreativeIdx, setSelectedCreativeIdx] = useState(0);
   const [playingVideo, setPlayingVideo] = useState(false);
-  const [analyticsOpen, setAnalyticsOpen] = useState(true);
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [dlMessage, setDlMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -218,35 +299,75 @@ function AdDetailContent() {
   const safePageUrl = safeExternalHref(ad.page_url);
   const safeLandingUrl = safeExternalHref(ad.landing_url);
   const metaHref = `https://www.facebook.com/ads/library/?id=${encodeURIComponent(ad.library_id)}`;
+  const initials = (ad.page_name || "AD").slice(0, 2).toUpperCase();
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Breadcrumb + Top Action Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link href="/" className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-950">
-          <ArrowLeft className="h-3.5 w-3.5" /> Quay lại tìm kiếm
-        </Link>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex items-center gap-2 text-xs text-zinc-500">
           <Link
-            href={`/campaigns?libraryId=${encodeURIComponent(ad.library_id)}&platform=${encodeURIComponent(ad.platform)}`}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800"
+            href="/"
+            className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-medium text-zinc-800 hover:bg-zinc-50"
           >
-            <Layers className="h-3.5 w-3.5" /> Xây dựng mẫu chiến dịch từ ADS này
+            <ArrowLeft className="h-3.5 w-3.5" /> Search Results
           </Link>
+          <span>/</span>
+          <span className="font-semibold text-zinc-950">Ad Detail</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void customerApi.saveFavorite({ platform: ad.platform, library_id: ad.library_id, advertisement_id: ad.advertisement_id ?? undefined })}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-900 hover:bg-zinc-50"
+            onClick={() =>
+              void customerApi
+                .saveFavorite({
+                  platform: ad.platform,
+                  library_id: ad.library_id,
+                  advertisement_id: ad.advertisement_id ?? undefined,
+                })
+                .then(() => setSavedNotice(true))
+            }
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium ${
+              savedNotice
+                ? "border-zinc-950 bg-zinc-950 text-white"
+                : "border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-50"
+            }`}
           >
-            <Bookmark className="h-3.5 w-3.5" /> Lưu quảng cáo
+            <Bookmark className="h-3.5 w-3.5" />
+            {savedNotice ? "Đã lưu yêu thích" : "Lưu quảng cáo"}
           </button>
+
+          {activeMedia && (
+            <button
+              type="button"
+              onClick={() =>
+                void triggerDownload(
+                  activeMedia.type === "video" ? "video" : "image",
+                  selectedCreativeIdx,
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-zinc-50"
+            >
+              <Download className="h-3.5 w-3.5" /> Tải Media
+            </button>
+          )}
+
+          <Link
+            href={`/campaigns?libraryId=${encodeURIComponent(ad.library_id)}&platform=${encodeURIComponent(ad.platform)}`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+          >
+            <Layers className="h-3.5 w-3.5" /> Tạo Campaign mẫu
+          </Link>
         </div>
       </div>
 
-      {/* Header & Creative Grid */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-5">
-          <div className="rounded-xl border border-zinc-200 bg-white p-4">
-            <div className="aspect-video overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 flex items-center justify-center">
+      {/* Main Two-Column Reference Architecture */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* Left Column: Creative Player + Thumbnail Strip + Technical Metadata Card */}
+        <div className="space-y-4 lg:col-span-4">
+          <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-3">
+            <div className="relative aspect-[4/3] overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 flex items-center justify-center">
               {activeMedia ? (
                 activeMedia.type === "video" && playingVideo && safeExternalHref(activeMedia.url) ? (
                   <video
@@ -267,9 +388,10 @@ function AdDetailContent() {
                     <button
                       type="button"
                       onClick={() => setPlayingVideo(true)}
-                      className="absolute flex items-center gap-1.5 rounded-full bg-zinc-950/90 px-4 py-2 text-xs font-medium text-white"
+                      className="absolute flex h-12 w-12 items-center justify-center rounded-full bg-zinc-950/85 text-white hover:bg-zinc-950"
+                      aria-label="Phát video"
                     >
-                      <Play className="h-3.5 w-3.5" /> Phát video
+                      <Play className="h-5 w-5 translate-x-0.5" />
                     </button>
                   </div>
                 ) : safeExternalHref(activeMedia.url) ? (
@@ -282,40 +404,53 @@ function AdDetailContent() {
                   <span className="text-xs text-zinc-400">Media URL không hợp lệ</span>
                 )
               ) : (
-                <span className="text-xs text-zinc-400">Không có media</span>
+                <span className="text-xs text-zinc-400">Không có media công khai</span>
               )}
+
+              <span className="absolute left-2.5 top-2.5 rounded-md bg-zinc-950/80 px-2 py-0.5 text-[10px] font-medium uppercase text-white">
+                {activeMedia?.type ?? "text"}
+              </span>
+              <span className="absolute right-2.5 top-2.5 rounded-full border border-zinc-200 bg-white/95 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-900">
+                {ad.status === "active" ? "Đang chạy (Active)" : ad.status}
+              </span>
             </div>
 
+            {/* Thumbnail selector strip */}
             {ad.media.length > 1 && (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {ad.media.map((m, idx) => (
-                  <button
-                    key={`${m.type}-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCreativeIdx(idx);
-                      setPlayingVideo(false);
-                    }}
-                    className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
-                      selectedCreativeIdx === idx
-                        ? "border-zinc-950 bg-zinc-950 text-white"
-                        : "border-zinc-200 bg-zinc-50 text-zinc-700"
-                    }`}
-                  >
-                    Creative #{idx + 1} ({m.type})
-                  </button>
-                ))}
+              <div className="grid grid-cols-4 gap-2">
+                {ad.media.slice(0, 8).map((m, idx) => {
+                  const thumb = safeExternalHref(m.thumbnail_url ?? m.url);
+                  return (
+                    <button
+                      key={`${m.type}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCreativeIdx(idx);
+                        setPlayingVideo(false);
+                      }}
+                      className={`aspect-square overflow-hidden rounded-md border-2 bg-zinc-100 ${
+                        selectedCreativeIdx === idx ? "border-zinc-950" : "border-zinc-200"
+                      }`}
+                    >
+                      {thumb ? (
+                        <img src={thumb} alt={`Creative ${idx + 1}`} className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="text-[10px] text-zinc-500">#{idx + 1}</span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
-            <div className="mt-4 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               {activeMedia?.type === "video" && (
                 <button
                   type="button"
                   onClick={() => void triggerDownload("video", selectedCreativeIdx)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-zinc-50"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900 hover:bg-zinc-50"
                 >
-                  <Download className="h-3.5 w-3.5" /> Tải video MP4
+                  <Download className="h-3.5 w-3.5" /> Tải video
                 </button>
               )}
               {activeMedia && (
@@ -327,300 +462,408 @@ function AdDetailContent() {
                       selectedCreativeIdx,
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-zinc-50"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900 hover:bg-zinc-50"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  {activeMedia.type === "video" ? "Tải thumbnail" : "Tải ảnh gốc"}
+                  {activeMedia.type === "video" ? "Tải thumbnail" : "Tải ảnh"}
                 </button>
               )}
             </div>
 
             {dlMessage && (
-              <div className="mt-2 rounded bg-zinc-100 px-2.5 py-1.5 text-[11px] text-zinc-800">
+              <div className="rounded-md bg-zinc-100 px-2.5 py-1.5 text-[11px] font-medium text-zinc-800">
                 {dlMessage}
               </div>
             )}
             {caps && caps.unavailable_reasons.length > 0 && (
-              <div className="mt-2 text-[11px] text-zinc-500">
-                Trạng thái tải: {caps.unavailable_reasons.join(", ")}
+              <div className="text-[11px] text-zinc-500">
+                Ghi chú tải: {caps.unavailable_reasons.join(", ")}
               </div>
             )}
           </div>
+
+          {/* Technical Information Card (Left Bottom, matching reference) */}
+          <div className="rounded-xl border border-zinc-200 bg-white p-4 space-y-3">
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-950">
+              <Info className="h-4 w-4 text-zinc-600" /> Thông tin quảng cáo
+            </h2>
+            <dl className="divide-y divide-zinc-100 text-xs">
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Ad Library ID</dt>
+                <dd className="flex items-center gap-1.5 font-mono font-medium text-zinc-950">
+                  <span>{ad.library_id}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(ad.library_id);
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1500);
+                    }}
+                    title="Sao chép Library ID"
+                    className="rounded p-0.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                  {copied && <span className="text-[10px] text-zinc-500">OK</span>}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-2 py-2">
+                <dt className="shrink-0 text-zinc-500">Vị trí hiển thị</dt>
+                <dd className="text-right">
+                  <PlatformBadgeList
+                    platforms={ad.platforms}
+                    messageDestinationApp={ad.message_destination_app}
+                  />
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Trạng thái</dt>
+                <dd className="font-medium text-zinc-950">{ad.status}</dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Quốc gia / Ngôn ngữ</dt>
+                <dd className="font-medium text-zinc-950">
+                  {ad.country_code ?? "Chưa rõ"} / {ad.language ?? "Chưa rõ"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Ngày bắt đầu</dt>
+                <dd className="tabular-nums font-medium text-zinc-950">{formatShortDate(ad.start_date)}</dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Ngày kết thúc</dt>
+                <dd className="tabular-nums font-medium text-zinc-950">
+                  {ad.end_date ? formatShortDate(ad.end_date) : "—"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Thời gian chạy</dt>
+                <dd className="tabular-nums font-medium text-zinc-950">
+                  {ad.running_days !== null && ad.running_days !== undefined
+                    ? `${ad.running_days} ngày`
+                    : "Chưa đủ dữ liệu"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Số bản sao quan sát</dt>
+                <dd className="tabular-nums font-medium text-zinc-950">
+                  {ad.duplicate_count !== null && ad.duplicate_count !== undefined
+                    ? ad.duplicate_count
+                    : "Chưa đủ dữ liệu"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Lần đầu phát hiện</dt>
+                <dd className="tabular-nums font-medium text-zinc-950">{formatShortDate(ad.first_seen_at)}</dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Lần quét gần nhất</dt>
+                <dd className="tabular-nums font-medium text-zinc-950">{formatShortDate(ad.last_seen_at)}</dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-zinc-500">Nguồn dữ liệu</dt>
+                <dd className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-800">
+                  {ad.provider}
+                </dd>
+              </div>
+            </dl>
+          </div>
         </div>
 
-        <div className="space-y-4 lg:col-span-7">
-          <div className="rounded-xl border border-zinc-200 bg-white p-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-2">
+        {/* Right Column: Fanpage + KPI Bento + SVG Line Chart + Related Ads */}
+        <div className="space-y-4 lg:col-span-8">
+          {/* Top Split Card: Fanpage Copy + KPI Bento */}
+          <div className="grid gap-4 rounded-xl border border-zinc-200 bg-white p-5 xl:grid-cols-12">
+            {/* Fanpage + Copy */}
+            <div className="space-y-3 xl:col-span-5 xl:border-r xl:border-zinc-100 xl:pr-4">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-zinc-200 bg-zinc-100">
-                  <Store className="h-5 w-5 text-zinc-700" />
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-zinc-100 text-xs font-bold text-zinc-900">
+                  {initials}
                 </div>
-                <div>
-                  <h1 className="text-base font-semibold text-zinc-950">
+                <div className="min-w-0">
+                  <h1 className="truncate text-base font-semibold text-zinc-950">
                     {ad.page_name || "Fanpage chưa rõ"}
                   </h1>
-                  <div className="flex items-center gap-2 text-xs text-zinc-500 font-mono">
-                    <span>Library ID: {ad.library_id}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(ad.library_id);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
-                      }}
-                      className="inline-flex items-center gap-1 rounded border border-zinc-200 px-1.5 py-0.5 text-[11px] text-zinc-700 hover:bg-zinc-50"
+                  <div className="truncate text-[11px] text-zinc-500">
+                    ID: {ad.page_id ?? "N/A"} {ad.category ? `• ${ad.category}` : ""}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap gap-2 text-[11px]">
+                    {safePageUrl && (
+                      <a
+                        href={safePageUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 font-medium text-zinc-900 hover:underline"
+                      >
+                        Xem Fanpage <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    <a
+                      href={metaHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-0.5 text-zinc-600 hover:text-zinc-950 hover:underline"
                     >
-                      <Copy className="h-3 w-3" /> {copied ? "Đã chép" : "Copy ID"}
-                    </button>
+                      Meta Ads Library <ExternalLink className="h-3 w-3" />
+                    </a>
                   </div>
                 </div>
               </div>
-              <span className="rounded-full border border-zinc-900 bg-zinc-900 px-2.5 py-0.5 text-xs font-medium text-white">
-                {ad.status}
-              </span>
-            </div>
 
-            <PlatformBadgeList
-              platforms={ad.platforms}
-              messageDestinationApp={ad.message_destination_app}
-            />
+              {ad.title && <h2 className="text-xs font-semibold text-zinc-900">{ad.title}</h2>}
+              <p className="whitespace-pre-line text-xs leading-relaxed text-zinc-700">
+                {ad.body || ad.description || "Không có nội dung bài quảng cáo."}
+              </p>
 
-            {ad.title && <h2 className="text-sm font-semibold text-zinc-900">{ad.title}</h2>}
-            <p className="whitespace-pre-line text-xs leading-relaxed text-zinc-700">
-              {ad.body || ad.description || "Không có nội dung văn bản."}
-            </p>
-
-            {/* Technical Metadata */}
-            <div className="grid grid-cols-2 gap-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs sm:grid-cols-3">
-              <div>
-                <div className="text-[11px] text-zinc-500">Bắt đầu chạy</div>
-                <div className="font-medium text-zinc-900">{formatShortDate(ad.start_date)}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-zinc-500">First detected</div>
-                <div className="font-medium text-zinc-900">{formatShortDate(ad.first_seen_at)}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-zinc-500">Last scanned</div>
-                <div className="font-medium text-zinc-900">{formatShortDate(ad.last_seen_at)}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-zinc-500">Quốc gia / Ngôn ngữ</div>
-                <div className="font-medium text-zinc-900">
-                  {ad.country_code ?? "Chưa rõ"} / {ad.language ?? "Chưa rõ"}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-zinc-500">Verified domains</div>
-                <div className="truncate font-medium text-zinc-900">
-                  {ad.verified_domains.length ? ad.verified_domains.join(", ") : "Chưa có domain xác minh"}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-zinc-500">CTA</div>
-                <div className="font-medium text-zinc-900">{ad.cta_text ?? "Không có CTA"}</div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {ad.cta_text && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-900 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-white">
+                    <Store className="h-3.5 w-3.5" /> {ad.cta_text}
+                  </span>
+                )}
+                {safeLandingUrl && (
+                  <a
+                    href={safeLandingUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex max-w-full items-center gap-1 truncate rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-medium text-zinc-800 hover:bg-zinc-100"
+                  >
+                    <span className="truncate">{safeLandingUrl}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                )}
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-3 text-xs">
-              <a
-                href={metaHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-zinc-900 hover:underline"
+            {/* KPI Bento Tiles (Strict real values or 'Chưa đủ dữ liệu') */}
+            <div className="space-y-2.5 xl:col-span-7">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="flex items-center gap-1 text-[11px] text-zinc-500">
+                    <TrendingUp className="h-3.5 w-3.5 text-zinc-700" /> Scaling Score
+                  </div>
+                  <div className="mt-1 text-lg font-bold text-zinc-950 tabular-nums">
+                    {ad.scaling_score !== null && ad.scaling_score !== undefined
+                      ? `${ad.scaling_score.toFixed(0)} / 100`
+                      : "N/A"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="flex items-center gap-1 text-[11px] text-zinc-500">
+                    <Zap className="h-3.5 w-3.5 text-zinc-700" /> Burst Index
+                  </div>
+                  <div className="mt-1 text-lg font-bold text-zinc-950 tabular-nums">
+                    {ad.burst_index !== null && ad.burst_index !== undefined
+                      ? `${ad.burst_index.toFixed(0)} / 100`
+                      : "N/A"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="flex items-center gap-1 text-[11px] text-zinc-500">
+                    <Activity className="h-3.5 w-3.5 text-zinc-700" /> Quality
+                  </div>
+                  <div className="mt-1 text-xs font-semibold text-zinc-950">
+                    {ad.analytics.data_quality}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-lg border border-zinc-200 bg-white p-3">
+                  <div className="flex items-center gap-1 text-[11px] text-zinc-500">
+                    <Wallet className="h-3.5 w-3.5" /> Chi tiêu ước tính (Spend)
+                  </div>
+                  <div className="mt-1 text-sm font-bold text-zinc-950 tabular-nums">
+                    {formatAnalyticsMetric(ad.analytics.estimated_metrics.estimated_total_spend)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-zinc-200 bg-white p-3">
+                  <div className="flex items-center gap-1 text-[11px] text-zinc-500">
+                    <Users className="h-3.5 w-3.5" /> Lượt tiếp cận (Reach)
+                  </div>
+                  <div className="mt-1 text-sm font-bold text-zinc-950 tabular-nums">
+                    {formatAnalyticsMetric(ad.analytics.estimated_metrics.estimated_reach)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
+                  <div className="flex items-center gap-1 text-[11px] text-zinc-500">
+                    <MousePointerClick className="h-3 w-3" /> CTR
+                  </div>
+                  <div className="mt-0.5 text-xs font-semibold text-zinc-950 tabular-nums">
+                    {formatAnalyticsMetric(ad.analytics.performance_metrics.estimated_ctr)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
+                  <div className="flex items-center gap-1 text-[11px] text-zinc-500">
+                    <MessageCircle className="h-3 w-3" /> Cost / Conv.
+                  </div>
+                  <div className="mt-0.5 text-xs font-semibold text-zinc-950 tabular-nums">
+                    {formatAnalyticsMetric(ad.analytics.cost_metrics.estimated_cost_per_conversation)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
+                  <div className="flex items-center gap-1 text-[11px] text-zinc-500">
+                    <Users className="h-3 w-3" /> Cost / Reach
+                  </div>
+                  <div className="mt-0.5 text-xs font-semibold text-zinc-950 tabular-nums">
+                    {formatAnalyticsMetric(ad.analytics.cost_metrics.estimated_cost_per_reach)}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setAnalyticsOpen((v) => !v)}
+                className="flex w-full items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-100"
               >
-                Mở Meta Ads Library <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-              {safePageUrl && (
-                <a
-                  href={safePageUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-zinc-900 hover:underline"
-                >
-                  Mở Fanpage <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              )}
-              {safeLandingUrl && (
-                <a
-                  href={safeLandingUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-zinc-900 hover:underline"
-                >
-                  Mở Landing URL <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              )}
+                <span>Xem đủ bảng 15 metric & phương pháp Low / Base / High</span>
+                {analyticsOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </button>
             </div>
           </div>
 
-          {/* Collapsible 15-metric Analytics */}
-          <div className="rounded-xl border border-zinc-200 bg-white p-5">
-            <button
-              type="button"
-              onClick={() => setAnalyticsOpen((o) => !o)}
-              className="flex w-full items-center justify-between text-left"
-            >
+          {analyticsOpen && (
+            <div className="rounded-xl border border-zinc-200 bg-white p-5 space-y-4">
               <div>
-                <h2 className="text-sm font-semibold text-zinc-950">
-                  Phân tích chi phí, hiệu suất & ngân sách mô phỏng (15 metrics — TASK 11.1)
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Volume & Spend
+                </div>
+                <MetricRow label="Chi tiêu ước tính (Total Spend)" metric={ad.analytics.estimated_metrics.estimated_total_spend} />
+                <MetricRow label="Chi tiêu / ngày (Daily Spend)" metric={ad.analytics.estimated_metrics.estimated_daily_spend} />
+                <MetricRow label="Impressions" metric={ad.analytics.estimated_metrics.estimated_impressions} />
+                <MetricRow label="Tiếp cận (Reach)" metric={ad.analytics.estimated_metrics.estimated_reach} />
+                <MetricRow label="Tần suất (Frequency)" metric={ad.analytics.estimated_metrics.estimated_frequency} />
+              </div>
+              <div>
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Unit Costs
+                </div>
+                <MetricRow label="CPM" metric={ad.analytics.cost_metrics.estimated_cpm} />
+                <MetricRow label="Cost per Reach" metric={ad.analytics.cost_metrics.estimated_cost_per_reach} />
+                <MetricRow label="Cost per 1.000 Reach" metric={ad.analytics.cost_metrics.estimated_cost_per_1000_reach} />
+                <MetricRow label="CPC" metric={ad.analytics.cost_metrics.estimated_cpc} />
+                <MetricRow label="Cost per Conversation" metric={ad.analytics.cost_metrics.estimated_cost_per_conversation} />
+              </div>
+              <div>
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Performance & Simulated Budget
+                </div>
+                <MetricRow label="CTR" metric={ad.analytics.performance_metrics.estimated_ctr} />
+                <MetricRow label="Clicks ước tính" metric={ad.analytics.performance_metrics.estimated_clicks} />
+                <MetricRow label="Conversations ước tính" metric={ad.analytics.performance_metrics.estimated_conversations} />
+                <MetricRow label="Conversation Rate" metric={ad.analytics.performance_metrics.estimated_conversation_rate} />
+                <MetricRow label="Projected Budget (Simulated)" metric={ad.analytics.budget_projection.projected_budget} />
+              </div>
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-[11px] text-zinc-600 space-y-1">
+                {ad.analytics.limitations.map((lim, i) => (
+                  <div key={i}>• {lim}</div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Growth History Chart Card */}
+          <section className="rounded-xl border border-zinc-200 bg-white p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-950">
+                  <Activity className="h-4 w-4" /> Lịch sử & Hiệu suất quảng cáo
                 </h2>
                 <p className="text-[11px] text-zinc-500">
-                  Chất lượng dữ liệu: {ad.analytics.data_quality} • Low / Base / High
+                  Dữ liệu snapshot thực tế kể từ ngày phát hiện đầu tiên; không nội suy lịch sử trước ngày quét.
                 </p>
               </div>
-              {analyticsOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-            </button>
-
-            {analyticsOpen && (
-              <div className="mt-4 space-y-4">
-                <div>
-                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                    Volume & Spend
-                  </div>
-                  <MetricRow label="Chi tiêu ước tính (Total Spend)" metric={ad.analytics.estimated_metrics.estimated_total_spend} />
-                  <MetricRow label="Chi tiêu / ngày (Daily Spend)" metric={ad.analytics.estimated_metrics.estimated_daily_spend} />
-                  <MetricRow label="Impressions" metric={ad.analytics.estimated_metrics.estimated_impressions} />
-                  <MetricRow label="Tiếp cận (Reach)" metric={ad.analytics.estimated_metrics.estimated_reach} />
-                  <MetricRow label="Tần suất (Frequency)" metric={ad.analytics.estimated_metrics.estimated_frequency} />
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-md border border-zinc-200 bg-zinc-50 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setChartMetric("impressions")}
+                    className={`rounded px-2.5 py-1 font-medium ${
+                      chartMetric === "impressions" ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600"
+                    }`}
+                  >
+                    Impressions
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartMetric("creatives")}
+                    className={`rounded px-2.5 py-1 font-medium ${
+                      chartMetric === "creatives" ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600"
+                    }`}
+                  >
+                    Số creative
+                  </button>
                 </div>
-
-                <div>
-                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                    Unit Costs
-                  </div>
-                  <MetricRow label="CPM" metric={ad.analytics.cost_metrics.estimated_cpm} />
-                  <MetricRow label="Cost per Reach" metric={ad.analytics.cost_metrics.estimated_cost_per_reach} />
-                  <MetricRow label="Cost per 1.000 Reach" metric={ad.analytics.cost_metrics.estimated_cost_per_1000_reach} />
-                  <MetricRow label="CPC" metric={ad.analytics.cost_metrics.estimated_cpc} />
-                  <MetricRow label="Cost per Conversation" metric={ad.analytics.cost_metrics.estimated_cost_per_conversation} />
-                </div>
-
-                <div>
-                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                    Performance & Signals
-                  </div>
-                  <MetricRow label="CTR" metric={ad.analytics.performance_metrics.estimated_ctr} />
-                  <MetricRow label="Clicks ước tính" metric={ad.analytics.performance_metrics.estimated_clicks} />
-                  <MetricRow label="Conversations ước tính" metric={ad.analytics.performance_metrics.estimated_conversations} />
-                  <MetricRow label="Conversation Rate" metric={ad.analytics.performance_metrics.estimated_conversation_rate} />
-                  <MetricRow label="Projected Budget (Simulated)" metric={ad.analytics.budget_projection.projected_budget} />
-                  <MetricRow label="Burst Index" metric={ad.analytics.burst_index} />
-                  <MetricRow label="Scaling Score" metric={ad.analytics.scaling_score} />
-                </div>
-
-                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-[11px] text-zinc-600 space-y-1">
-                  {ad.analytics.limitations.map((lim, i) => (
-                    <div key={i}>• {lim}</div>
+                <div className="flex gap-1">
+                  {(["5d", "7d", "14d", "30d"] as const).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setHistoryWindow(w)}
+                      className={`rounded border px-2 py-1 text-[11px] font-medium ${
+                        historyWindow === w
+                          ? "border-zinc-950 bg-zinc-950 text-white"
+                          : "border-zinc-200 bg-white text-zinc-700"
+                      }`}
+                    >
+                      {w}
+                    </button>
                   ))}
                 </div>
               </div>
+            </div>
+
+            <SnapshotTrendChart
+              points={history?.points ?? []}
+              metricMode={chartMetric}
+            />
+          </section>
+
+          {/* Related Ads Strip */}
+          <section className="rounded-xl border border-zinc-200 bg-white p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-zinc-950">Quảng cáo liên quan</h2>
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    { id: "fanpage", label: "Cùng Fanpage" },
+                    { id: "domain", label: "Cùng Domain" },
+                    { id: "creative_group", label: "Bản sao tương tự" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRelatedMode(opt.id)}
+                    className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                      relatedMode === opt.id
+                        ? "border-zinc-950 bg-zinc-950 text-white"
+                        : "border-zinc-200 bg-white text-zinc-700"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {relatedAds.length > 0 ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {relatedAds.slice(0, 4).map((rel) => (
+                  <AdCard key={`${rel.platform}:${rel.library_id}`} ad={rel} />
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-4 text-xs text-zinc-500">
+                Chưa ghi nhận quảng cáo liên quan trong kho nội bộ theo tiêu chí đã chọn.
+              </div>
             )}
-          </div>
+          </section>
         </div>
       </div>
-
-      {/* Growth History Timeline */}
-      <section className="rounded-xl border border-zinc-200 bg-white p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-950">
-              <Activity className="h-4 w-4" /> Lịch sử tăng trưởng quan sát (TASK 09)
-            </h2>
-            <p className="text-xs text-zinc-500">
-              Chỉ hiển thị các mốc đã được snapshot từ ngày đầu quan sát; không suy diễn lịch sử trước ngày quét.
-            </p>
-          </div>
-          <div className="flex gap-1">
-            {(["5d", "7d", "14d", "30d"] as const).map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() => setHistoryWindow(w)}
-                className={`rounded border px-2.5 py-1 text-xs font-medium ${
-                  historyWindow === w
-                    ? "border-zinc-950 bg-zinc-950 text-white"
-                    : "border-zinc-200 bg-white text-zinc-700"
-                }`}
-              >
-                {w}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {history && history.points.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-zinc-200 text-zinc-500">
-                  <th className="py-2 pr-4 font-medium">Ngày snapshot</th>
-                  <th className="py-2 pr-4 font-medium">Trạng thái</th>
-                  <th className="py-2 pr-4 font-medium">Impressions nguồn</th>
-                  <th className="py-2 pr-4 font-medium">Số creative quan sát</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.points.map((pt) => (
-                  <tr key={pt.snapshot_date} className="border-b border-zinc-100">
-                    <td className="py-2 pr-4 tabular-nums">{formatShortDate(pt.snapshot_date)}</td>
-                    <td className="py-2 pr-4">{pt.status}</td>
-                    <td className="py-2 pr-4 tabular-nums">
-                      {pt.impressions_min ?? "N/A"} – {pt.impressions_max ?? "N/A"}
-                    </td>
-                    <td className="py-2 pr-4 tabular-nums">{pt.creative_count ?? "N/A"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-4 text-xs text-zinc-500">
-            Chưa đủ lịch sử snapshot trong cửa sổ {historyWindow}.
-          </div>
-        )}
-      </section>
-
-      {/* Related Ads */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-zinc-950">Quảng cáo liên quan trong kho nội bộ</h2>
-          <div className="flex gap-1.5">
-            {(
-              [
-                { id: "fanpage", label: "Cùng Fanpage" },
-                { id: "domain", label: "Cùng Domain" },
-                { id: "creative_group", label: "Creative tương đồng" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setRelatedMode(opt.id)}
-                className={`rounded-md border px-3 py-1 text-xs font-medium ${
-                  relatedMode === opt.id
-                    ? "border-zinc-950 bg-zinc-950 text-white"
-                    : "border-zinc-200 bg-white text-zinc-700"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {relatedAds.length > 0 ? (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {relatedAds.map((rel) => (
-              <AdCard key={`${rel.platform}:${rel.library_id}`} ad={rel} />
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-xl border border-zinc-200 bg-white p-6 text-xs text-zinc-500">
-            Chưa ghi nhận quảng cáo liên quan theo tiêu chí đã chọn trong kho local.
-          </div>
-        )}
-      </section>
     </div>
   );
 }

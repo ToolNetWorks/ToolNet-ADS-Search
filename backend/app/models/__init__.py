@@ -1,5 +1,10 @@
 """ADS Search persistence models; imported explicitly by migrations, not the API."""
 
+from backend.app.models.admin import (
+    AdminAuditLogRow,
+    AdminPolicyConfigRow,
+    BenchmarkRecordRow,
+)
 from backend.app.models.advertisement import Advertisement
 from backend.app.models.advertisement_source import AdvertisementSource
 from backend.app.models.creative import Creative
@@ -48,6 +53,8 @@ __all__ = [
     "SCORING_ALGORITHM_VERSION",
     "SCORING_CONFIG_VERSION",
     "AdTrackingSnapshot",
+    "AdminAuditLogRow",
+    "AdminPolicyConfigRow",
     "Advertisement",
     "AdvertisementAnalytics",
     "AdvertisementMetricEstimate",
@@ -57,6 +64,7 @@ __all__ = [
     "AdvertisementScore",
     "AdvertisementSource",
     "ApiRateLimitBucket",
+    "BenchmarkRecordRow",
     "CampaignDraftRow",
     "CollectorJob",
     "Creative",

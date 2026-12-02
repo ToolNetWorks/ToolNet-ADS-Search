@@ -90,12 +90,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
           {searchUsage && (
-            <div className="mt-2 flex items-center justify-between text-xs text-zinc-600 tabular-nums">
-              <span>Lượt tìm hôm nay</span>
-              <span className="font-medium text-zinc-900">
-                {searchUsage.used_today} /{" "}
-                {searchUsage.daily_limit === null ? "Fair-use" : searchUsage.daily_limit}
-              </span>
+            <div className="mt-2 space-y-1.5 text-xs text-zinc-600 tabular-nums">
+              <div className="flex items-center justify-between">
+                <span>Quota hôm nay</span>
+                <span className="font-medium text-zinc-900">
+                  {searchUsage.used_today} /{" "}
+                  {searchUsage.daily_limit === null ? "Fair-use" : searchUsage.daily_limit}
+                </span>
+              </div>
+              {searchUsage.daily_limit !== null && searchUsage.daily_limit > 0 && (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
+                  <div
+                    className="h-full bg-zinc-950"
+                    style={{
+                      width: `${Math.min(100, Math.round((searchUsage.used_today / searchUsage.daily_limit) * 100))}%`,
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
           <Link

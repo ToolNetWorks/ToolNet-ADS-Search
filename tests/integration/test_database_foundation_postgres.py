@@ -45,7 +45,7 @@ _REAL_CONNECT = socket.socket.connect
 _REAL_CONNECT_EX = socket.socket.connect_ex
 _REAL_CREATE_CONNECTION = socket.create_connection
 _REAL_GETADDRINFO = socket.getaddrinfo
-EXPECTED_REVISION = "661b47270aac"
+EXPECTED_REVISION = "c72a1fb32644"
 
 
 def _validate_local_test_url() -> str:
@@ -199,6 +199,9 @@ async def test_postgres_migration_is_applied_and_versions_are_consistent(pg_engi
             "media_download_ledger_events",
             "payment_transactions",
             "payment_webhook_events",
+            "benchmark_records",
+            "admin_policy_settings",
+            "admin_audit_logs",
         } <= tables
         product_columns = await connection.run_sync(
             lambda sync: {

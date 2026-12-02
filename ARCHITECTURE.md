@@ -1,15 +1,15 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith. TASK 04.1/04.2 (offline), TASK 04.3 Facebook/Instagram integration framework (offline HTTP mock, Facebook single-video MP4 endpoint missing on upstream OpenAPI v4.0.0; Instagram `/reel/details` `200` schema `{}` unverified; TikTok pending), TASK 04.4 Ultra-Lightweight ADS Media Downloader (`DIRECT_CDN_DOWNLOAD` / `HTTP_302_REDIRECT` offline, zero VPS media proxying), TASK 06.1/06.A/06.2/06.3/06.4, TASK 07, TASK 08, TASK 09, TASK 10, TASK 11/11.1, TASK 12, TASK 13 (offline), TASK 14 (offline), and TASK 15 (offline) are complete within their documented database/offline scopes. TASK 12 is **DONE — Neon schema verified** at Alembic `9e61a1f84c20` (report: `docs/TASK_12_WINNING_PRODUCT_DISCOVERY.md`). TASK 13 (report: `docs/TASK_13_CAMPAIGN_BUILDER.md`) and TASK 14 (report: `docs/TASK_14_SEARCH_HISTORY_FAVORITES.md`) are **DONE OFFLINE** and now backed by PostgreSQL persistent tables in TASK 15 (`campaign_drafts`, `search_history`, `favorite_collections`, `favorite_advertisements`, `favorite_collection_items`). TASK 15 (User Management, Auth, Persistence & API v1 routes) is **DONE OFFLINE** at local Alembic head `4f799bf2c318` (Neon sync batched with TASK 16; report: `docs/TASK_15_USER_MANAGEMENT_AND_API.md`). **TASK 16 NEXT; TASK 04 remains IN PROGRESS; progress 14/19.** Live collection and source-storage permissions remain unverified; this document distinguishes implemented scope from future expansion.
+Status: modular monolith. TASK 04.1/04.2 (offline), TASK 04.3 Facebook/Instagram integration framework (offline HTTP mock, Facebook single-video MP4 endpoint missing on upstream OpenAPI v4.0.0; Instagram `/reel/details` `200` schema `{}` unverified; TikTok pending), TASK 04.4 Ultra-Lightweight ADS Media Downloader (`DIRECT_CDN_DOWNLOAD` / `HTTP_302_REDIRECT` offline, zero VPS media proxying), TASK 06.1/06.A/06.2/06.3/06.4, TASK 07, TASK 08, TASK 09, TASK 10, TASK 11/11.1, TASK 12, TASK 13 (offline), TASK 14 (offline), TASK 15 (Neon verified), TASK 16 (Neon verified), TASK 17 (Customer Dashboard `frontend/` DONE OFFLINE), and TASK 18 (Admin Dashboard `admin/` + Benchmark Database & Audit Governance **DONE — Neon schema verified** at Alembic `c72a1fb32644`, `40/40` ORM tables verified empty) are complete within their documented database/offline scopes. **TASK 19 NEXT; TASK 04 remains IN PROGRESS; progress 17/19.** Live collection, live provider/AI execution, source-storage permissions, and production deployment remain disabled/unverified; this document distinguishes implemented scope from future expansion.
 
-TASK 11.1 (Advanced ADS Cost & Performance Intelligence) is **DONE — Neon schema verified** at `d4ca08fcb15b`. Finalize applied `3488a1c99641 → d4ca08fcb15b` through the verified direct endpoint; pooled read-only acceptance passed with all 20 application tables empty. TASK 12/13/17/18 responsibilities are documented in their respective roadmap sections. Current status: TASK 12 DONE, TASK 13–15 DONE OFFLINE, TASK 16 NEXT, TASK 04 IN PROGRESS, progress 14/19. See `docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md`.
+TASK 11.1 (Advanced ADS Cost & Performance Intelligence) is **DONE — Neon schema verified** at `d4ca08fcb15b`; TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), TASK 16 (`661b47270aac`), and TASK 18 (`c72a1fb32644`) built cleanly on top of that Alembic chain with `alembic check` clean and all 40 Neon application tables empty. Current status: TASK 18 DONE — Neon schema verified (`docs/TASK_18_ADMIN_DASHBOARD.md`), TASK 19 NEXT, TASK 04 IN PROGRESS, progress 17/19.
 
 ## Overall architecture
 
 The backend is one Python modular monolith, not a set of services. Domain packages have explicit responsibilities, use injected collaborators, and are composed by `backend/app/main.py`. External ADS traffic goes through the ToolNet ADS API Gateway. The frontend and admin system are separate future clients; they do not own backend business rules or database access.
 
-Current implementation covers offline-capable domain services, repositories, bounded worker runners, and versioned `/api/v1` FastAPI routers with JWT/session authentication (54 OpenAPI paths). Background scheduler/daemon loops, subscription/payment workflows (TASK 16), frontend/admin UIs (TASK 17–18), and deployment manifests (TASK 19) remain pending. The ASGI app factory starts without connecting to PostgreSQL, AI, or any external API and without launching workers.
+Current implementation covers offline-capable domain services, repositories, bounded worker runners, versioned `/api/v1` FastAPI routers with JWT/session authentication, subscription/usage metering, SePay webhook processing, and admin governance (`79` OpenAPI paths), plus two independent Next.js App Router clients (`frontend/` for customers and `admin/` for operations). Background scheduler/daemon loops, security middleware/Docker/CI templates (TASK 19), and live deployment remain pending. The ASGI app factory starts without connecting to PostgreSQL, AI, or any external API and without launching workers.
 
 ## Unified Multi-Platform ADS Search contract
 
@@ -165,7 +165,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
     └── unit/                            # domain/provider/config/startup tests
 ```
 
-`frontend/`, `admin/`, `scripts/`, `infra/` and `.github/workflows/` have no committed implementation files at this point. In particular, no production/deployment configuration is implied by local empty workspace directories. There is no committed top-level `tests/contract/`; contract tests should be added when there are actual provider/API contracts to verify independently of unit mocks.
+`scripts/`, `infra/` and `.github/workflows/` have no committed implementation files yet (planned in TASK 19). `frontend/` (TASK 17) and `admin/` (TASK 18) are committed independent Next.js clients that communicate exclusively over HTTP with `/api/v1` and never access PostgreSQL directly. There is no committed top-level `tests/contract/`; contract tests should be added when there are actual provider/API contracts to verify independently of unit mocks.
 
 ## Target expansion tree (planned, not pre-created)
 
@@ -202,12 +202,13 @@ backend/app/
 │   ├── history_favorites/              # existing (TASK 14 offline — schema 9e61a1f84c20 reused)
 │   ├── auth/                           # existing (TASK 15 — Neon schema verified 4f799bf2c318)
 │   ├── subscriptions/                  # existing (TASK 16 — Neon schema verified 661b47270aac; includes SePay payments)
+│   └── admin/                          # existing (TASK 18 — Neon schema verified c72a1fb32644; benchmarks, policies, audit)
 ├── workers/                            # existing bounded runners (TASK 06.4; no daemons)
-├── middleware/                         # planned HTTP concerns
+├── middleware/                         # planned HTTP concerns (TASK 19)
 └── utils/                              # existing; only genuinely shared helpers
 
 frontend/                               # existing independent Next.js customer UI (TASK 17 DONE OFFLINE)
-admin/                                  # independent operations UI (planned)
+admin/                                  # existing independent Next.js admin console (TASK 18 DONE — Neon schema verified)
 scripts/{dev,database,maintenance,deployment}/  # planned as needed
 infra/{docker,render,vercel}/           # planned only for real deployments
 .github/workflows/                      # planned when CI is introduced

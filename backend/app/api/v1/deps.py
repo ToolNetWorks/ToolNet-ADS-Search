@@ -23,6 +23,7 @@ from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.schemas.campaign import CampaignEntitlementSpec
 from backend.app.schemas.history_favorites import UserActivityEntitlementSpec
 from backend.app.schemas.media_download import MediaDownloadEntitlementSpec
+from backend.app.services.admin import AdminService
 from backend.app.services.analytics.domain import DomainAnalyzerService
 from backend.app.services.analytics.estimation import BenchmarkRegistry
 from backend.app.services.analytics.fanpage import FanpageAnalyzerService
@@ -316,6 +317,17 @@ def get_video_pipeline_service(
 
 def get_product_matching_service() -> ProductMatchingService:
     return ProductMatchingService()
+
+
+def get_admin_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+) -> AdminService:
+    return AdminService(
+        settings=settings,
+        policy_registry=policies,
+        session_factory=session_transaction,
+    )
 
 
 async def load_authorized_stored_ad(

@@ -1,6 +1,12 @@
 """Small, session-scoped data access objects; repositories never commit."""
 
 from backend.app.repositories.ad_search import AdSearchRepository
+from backend.app.repositories.admin import (
+    AdminAuditRepository,
+    AdminBenchmarkRepository,
+    AdminOperationsRepository,
+    AdminPolicyRepository,
+)
 from backend.app.repositories.advertisements import AdvertisementRepository
 from backend.app.repositories.base import BaseRepository
 from backend.app.repositories.campaign import (
@@ -46,6 +52,10 @@ from backend.app.repositories.users import (
 
 __all__ = [
     "AdSearchRepository",
+    "AdminAuditRepository",
+    "AdminBenchmarkRepository",
+    "AdminOperationsRepository",
+    "AdminPolicyRepository",
     "AdvertisementObservationRepository",
     "AdvertisementRepository",
     "AdvertisementSourceRepository",

@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from backend.app.api.v1.routers.admin import router as admin_router
 from backend.app.api.v1.routers.analytics import router as analytics_router
 from backend.app.api.v1.routers.auth import router as auth_router
 from backend.app.api.v1.routers.campaigns import router as campaigns_router
@@ -31,5 +32,6 @@ api_v1_router.include_router(history_router)
 api_v1_router.include_router(favorites_router)
 api_v1_router.include_router(campaigns_router)
 api_v1_router.include_router(media_downloads_router)
+api_v1_router.include_router(admin_router)
 
 __all__ = ["api_v1_router"]
