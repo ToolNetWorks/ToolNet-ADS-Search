@@ -1,8 +1,9 @@
 # TASK 07 — ADS Duplicate Detection & Creative Clustering
 
 Updated: 2026-12-02 (UTC+7)<br>
-Status: **DONE OFFLINE** (within TASK 07 scope) | **NEON MIGRATION PENDING** (Alembic revision `6b3b8659c3af` chained after `baf8c366387c`, tested on local PostgreSQL 17 only; Neon not touched).<br>
-Task Progression: TASK 01–03 **DONE**, TASK 04 **IN PROGRESS**, TASK 05 **DONE OFFLINE**, TASK 06 **DONE** (Neon verified `baf8c366387c`), TASK 07 **DONE OFFLINE**, **TASK 08 NEXT**, roadmap progress **6/19**.
+Baseline: Commit `f156f1c` | `769 passed, 0 skipped` (PostgreSQL 17 local)<br>
+Status: **DONE — Neon schema verified** (Alembic revision `6b3b8659c3af` đã đồng bộ trên Neon `toolnet-ads-search`, chained sau `baf8c366387c`).<br>
+Task Progression: TASK 01–03 **DONE**, TASK 04 **IN PROGRESS**, TASK 05 **DONE OFFLINE**, TASK 06 **DONE** (Neon verified `baf8c366387c`), TASK 07 **DONE — Neon schema verified** (`6b3b8659c3af`), **TASK 08 NEXT**, roadmap progress **6/19**.
 
 ---
 
@@ -40,11 +41,21 @@ Triển khai phát hiện trùng lặp quảng cáo và phân nhóm creative tro
 
 ---
 
-## 3. Database Migration (`6b3b8659c3af`)
+## 3. Database Migration (`6b3b8659c3af`) & Nghiệm thu Neon
 
 - File: `migrations/versions/6b3b8659c3af_add_creative_duplicate_groups_phash_.py` (`down_revision = 'baf8c366387c'`).
 - Đã kiểm chứng chu kỳ đầy đủ trên PostgreSQL 17 local (`toolnet_ads_search_test`): `alembic upgrade head` → `alembic check` → `alembic downgrade baf8c366387c` → `alembic upgrade head` → `alembic check` (`No new upgrade operations detected.`, head `6b3b8659c3af`).
-- **Neon chưa chạy revision `6b3b8659c3af`** (`NEON MIGRATION PENDING`).
+- **Đồng bộ & Xác minh Neon (`toolnet-ads-search`, PostgreSQL `17.12`)**:
+  - Xác minh trước migration: cả `SEARCH_DATABASE_URL` (pooled `-pooler`) và `SEARCH_DIRECT_DATABASE_URL` (direct) trỏ đúng Neon database **`toolnet-ads-search`**, `schema = public`, `transaction_read_only = off`, `alembic_version = baf8c366387c`, 9 bảng ứng dụng có `0` bản ghi.
+  - Thực thi qua direct endpoint: `alembic current` (`baf8c366387c`) → `alembic heads` (`6b3b8659c3af (head)`) → `alembic upgrade head` (`baf8c366387c -> 6b3b8659c3af`) → `alembic current` (**`6b3b8659c3af (head)`**) → `alembic check` (**`No new upgrade operations detected.`**).
+  - Xác minh catalog qua pooled endpoint (`SEARCH_DATABASE_URL`):
+    - Hai bảng mới `creative_groups` (22 cột) và `creative_group_members` (13 cột) tồn tại hợp lệ.
+    - `creatives.phash_bands` (`ARRAY` / `_int4`), `advertisements.duplicate_evidence_status` (`varchar`), `advertisements.duplicate_checked_at` (`timestamptz`) đầy đủ.
+    - GIN index `ix_creatives_phash_bands` (`USING gin (phash_bands) WHERE (phash_bands IS NOT NULL)`), index `ix_creatives_phash_algo_media_type` (`btree` trên `(perceptual_hash_algorithm, media_type) WHERE (perceptual_hash IS NOT NULL)`), và `ix_advertisements_duplicate_status` có mặt và hợp lệ; tổng **65 valid indexes** (`indisvalid = True`, `indisready = True`) và **108 validated constraints** (`11` PK, `12` FK, `13` UNIQUE, `72` CHECK, `convalidated = True`).
+  - **Smoke test chỉ đọc qua pooled URL** (không insert dữ liệu giả, 0 AI/Gateway calls, thử nghiệm cả `SourcePolicyRegistry` rỗng mặc định và policy read-only trong bộ nhớ):
+    - `DuplicateDetectionService`: `list_groups(...)` trả `items=[]`, `returned_count=0`, `has_more=False`, `next_cursor=None`; `analyze_advertisement_batch(...)` trên DB rỗng trả `analyzed_ad_count=0`, `groups_persisted=0`; `get_group(...)` trả `DuplicateGroupNotFoundError`.
+    - `LocalSearchService` (`local_only`): filter `duplicate_count_min`/`max`, `similar_creative_count_min`, `creative_group_id` và sort `duplicate_count`/`similar_creative_count` (`asc` & `desc`) đều trả `items=[]`, `returned_count=0`, `has_more=False`, `data_source="local"`, `upstream_attempted=False`, `gateway_requests_made=0`.
+    - Sau smoke test, toàn bộ 11 bảng ứng dụng trên Neon giữ nguyên **`0` bản ghi** và toàn bộ 6 cờ live/collector/sync/cleanup giữ nguyên **`false`**.
 
 ---
 
@@ -69,7 +80,14 @@ Triển khai phát hiện trùng lặp quảng cáo và phân nhóm creative tro
 
 ## 5. Giới hạn còn lại
 
-- Revision `6b3b8659c3af` mới xác minh trên PostgreSQL 17 local (**chưa áp dụng trên Neon**).
-- Chưa có dữ liệu live từ provider hoặc hiệu chuẩn ngưỡng heuristic (`dhash_max_distance=6`, `content_similarity_threshold=75.0`) trên tập quảng cáo production thật.
+- Chưa có dữ liệu quảng cáo live từ provider hoặc hiệu chuẩn ngưỡng heuristic (`dhash_max_distance=6`, `content_similarity_threshold=75.0`) trên tập quảng cáo production thật.
 - Do bảng `advertisements` chưa có provenance theo từng cột, khi quảng cáo đa nguồn có nguồn hết hạn/thu hồi, cơ chế fail-closed vẫn ẩn toàn bộ quảng cáo khỏi Local Search và nhóm duplicate hiển thị.
-- Các worker nền tự động và API HTTP routes công khai vẫn chưa bật (`false` mặc định).
+- Các cờ kích hoạt live/collector/sync/cleanup giữ nguyên `false` mặc định; chưa bật worker daemon, cron hoặc API HTTP routes công khai.
+
+---
+
+## 6. Ghi nhận riêng: AI Vision Smoke Test (do người dùng thực hiện)
+
+- Endpoint: `https://api.toolnet.tech/v1` | Combo: `toolnet-ads-search` | Model: `nemotron-3.5-super-vl-free`
+- Kết quả: `HTTP 200`, multi-image `3/3 PASS`, `JSON PASS`, latency `32.5s` (không lưu API Key).
+- Giới hạn: chưa nghiệm thu nhận diện sản phẩm thật và failover (không làm thay đổi trạng thái TASK 03 `DONE offline` hay TASK 04 `IN PROGRESS`).
