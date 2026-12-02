@@ -47,6 +47,7 @@ from backend.app.services.admin.schemas import (
     BenchmarkRevokeRequest,
     BenchmarkSummary,
     BenchmarkUpdateRequest,
+    SharedWarehouseStats,
 )
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.analytics.estimation.schemas import (
@@ -186,6 +187,12 @@ def _policy_to_summary(row: AdminPolicyConfigRow) -> AdminPolicyConfigSummary:
         history_retention_days=row.history_retention_days,
         retention_batch_size=row.retention_batch_size,
         allow_live_refresh_for_paid_tiers=row.allow_live_refresh_for_paid_tiers,
+        discovery_feed_page_size=int(getattr(row, "discovery_feed_page_size", 20) or 20),
+        discovery_prioritize_active=bool(getattr(row, "discovery_prioritize_active", True)),
+        discovery_prioritize_media=bool(getattr(row, "discovery_prioritize_media", True)),
+        discovery_prioritize_recent=bool(getattr(row, "discovery_prioritize_recent", True)),
+        discovery_prioritize_scored=bool(getattr(row, "discovery_prioritize_scored", True)),
+        discovery_diversity_enabled=bool(getattr(row, "discovery_diversity_enabled", True)),
         effective_from=row.effective_from,
         notes=row.notes,
         updated_at=row.updated_at,
@@ -287,6 +294,8 @@ class AdminService:
                 day_utc=now.date()
             )
         media_stats = await self._media_ledger.get_usage_stats()
+        wh_raw = summary.get("shared_warehouse") or {}
+        shared_warehouse = SharedWarehouseStats(**wh_raw)
         return AdminOverviewStats(
             generated_at=now,
             total_users=summary["total_users"],
@@ -297,6 +306,7 @@ class AdminService:
             upstream_requests_today=summary["upstream_requests_today"],
             ai_requests_today=summary["ai_requests_today"],
             media_download_stats=media_stats,
+            shared_warehouse=shared_warehouse,
         )
 
     async def list_users(
@@ -694,6 +704,12 @@ class AdminService:
             history_retention_days=90,
             retention_batch_size=self.settings.ads_retention_batch_size,
             allow_live_refresh_for_paid_tiers=False,
+            discovery_feed_page_size=20,
+            discovery_prioritize_active=True,
+            discovery_prioritize_media=True,
+            discovery_prioritize_recent=True,
+            discovery_prioritize_scored=True,
+            discovery_diversity_enabled=True,
             effective_from=now,
             notes="Derived from active application defaults (not yet customized in DB).",
             updated_at=now,

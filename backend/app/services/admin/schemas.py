@@ -173,6 +173,12 @@ class AdminPolicyConfigRequest(BaseModel):
     history_retention_days: int = Field(default=90, ge=1, le=3650)
     retention_batch_size: int = Field(default=200, ge=1, le=500)
     allow_live_refresh_for_paid_tiers: bool = False
+    discovery_feed_page_size: int = Field(default=20, ge=5, le=50)
+    discovery_prioritize_active: bool = True
+    discovery_prioritize_media: bool = True
+    discovery_prioritize_recent: bool = True
+    discovery_prioritize_scored: bool = True
+    discovery_diversity_enabled: bool = True
     effective_from: AwareDatetime | None = None
     notes: str | None = Field(default=None, max_length=500)
 
@@ -188,6 +194,12 @@ class AdminPolicyConfigSummary(BaseModel):
     history_retention_days: int
     retention_batch_size: int
     allow_live_refresh_for_paid_tiers: bool
+    discovery_feed_page_size: int = 20
+    discovery_prioritize_active: bool = True
+    discovery_prioritize_media: bool = True
+    discovery_prioritize_recent: bool = True
+    discovery_prioritize_scored: bool = True
+    discovery_diversity_enabled: bool = True
     effective_from: AwareDatetime
     notes: str | None = None
     updated_at: AwareDatetime
@@ -286,6 +298,23 @@ class AdminAuditLogEntry(BaseModel):
     created_at: AwareDatetime
 
 
+class SharedWarehouseStats(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    total_unique_ads: int = Field(default=0, ge=0)
+    total_fanpages_collected: int = Field(default=0, ge=0)
+    new_ads_today: int = Field(default=0, ge=0)
+    active_ads_count: int = Field(default=0, ge=0)
+    ads_with_image_count: int = Field(default=0, ge=0)
+    ads_with_video_count: int = Field(default=0, ge=0)
+    discovery_feed_serves_today: int = Field(default=0, ge=0)
+    discovery_feed_serves_total: int = Field(default=0, ge=0)
+    local_cache_requests_today: int = Field(default=0, ge=0)
+    local_cache_requests_total: int = Field(default=0, ge=0)
+    gateway_requests_today: int = Field(default=0, ge=0)
+    gateway_requests_total: int = Field(default=0, ge=0)
+
+
 class AdminOverviewStats(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -298,6 +327,9 @@ class AdminOverviewStats(BaseModel):
     upstream_requests_today: int = Field(ge=0)
     ai_requests_today: int = Field(ge=0)
     media_download_stats: MediaDownloadUsageStats
+    shared_warehouse: SharedWarehouseStats = Field(
+        default_factory=SharedWarehouseStats
+    )
     quota_separation_note: str = (
         "Customer subscription usage is tracked independently from real upstream gateway "
         "requests, AI vision requests, and client CDN media download completions."

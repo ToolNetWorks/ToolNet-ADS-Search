@@ -76,6 +76,20 @@ describe("AdminOverviewPanel", () => {
         counts_note:
           "authorized_requests_granted reflects backend download authorizations and redirects, not guaranteed client CDN completion.",
       },
+      shared_warehouse: {
+        total_unique_ads: 7,
+        total_fanpages_collected: 6,
+        new_ads_today: 2,
+        active_ads_count: 5,
+        ads_with_image_count: 4,
+        ads_with_video_count: 3,
+        discovery_feed_serves_today: 18,
+        discovery_feed_serves_total: 42,
+        local_cache_requests_today: 25,
+        local_cache_requests_total: 88,
+        gateway_requests_today: 3,
+        gateway_requests_total: 9,
+      },
       quota_separation_note:
         "Customer subscription usage is tracked independently from real upstream gateway requests.",
     });
@@ -93,6 +107,9 @@ describe("AdminOverviewPanel", () => {
     expect(screen.getByText(/Từ chối trước cấp quyền/i)).toBeInTheDocument();
     expect(screen.getByText("4")).toBeInTheDocument();
     expect(screen.getByText("1")).toBeInTheDocument();
+    expect(screen.getByText(/Tổng ADS unique trong kho/i)).toBeInTheDocument();
+    expect(screen.getByText("4 ảnh / 3 video")).toBeInTheDocument();
+    expect(screen.getByText("18 hôm nay (42 tổng)")).toBeInTheDocument();
     expect(
       screen.getByText(/authorized_requests_granted reflects backend download authorizations/i),
     ).toBeInTheDocument();

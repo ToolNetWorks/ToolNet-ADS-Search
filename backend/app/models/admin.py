@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     ForeignKey,
     Index,
     Integer,
@@ -111,6 +113,10 @@ class AdminPolicyConfigRow(UUIDPrimaryKey, TimestampMixin, Base):
             "retention_batch_size >= 1 AND retention_batch_size <= 500",
             name="valid_retention_batch_size",
         ),
+        CheckConstraint(
+            "discovery_feed_page_size >= 5 AND discovery_feed_page_size <= 50",
+            name="valid_discovery_feed_page_size",
+        ),
     )
 
     policy_key: Mapped[str] = mapped_column(String(64), nullable=False, default="default")
@@ -124,6 +130,24 @@ class AdminPolicyConfigRow(UUIDPrimaryKey, TimestampMixin, Base):
     retention_batch_size: Mapped[int] = mapped_column(Integer, nullable=False, default=200)
     allow_live_refresh_for_paid_tiers: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    discovery_feed_page_size: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=20, server_default=text("20")
+    )
+    discovery_prioritize_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    discovery_prioritize_media: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    discovery_prioritize_recent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    discovery_prioritize_scored: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    discovery_diversity_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
     )
     effective_from: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     notes: Mapped[str | None] = mapped_column(String(500))
@@ -152,3 +176,37 @@ class AdminAuditLogRow(UUIDPrimaryKey, Base):
     after_state: Mapped[dict[str, Any] | None] = mapped_column(JSONDocument)
     effective_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class DiscoveryTelemetryDailyRow(Base):
+    """Aggregate UTC daily telemetry for Shared ADS Discovery serves vs local/gateway routes."""
+
+    __tablename__ = "discovery_telemetry_daily"
+    __table_args__ = (
+        CheckConstraint(
+            "discovery_feed_serves >= 0",
+            name="nonneg_discovery_feed_serves",
+        ),
+        CheckConstraint(
+            "local_search_served >= 0",
+            name="nonneg_local_search_served",
+        ),
+        CheckConstraint(
+            "gateway_search_served >= 0",
+            name="nonneg_gateway_search_served",
+        ),
+    )
+
+    telemetry_day_utc: Mapped[date] = mapped_column(Date(), primary_key=True)
+    discovery_feed_serves: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+    local_search_served: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+    gateway_search_served: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, server_default=text("now()")
+    )

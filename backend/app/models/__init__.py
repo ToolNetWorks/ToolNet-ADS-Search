@@ -4,6 +4,7 @@ from backend.app.models.admin import (
     AdminAuditLogRow,
     AdminPolicyConfigRow,
     BenchmarkRecordRow,
+    DiscoveryTelemetryDailyRow,
 )
 from backend.app.models.advertisement import Advertisement
 from backend.app.models.advertisement_source import AdvertisementSource
@@ -72,6 +73,7 @@ __all__ = [
     "CreativeGroupMember",
     "CreativeGroupSnapshotMember",
     "CreativeGroupSnapshotRecord",
+    "DiscoveryTelemetryDailyRow",
     "Domain",
     "Fanpage",
     "FanpageTrackingSnapshot",

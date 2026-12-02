@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 
-from backend.app.services.discovery.schemas import LibraryQuery, LibraryResponse
+from backend.app.services.discovery.schemas import (
+    LibraryQuery,
+    LibraryResponse,
+    LibraryTab,
+)
 from backend.app.services.search.local import LocalSearchService
 from backend.app.services.search.local_schemas import (
     LocalSearchFilters,
@@ -18,6 +22,40 @@ NEW_ADS_WINDOW_DAYS = 5
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def resolve_discovery_tab_filters(
+    *,
+    tab: LibraryTab,
+    filters: LocalSearchFilters,
+    as_of_date: date,
+) -> tuple[LocalSearchFilters, date | None, int | None]:
+    """Apply canonical tab window/status semantics shared by Library & Discovery Feed."""
+    cutoff_5d: date | None = None
+    window_days: int | None = None
+    resolved = filters
+    if tab == "new_5d":
+        window_days = NEW_ADS_WINDOW_DAYS
+        cutoff_5d = as_of_date - timedelta(days=NEW_ADS_WINDOW_DAYS - 1)
+        resolved = _apply_new_5d_window(filters, cutoff_5d=cutoff_5d, as_of_date=as_of_date)
+    elif tab == "active":
+        resolved = filters.model_copy(
+            update={"active_status": "active", "statuses": None}
+        )
+    elif tab == "stopped":
+        stopped_statuses = (
+            list(filters.statuses)
+            if filters.statuses is not None
+            else (
+                [filters.active_status]
+                if filters.active_status in {"inactive", "paused"}
+                else ["inactive", "paused"]
+            )
+        )
+        resolved = filters.model_copy(
+            update={"active_status": "all", "statuses": stopped_statuses}
+        )
+    return resolved, cutoff_5d, window_days
 
 
 class AdsLibraryService:
@@ -38,31 +76,11 @@ class AdsLibraryService:
         request = query or LibraryQuery()
         now_utc = self._clock().astimezone(UTC)
         as_of_date = now_utc.date()
-        cutoff_5d: date | None = None
-        window_days: int | None = None
-
-        filters = request.filters
-        if request.tab == "new_5d":
-            window_days = NEW_ADS_WINDOW_DAYS
-            cutoff_5d = as_of_date - timedelta(days=NEW_ADS_WINDOW_DAYS - 1)
-            filters = _apply_new_5d_window(filters, cutoff_5d=cutoff_5d, as_of_date=as_of_date)
-        elif request.tab == "active":
-            filters = filters.model_copy(
-                update={"active_status": "active", "statuses": None}
-            )
-        elif request.tab == "stopped":
-            stopped_statuses = (
-                list(filters.statuses)
-                if filters.statuses is not None
-                else (
-                    [filters.active_status]
-                    if filters.active_status in {"inactive", "paused"}
-                    else ["inactive", "paused"]
-                )
-            )
-            filters = filters.model_copy(
-                update={"active_status": "all", "statuses": stopped_statuses}
-            )
+        filters, cutoff_5d, window_days = resolve_discovery_tab_filters(
+            tab=request.tab,
+            filters=request.filters,
+            as_of_date=as_of_date,
+        )
 
         sort_by = _resolve_tab_sort(request)
         local_query = LocalSearchQuery(

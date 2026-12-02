@@ -23,6 +23,12 @@ export default function AdminPoliciesPage() {
   const [retentionDays, setRetentionDays] = useState("90");
   const [retentionBatch, setRetentionBatch] = useState("200");
   const [allowLivePaid, setAllowLivePaid] = useState(false);
+  const [discoveryPageSize, setDiscoveryPageSize] = useState("20");
+  const [prioritizeActive, setPrioritizeActive] = useState(true);
+  const [prioritizeMedia, setPrioritizeMedia] = useState(true);
+  const [prioritizeRecent, setPrioritizeRecent] = useState(true);
+  const [prioritizeScored, setPrioritizeScored] = useState(true);
+  const [diversityEnabled, setDiversityEnabled] = useState(true);
   const [notes, setNotes] = useState("");
 
   useEffect(() => {
@@ -39,6 +45,12 @@ export default function AdminPoliciesPage() {
         setRetentionDays(String(res.history_retention_days));
         setRetentionBatch(String(res.retention_batch_size));
         setAllowLivePaid(res.allow_live_refresh_for_paid_tiers);
+        setDiscoveryPageSize(String(res.discovery_feed_page_size ?? 20));
+        setPrioritizeActive(res.discovery_prioritize_active ?? true);
+        setPrioritizeMedia(res.discovery_prioritize_media ?? true);
+        setPrioritizeRecent(res.discovery_prioritize_recent ?? true);
+        setPrioritizeScored(res.discovery_prioritize_scored ?? true);
+        setDiversityEnabled(res.discovery_diversity_enabled ?? true);
         setNotes(res.notes ?? "");
       })
       .catch((err) => {
@@ -60,6 +72,12 @@ export default function AdminPoliciesPage() {
         history_retention_days: Number(retentionDays),
         retention_batch_size: Number(retentionBatch),
         allow_live_refresh_for_paid_tiers: allowLivePaid,
+        discovery_feed_page_size: Number(discoveryPageSize),
+        discovery_prioritize_active: prioritizeActive,
+        discovery_prioritize_media: prioritizeMedia,
+        discovery_prioritize_recent: prioritizeRecent,
+        discovery_prioritize_scored: prioritizeScored,
+        discovery_diversity_enabled: diversityEnabled,
         notes: notes.trim() || null,
       });
       setPolicy(updated);
@@ -225,6 +243,72 @@ export default function AdminPoliciesPage() {
                   required
                 />
               </label>
+
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-zinc-700">Discovery Feed Page Size (5–50)</span>
+                <input
+                  type="number"
+                  min={5}
+                  max={50}
+                  value={discoveryPageSize}
+                  onChange={(e) => setDiscoveryPageSize(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-xs tabular-nums"
+                  required
+                />
+              </label>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-3.5">
+              <div className="text-xs font-semibold text-zinc-900">
+                Cấu hình Smart Randomization (Discovery Feed)
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 text-xs">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={prioritizeActive}
+                    onChange={(e) => setPrioritizeActive(e.target.checked)}
+                    className="h-4 w-4 rounded border-zinc-300"
+                  />
+                  <span>Ưu tiên quảng cáo đang hoạt động</span>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={prioritizeMedia}
+                    onChange={(e) => setPrioritizeMedia(e.target.checked)}
+                    className="h-4 w-4 rounded border-zinc-300"
+                  />
+                  <span>Ưu tiên quảng cáo có ảnh / video</span>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={prioritizeRecent}
+                    onChange={(e) => setPrioritizeRecent(e.target.checked)}
+                    className="h-4 w-4 rounded border-zinc-300"
+                  />
+                  <span>Ưu tiên quảng cáo cập nhật gần đây</span>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={prioritizeScored}
+                    onChange={(e) => setPrioritizeScored(e.target.checked)}
+                    className="h-4 w-4 rounded border-zinc-300"
+                  />
+                  <span>Tận dụng Scaling Score / Burst Index</span>
+                </label>
+                <label className="flex items-center gap-2 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={diversityEnabled}
+                    onChange={(e) => setDiversityEnabled(e.target.checked)}
+                    className="h-4 w-4 rounded border-zinc-300"
+                  />
+                  <span>Phân tán Fanpage &amp; tách creative tương tự không đứng liền nhau</span>
+                </label>
+              </div>
             </div>
 
             <label className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-xs">

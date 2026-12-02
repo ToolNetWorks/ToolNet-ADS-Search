@@ -9,6 +9,7 @@ import type {
   CampaignDraft,
   CampaignPlan,
   CheckoutOrderResponse,
+  DiscoveryFeedResponse,
   DomainAnalysisResult,
   FanpageAnalysisResult,
   FavoriteCollectionSummary,
@@ -247,6 +248,12 @@ export const customerApi = {
 
   browseLibrary: (payload: Record<string, unknown>) =>
     apiRequest<LibraryResponse>("/discovery/library", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getDiscoveryFeed: (payload: Record<string, unknown>) =>
+    apiRequest<DiscoveryFeedResponse>("/discovery/feed", {
       method: "POST",
       body: JSON.stringify(payload),
     }),

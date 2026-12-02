@@ -27,7 +27,13 @@ export type LocalSortField =
   | "estimated_spend"
   | "estimated_reach";
 export type LocalSortDirection = "asc" | "desc";
-export type DiscoveryTab = "all" | "new_5d" | "ready_to_scale" | "weekly_breakout";
+export type DiscoveryTab =
+  | "all"
+  | "new_5d"
+  | "ready_to_scale"
+  | "weekly_breakout"
+  | "active"
+  | "stopped";
 
 export interface ApiErrorPayload {
   error: {
@@ -239,6 +245,25 @@ export interface LibraryResponse {
   last_observed_at?: string | null;
   applied_sort?: LocalSortField;
   sort_direction?: LocalSortDirection;
+  disclaimer: string;
+}
+
+export interface DiscoveryFeedResponse {
+  tab: DiscoveryTab;
+  seed: string;
+  items: LocalSearchAd[];
+  returned_count: number;
+  page_size: number;
+  has_more: boolean;
+  next_cursor: string | null;
+  data_source: "local";
+  upstream_attempted: false;
+  upstream_status: string;
+  freshness_status: string;
+  coverage_status: string;
+  last_observed_at: string | null;
+  excluded_count: number;
+  diversity_enabled: boolean;
   disclaimer: string;
 }
 

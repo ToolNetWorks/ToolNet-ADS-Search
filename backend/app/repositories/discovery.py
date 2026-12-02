@@ -4,12 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import and_, case, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models import Advertisement, AdvertisementSource, Creative
+from backend.app.models import (
+    Advertisement,
+    AdvertisementSource,
+    Creative,
+    DiscoveryTelemetryDailyRow,
+)
 from backend.app.repositories.source_policy import advertisement_source_policy_predicate
 
 
@@ -168,3 +174,50 @@ class DiscoveryRepository:
             last_observed_at=summary_row.last_observed_at,
             by_provider=provider_rows,
         )
+
+
+class DiscoveryTelemetryRepository:
+    """Atomic UTC daily counters tracking Discovery Feed serves and search provenance."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def increment_daily_counters(
+        self,
+        *,
+        day_utc: date,
+        discovery_feed_serves: int = 0,
+        local_search_served: int = 0,
+        gateway_search_served: int = 0,
+        now: datetime | None = None,
+    ) -> None:
+        if (
+            discovery_feed_serves <= 0
+            and local_search_served <= 0
+            and gateway_search_served <= 0
+        ):
+            return
+        timestamp = (now or datetime.now(UTC)).astimezone(UTC)
+        stmt = (
+            pg_insert(DiscoveryTelemetryDailyRow)
+            .values(
+                telemetry_day_utc=day_utc,
+                discovery_feed_serves=max(0, discovery_feed_serves),
+                local_search_served=max(0, local_search_served),
+                gateway_search_served=max(0, gateway_search_served),
+                updated_at=timestamp,
+            )
+            .on_conflict_do_update(
+                index_elements=[DiscoveryTelemetryDailyRow.telemetry_day_utc],
+                set_={
+                    "discovery_feed_serves": DiscoveryTelemetryDailyRow.discovery_feed_serves
+                    + max(0, discovery_feed_serves),
+                    "local_search_served": DiscoveryTelemetryDailyRow.local_search_served
+                    + max(0, local_search_served),
+                    "gateway_search_served": DiscoveryTelemetryDailyRow.gateway_search_served
+                    + max(0, gateway_search_served),
+                    "updated_at": timestamp,
+                },
+            )
+        )
+        await self.session.execute(stmt)

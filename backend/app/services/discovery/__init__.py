@@ -1,10 +1,13 @@
 """Local-only ADS Library discovery and repository statistics domain."""
 
+from backend.app.services.discovery.feed import DiscoveryFeedService
 from backend.app.services.discovery.library import (
     NEW_ADS_WINDOW_DAYS,
     AdsLibraryService,
 )
 from backend.app.services.discovery.schemas import (
+    DiscoveryFeedQuery,
+    DiscoveryFeedResponse,
     LibraryQuery,
     LibraryResponse,
     LibraryStatistics,
@@ -26,6 +29,9 @@ __all__ = [
     "WINNING_PRODUCT_ALGORITHM_VERSION",
     "AdsLibraryService",
     "AdsLibraryStatisticsService",
+    "DiscoveryFeedQuery",
+    "DiscoveryFeedResponse",
+    "DiscoveryFeedService",
     "LibraryQuery",
     "LibraryResponse",
     "LibraryStatistics",

@@ -1,16 +1,16 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-03 (UTC+7)
-Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality Fix). Customer and Admin Next.js dashboards use the real FastAPI backend and dedicated Neon database at Alembic head `e14a8f2c9b10` (`c72a1fb32644 → e14a8f2c9b10`, lossless upgrade storing signed CDN creative URLs with `media_url_kind='cdn_signed'`). Neon holds 7 real Gateway ads, 369 signed CDN creatives, and 1 persisted duplicate creative group. TASK 04 remains IN PROGRESS because external social-video URL contracts remain unverified (`VIDEO_URL_ENABLED=false`), and SePay remains DEFERRED. Earlier offline verification records below are historical; the deployment section describes current verified behavior.
+Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality Fix + Shared ADS Discovery Feed Engine). Customer and Admin Next.js dashboards use the real FastAPI backend and dedicated Neon database at Alembic head `f2a9c4e1b803` (`e14a8f2c9b10 → f2a9c4e1b803`, adding Discovery Feed policy settings and `discovery_telemetry_daily` without database reset or data loss). Neon holds 7 real Gateway ads, 369 signed CDN creatives, and 1 persisted duplicate creative group. TASK 04 remains IN PROGRESS because external social-video URL contracts remain unverified (`VIDEO_URL_ENABLED=false`), and SePay remains DEFERRED. Earlier offline verification records below are historical; the deployment section describes current verified behavior.
 
-TASK 11.1 (`d4ca08fcb15b`), TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), TASK 16 (`661b47270aac`), and TASK 18 (`c72a1fb32644`) retain their accepted migration chain, cleanly extended by lossless migration `e14a8f2c9b10` (signed CDN creative URL support without database reset or data loss). The database now contains real production data and subscriptions.
+TASK 11.1 (`d4ca08fcb15b`), TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), TASK 16 (`661b47270aac`), TASK 18 (`c72a1fb32644`), and Media Fix (`e14a8f2c9b10`) retain their accepted migration chain, cleanly extended by lossless migration `f2a9c4e1b803`. The database now contains real production data and subscriptions.
 
 ## Current VPS deployment — 2026-12-03
 
 - Compose project `ads-search` runs `backend`, `frontend`, `admin`, `nginx`, `collector` and `tracker`, with healthchecks, bounded resources/logs, non-root application images and `restart: unless-stopped`. Neon and the ADS Gateway remain external. Only nginx loopback ports 8080/8081 are published.
 - Customer and Admin run behind separate runtime Cloudflare Quick Tunnel URLs (stored privately on the VPS, never committed to Git). The enabled `ads-search-cloudflared.service` runs separate Quick Tunnels and applies `--allowed-mail` to Admin only. It reconciles changing URLs, writes private URL state on the VPS, updates exact CORS origins and recreates only the backend. The public Admin listener was verified to redirect to Cloudflare email authentication (HTTP 302); interactive OTP completion remains to be confirmed by the administrator.
 - Both clients use same-origin `/api/v1`; nginx proxies to the backend with Host, X-Forwarded-Host and HTTPS forwarding. The customer listener rejects `/api/v1/admin*`; admin registration is blocked. Backend JWT/session authentication and admin RBAC protect access. CORS has only the two current HTTPS origins. Stale callback paths redirect relatively to `/login`, preserving public HTTPS without exposing origin ports.
-- Explicit keyword submit calls `/api/v1/search/ads` through `CustomerSearchService` → existing `LocalFirstSearchOrchestrator` → Gateway → Collector Mode A → Neon. Existing `/search/local`, browsing, tab changes, sorting and cursor pagination stay local. Subscription reservations, persistent PostgreSQL idempotency locks, duplicate submission suppression and a daily Gateway budget gate precede supplementation. Gateway owns actual provider quota and never retries or falls back to a direct provider.
+- Explicit searches (`/api/v1/search/ads` for keywords/Fanpage/domain/Library ID plus bounded recognition supplementation for `/search/image`, `/search/video`, `/search/url`) execute through `CustomerSearchService` → `LocalFirstSearchOrchestrator` → Gateway → Collector Mode A → Neon. Default Customer Discovery Landing calls `POST /api/v1/discovery/feed` (`DiscoveryFeedService` → `DiscoveryFeedRepository`), serving randomized, Fanpage/creative-diversified public ads directly from Neon via deterministic session seeds, bounded `recently_seen` fallback, and `feed.v1` keyset cursors with zero Gateway/AI calls. Existing `/search/local`, `/discovery/library`, sorting and cursor pagination stay local. Subscription reservations, persistent PostgreSQL idempotency locks, duplicate submission suppression and a daily Gateway budget gate precede any upstream supplementation. Gateway owns actual provider quota and never retries or falls back to a direct provider.
 - `COLLECTOR_SOURCE_POLICIES_JSON` grants ToolzerHub Gateway metadata, creative URLs, and signed CDN URLs (`allow_creative_urls=true`, `allow_cdn_media_urls=true`, 30-day retention) under deployment authorization; `cdn_media_url_for_storage` validates approved CDN domain suffixes (`fbcdn.net`, `cdninstagram.com`, `fbsbx.com`, `tiktokcdn.com`) while rejecting embedded credential query keys/path markers and preserving Meta signature parameters (`oe=`, `oh=`, `_nc_*`). Mode A backfill + Collector sync stored 7 real ads, 6 fanpages, 369 signed CDN creative references (4 video thumbnails), and 7 immutable snapshots with zero VPS media proxy/storage.
 - Vision model presence was checked with metadata-only `GET /models`; both `POST /api/v1/search/image` (with idempotency lock `409`) and `POST /api/v1/search/video` (FFmpeg frame extraction + Vision) are verified HTTP `200` on real ad creatives/video clips. Social-video URL ingestion remains fail-closed (`503 VIDEO_URL_DISABLED`) without consuming AI quota.
 - Collector processes queued durable jobs via `CollectorQueueService` (verified `.pending → .running → .done`, `sync_fanpage` updated 1 ad) and Tracker executes `TrackingRefreshService` running both `DuplicateDetectionService` (`creative_groups=1`) and `AdScoringService` before converging cleanly to `idle`.
@@ -22,7 +22,7 @@ TASK 11.1 (`d4ca08fcb15b`), TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), 
 
 The backend is one Python modular monolith, not a set of services. Domain packages have explicit responsibilities, use injected collaborators, and are composed by `backend/app/main.py`. External ADS traffic goes through the ToolNet ADS API Gateway. Frontend and admin are separate deployed HTTP clients; they do not own backend business rules or database access.
 
-Current implementation includes domain services/repositories, HTTP security/CORS middleware, JWT/session authentication, subscription metering, admin governance and `85` OpenAPI paths, independent Next.js clients, production Compose, CI and verification scripts. `backend/app/worker_main.py` composes the two separate worker processes. The ASGI factory still starts without database/external I/O or launching workers.
+Current implementation includes domain services/repositories, HTTP security/CORS middleware, JWT/session authentication, subscription metering, admin governance and `86` OpenAPI paths, independent Next.js clients, production Compose, CI and verification scripts. `backend/app/worker_main.py` composes the two separate worker processes. The ASGI factory still starts without database/external I/O or launching workers.
 
 ## Unified Multi-Platform ADS Search contract
 
@@ -84,7 +84,8 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   │   ├── base.py
 │   │   │   ├── campaign.py             # authorized source reads & tenant-scoped draft store contract
 │   │   │   ├── creatives.py
-│   │   │   ├── discovery.py            # authorized library aggregate statistics
+│   │   │   ├── discovery.py            # authorized library aggregate statistics & daily discovery telemetry
+│   │   │   ├── discovery_feed.py       # seeded smart randomization, diversity windows & keyset feed pagination
 │   │   │   ├── domains.py
 │   │   │   ├── duplicates.py           # creative group reconciliation & band queries
 │   │   │   ├── estimation.py           # scoped estimate persistence, validity & retention
@@ -126,8 +127,9 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   │   │   ├── lifecycle.py        # atomic queued claim, lease & crash recovery
 │   │   │   │   ├── retention.py        # batched dry-run/cleanup & fail-closed quarantine
 │   │   │   │   └── synchronization.py  # bounded keyword/fanpage/cursor/refresh sync
-│   │   │   ├── discovery/              # default local ADS Library & repository stats
-│   │   │   │   ├── library.py          # local-only tab browsing and verified discovery filters
+│   │   │   ├── discovery/              # Discovery Feed Engine, default local ADS Library & repository stats
+│   │   │   │   ├── feed.py             # session-seeded smart randomization & diversity service
+│   │   │   │   ├── library.py          # local-only tab browsing and shared tab filter resolution
 │   │   │   │   ├── schemas.py          # library & statistics contracts
 │   │   │   │   ├── statistics.py       # on-demand authorized repository metrics
 │   │   │   │   └── winning.py          # verified, page-bounded Winning Product Discovery

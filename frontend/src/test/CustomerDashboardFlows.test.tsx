@@ -68,16 +68,22 @@ describe("Customer Dashboard Flows & API Client", () => {
 
   it("validates missing image upload before calling searchImage and renders quota/duplicate errors", async () => {
     vi.spyOn(AuthContext, "useAuth").mockReturnValue(AUTHENTICATED_CONTEXT);
-    vi.spyOn(customerApi, "browseLibrary").mockResolvedValue({
+    vi.spyOn(customerApi, "getDiscoveryFeed").mockResolvedValue({
       tab: "all",
+      seed: "seed-flow-1",
       items: [],
       returned_count: 0,
+      page_size: 20,
       has_more: false,
       next_cursor: null,
       data_source: "local",
       upstream_attempted: false,
       upstream_status: "not_attempted",
+      freshness_status: "empty",
+      coverage_status: "empty",
       last_observed_at: null,
+      excluded_count: 0,
+      diversity_enabled: true,
       disclaimer: "Kho nội bộ",
     });
 
@@ -88,7 +94,7 @@ describe("Customer Dashboard Flows & API Client", () => {
       );
 
     render(<SearchWorkspace />);
-    await waitFor(() => expect(customerApi.browseLibrary).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(customerApi.getDiscoveryFeed).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole("button", { name: /Hình ảnh/i }));
     fireEvent.click(screen.getByRole("button", { name: /Nhận diện & Tìm ADS/i }));
@@ -110,16 +116,22 @@ describe("Customer Dashboard Flows & API Client", () => {
 
   it("supports multi-platform selection and match-all filter on keyword submit", async () => {
     vi.spyOn(AuthContext, "useAuth").mockReturnValue(AUTHENTICATED_CONTEXT);
-    vi.spyOn(customerApi, "browseLibrary").mockResolvedValue({
+    vi.spyOn(customerApi, "getDiscoveryFeed").mockResolvedValue({
       tab: "all",
+      seed: "seed-flow-2",
       items: [],
       returned_count: 0,
+      page_size: 20,
       has_more: false,
       next_cursor: null,
       data_source: "local",
       upstream_attempted: false,
       upstream_status: "not_attempted",
+      freshness_status: "empty",
+      coverage_status: "empty",
       last_observed_at: null,
+      excluded_count: 0,
+      diversity_enabled: true,
       disclaimer: "Kho nội bộ",
     });
     const searchSpy = vi.spyOn(customerApi, "searchAds").mockResolvedValue({
@@ -138,7 +150,7 @@ describe("Customer Dashboard Flows & API Client", () => {
     vi.spyOn(customerApi, "recordHistory").mockResolvedValue({});
 
     render(<SearchWorkspace />);
-    await waitFor(() => expect(customerApi.browseLibrary).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(customerApi.getDiscoveryFeed).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole("button", { name: /^Instagram$/i }));
     fireEvent.click(screen.getByRole("button", { name: /^WhatsApp$/i }));

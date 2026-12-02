@@ -186,17 +186,23 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
       refreshWorkspace: vi.fn(),
     });
 
-    const libSpy = vi.spyOn(customerApi, "browseLibrary").mockResolvedValue({
+    const libSpy = vi.spyOn(customerApi, "getDiscoveryFeed").mockResolvedValue({
       tab: "all",
+      seed: "seed-initial-01",
       items: [],
       returned_count: 0,
+      page_size: 20,
       has_more: false,
       next_cursor: null,
       data_source: "local",
       upstream_attempted: false,
       upstream_status: "not_attempted",
+      freshness_status: "fresh",
+      coverage_status: "empty",
       last_observed_at: "2026-12-02T00:00:00Z",
-      disclaimer: "Kho quảng cáo đã lưu nội bộ từ các lần thu thập hợp lệ.",
+      excluded_count: 0,
+      diversity_enabled: true,
+      disclaimer: "Khám phá ngẫu nhiên thông minh từ kho quảng cáo công khai dùng chung.",
     });
 
     const searchSpy = vi.spyOn(customerApi, "searchAds").mockResolvedValue({

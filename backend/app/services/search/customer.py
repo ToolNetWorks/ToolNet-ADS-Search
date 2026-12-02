@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.core.exceptions import ToolNetError
 from backend.app.core.logging import get_logger
+from backend.app.repositories.discovery import DiscoveryTelemetryRepository
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.services.analytics.history.tracking import TrackingRefreshService
 from backend.app.services.auth.rate_limit import (
@@ -57,19 +58,105 @@ class CustomerSearchService:
         except (ToolNetError, SQLAlchemyError, TimeoutError, ValueError, RuntimeError, OSError) as exc:
             logger.warning("post_ingest_tracking_refresh_failed", error=type(exc).__name__)
 
+    async def _record_search_telemetry_best_effort(
+        self,
+        *,
+        local_served: int = 0,
+        gateway_served: int = 0,
+    ) -> None:
+        session_factory = getattr(self.orchestrator.local_service, "_session_factory", None)
+        if session_factory is None:
+            return
+        now = datetime.now(UTC)
+        try:
+            async with session_factory() as session:
+                await DiscoveryTelemetryRepository(session).increment_daily_counters(
+                    day_utc=now.date(),
+                    local_search_served=local_served,
+                    gateway_search_served=gateway_served,
+                    now=now,
+                )
+        except (SQLAlchemyError, AttributeError, TypeError, ValueError, RuntimeError, OSError) as exc:
+            logger.debug("search_telemetry_record_skipped", error=type(exc).__name__)
+
     async def search(
-        self, actor: AuthenticatedActor, query: LocalSearchQuery, *, idempotency_key: str
+        self,
+        actor: AuthenticatedActor,
+        query: LocalSearchQuery,
+        *,
+        idempotency_key: str,
+        charge_search_unit: bool = True,
     ) -> LocalFirstSearchResponse:
         fingerprint = hashlib.sha256(query.model_dump_json().encode()).hexdigest()
         submission_key = hashlib.sha256(
             f"{actor.user_id}:{idempotency_key}:{fingerprint}".encode()
         ).hexdigest()
-        charged = await self.subscriptions.consume_customer_quota(
-            actor, operation_kind="search", idempotency_key=submission_key
-        )
+        duplicate_replayed = False
+        if charge_search_unit:
+            charged = await self.subscriptions.consume_customer_quota(
+                actor, operation_kind="search", idempotency_key=submission_key
+            )
+            duplicate_replayed = bool(getattr(charged, "duplicate_replayed", False))
+
         local = await self.orchestrator.local_service.search(query, execution_mode="auto")
-        if charged.duplicate_replayed:
+        if duplicate_replayed:
+            await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
+
+        if query.keyword is None and (
+            query.filters.page_id or query.filters.fanpage_name or query.filters.domain
+        ):
+            supplemented = await self._supplement_targeted_filter(
+                actor=actor,
+                query=query,
+                local=local,
+                submission_key=submission_key,
+                fingerprint=fingerprint,
+            )
+            await self._record_search_telemetry_best_effort(
+                local_served=0 if supplemented.upstream_attempted and supplemented.upstream_status == "succeeded" else 1,
+                gateway_served=supplemented.gateway_requests_made,
+            )
+            return supplemented
+
+        return await self._evaluate_and_supplement(
+            actor=actor,
+            query=query,
+            local=local,
+            submission_key=submission_key,
+            fingerprint=fingerprint,
+        )
+
+    async def supplement_after_recognition(
+        self,
+        actor: AuthenticatedActor,
+        *,
+        query: LocalSearchQuery,
+        local_response: LocalFirstSearchResponse,
+        idempotency_key: str,
+    ) -> LocalFirstSearchResponse:
+        """Supplement insufficient Neon matches for an AI/URL-recognized product query."""
+        fingerprint = hashlib.sha256(query.model_dump_json().encode()).hexdigest()
+        submission_key = hashlib.sha256(
+            f"recog:{actor.user_id}:{idempotency_key}:{fingerprint}".encode()
+        ).hexdigest()
+        return await self._evaluate_and_supplement(
+            actor=actor,
+            query=query,
+            local=local_response,
+            submission_key=submission_key,
+            fingerprint=fingerprint,
+        )
+
+    async def _evaluate_and_supplement(
+        self,
+        *,
+        actor: AuthenticatedActor,
+        query: LocalSearchQuery,
+        local: LocalFirstSearchResponse,
+        submission_key: str,
+        fingerprint: str,
+    ) -> LocalFirstSearchResponse:
         request = LocalFirstSearchRequest(
             query=query,
             execution_mode="auto",
@@ -92,6 +179,7 @@ class CustomerSearchService:
             has_collector_service=self.orchestrator.collector_service is not None,
         )
         if not decision.should_call_upstream:
+            await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": decision.block_reason})
 
         # Coalesce equivalent submissions for one minute, including concurrent users
@@ -106,8 +194,10 @@ class CustomerSearchService:
                 provider_name=query.provider,
             )
         except UpstreamRefreshQuotaExceededError:
+            await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": "skipped_budget_exhausted"})
         if reservation.duplicate_replayed:
+            await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
         budget = await self.rate_limiter.check_and_consume(
             policy=RateLimitPolicy(
@@ -119,6 +209,7 @@ class CustomerSearchService:
             now=now,
         )
         if not budget.allowed:
+            await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": "skipped_daily_gateway_budget"})
         result = await self.orchestrator.search(request)
         if result.upstream_attempted:
@@ -133,6 +224,11 @@ class CustomerSearchService:
             if result.upstream_status == "succeeded":
                 await self._refresh_tracking_best_effort()
                 result = await self.orchestrator.local_service.search(query, execution_mode="auto")
+                gateway_count = max(1, result.gateway_requests_made)
+                await self._record_search_telemetry_best_effort(
+                    local_served=0,
+                    gateway_served=gateway_count,
+                )
                 return result.model_copy(
                     update={
                         "data_source": "hybrid" if local.returned_count > 0 else "gateway",
@@ -142,7 +238,150 @@ class CustomerSearchService:
                         "gateway_requests_made": max(1, local.gateway_requests_made),
                     }
                 )
+        await self._record_search_telemetry_best_effort(
+            local_served=1 if not result.upstream_attempted else 0,
+            gateway_served=result.gateway_requests_made,
+        )
         return result
+
+    async def _supplement_targeted_filter(
+        self,
+        *,
+        actor: AuthenticatedActor,
+        query: LocalSearchQuery,
+        local: LocalFirstSearchResponse,
+        submission_key: str,
+        fingerprint: str,
+    ) -> LocalFirstSearchResponse:
+        """Supplement Neon via Gateway for explicit Fanpage / Domain searches without keyword."""
+        settings = self.orchestrator.settings
+        search_service = self.orchestrator.search_service
+        collector_service = self.orchestrator.collector_service
+        is_sufficient = (
+            local.coverage_status == "partial_observed"
+            and local.freshness_status == "fresh"
+        )
+        if is_sufficient:
+            return local.model_copy(update={"upstream_status": "skipped_local_sufficient"})
+        if (
+            not settings.ads_live_requests_enabled
+            or not settings.collector_enabled
+            or search_service is None
+            or collector_service is None
+        ):
+            return local.model_copy(update={"upstream_status": "skipped_upstream_disabled"})
+
+        target_keyword = query.filters.fanpage_name or query.filters.domain
+        if query.filters.page_id is None and not target_keyword:
+            return local
+
+        now = datetime.now(UTC)
+        reservation_key = f"target-filter:{fingerprint}:{int(now.timestamp()) // 60}"
+        try:
+            reservation = await self.subscriptions.consume_customer_quota(
+                actor,
+                operation_kind="upstream_refresh",
+                idempotency_key=reservation_key,
+                provider_name=query.provider,
+            )
+        except UpstreamRefreshQuotaExceededError:
+            return local.model_copy(update={"upstream_status": "skipped_budget_exhausted"})
+        if reservation.duplicate_replayed:
+            return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
+
+        budget = await self.rate_limiter.check_and_consume(
+            policy=RateLimitPolicy(
+                scope_prefix="ads_gateway_daily",
+                limit=settings.ads_daily_request_limit,
+                window_seconds=86400,
+            ),
+            subject_key="all_customer_searches",
+            now=now,
+        )
+        if not budget.allowed:
+            return local.model_copy(update={"upstream_status": "skipped_daily_gateway_budget"})
+
+        try:
+            numeric_page_id = (
+                query.filters.page_id
+                if query.filters.page_id is not None and query.filters.page_id.isdigit()
+                else None
+            )
+            if numeric_page_id is not None:
+                page_resp = await search_service.get_page_ads(
+                    PageAdsQuery(
+                        provider=query.provider,
+                        page_id=numeric_page_id,
+                        country=query.filters.country or settings.default_country,
+                        page_size=min(query.page_size, 25),
+                    )
+                )
+                await collector_service.ingest_search_response(
+                    IngestSearchRequest(
+                        response=page_resp,
+                        platform=query.filters.platform or "meta",
+                        operation="targeted_fanpage_search",
+                        idempotency_key=f"target:{actor.tenant_id}:{submission_key}",
+                    )
+                )
+            else:
+                derived_keyword = target_keyword or query.filters.page_id
+                if not derived_keyword:
+                    return local
+                derived_query = query.model_copy(
+                    update={"keyword": derived_keyword, "cursor": None}
+                )
+                await self.orchestrator.search(
+                    LocalFirstSearchRequest(
+                        query=derived_query,
+                        execution_mode="auto",
+                        idempotency_key=f"{actor.tenant_id}:{submission_key}",
+                        upstream_access=UpstreamAccessContext(
+                            authorized=True,
+                            remaining_customer_budget=1,
+                            provider_quota_available=True,
+                            max_upstream_pages=1,
+                            actor_scope=str(actor.tenant_id),
+                        ),
+                    )
+                )
+        except ToolNetError as exc:
+            await self.subscriptions.consume_customer_quota(
+                actor,
+                operation_kind="upstream_refresh",
+                idempotency_key=f"attempt:{reservation_key}",
+                units=0,
+                upstream_requests_made=1,
+                provider_name=query.provider,
+            )
+            return local.model_copy(
+                update={
+                    "upstream_attempted": True,
+                    "upstream_status": f"failed_{exc.code.lower()}",
+                    "partial_result": local.returned_count > 0,
+                    "gateway_requests_made": 1,
+                }
+            )
+
+        await self.subscriptions.consume_customer_quota(
+            actor,
+            operation_kind="upstream_refresh",
+            idempotency_key=f"attempt:{reservation_key}",
+            units=0,
+            upstream_requests_made=1,
+            provider_name=query.provider,
+        )
+        await self._refresh_tracking_best_effort()
+        refreshed = await self.orchestrator.local_service.search(query, execution_mode="auto")
+        return refreshed.model_copy(
+            update={
+                "data_source": "hybrid" if local.returned_count > 0 else "gateway",
+                "upstream_attempted": True,
+                "upstream_status": "succeeded",
+                "partial_result": False,
+                "gateway_requests_made": 1,
+            }
+        )
 
     async def enrich_ad_detail(
         self,

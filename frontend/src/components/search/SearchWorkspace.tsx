@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -12,12 +12,21 @@ import {
   Image as ImageIcon,
   Link2,
   Loader2,
+  RefreshCw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Upload,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { ApiClientError, customerApi } from "@/lib/api";
+import {
+  appendRecentlySeenIds,
+  createDiscoverySeed,
+  mergeUniqueAds,
+  readRecentlySeenIds,
+} from "@/lib/discoveryFeedState";
 import { ALL_META_PLATFORMS, formatShortDate } from "@/lib/format";
 import { AdCard } from "@/components/ads/AdCard";
 import type {
@@ -30,12 +39,20 @@ import type {
 } from "@/types/api";
 
 type InputMethod = "keyword" | "image" | "video_url";
+type WorkspaceViewMode = "discovery" | "search";
 
 const DISCOVERY_TABS: Array<{ id: DiscoveryTab; label: string; hint: string }> = [
-  { id: "all", label: "Tất cả ADS", hint: "Kho nội bộ được phép truy cập" },
-  { id: "new_5d", label: "ADS mới lên", hint: "Ngày bắt đầu đã xác minh trong 5 ngày" },
-  { id: "ready_to_scale", label: "Sẵn sàng Scale", hint: "Tín hiệu creative & thời gian chạy" },
-  { id: "weekly_breakout", label: "ADS bứt phá tuần", hint: "Cửa sổ tăng trưởng 7 ngày" },
+  { id: "all", label: "Tất cả quảng cáo", hint: "Khám phá ngẫu nhiên từ kho quảng cáo công khai dùng chung" },
+  { id: "new_5d", label: "Quảng cáo mới", hint: "Quảng cáo mới xác minh trong 5 ngày gần đây" },
+  { id: "active", label: "Đang hoạt động", hint: "Các mẫu quảng cáo đang chạy thực tế" },
+  { id: "ready_to_scale", label: "Sẵn sàng Scale", hint: "Quảng cáo có tín hiệu Scaling Score đạt ngưỡng" },
+  { id: "weekly_breakout", label: "Đang bứt phá", hint: "Quảng cáo có tốc độ tăng trưởng bứt phá" },
+];
+
+const MEDIA_FORMAT_CHIPS: Array<{ id: "all" | "video" | "image"; label: string; aria: string }> = [
+  { id: "all", label: "Tất cả định dạng", aria: "Tất cả định dạng creative" },
+  { id: "video", label: "Video", aria: "Lọc định dạng media Video" },
+  { id: "image", label: "Hình ảnh", aria: "Lọc quảng cáo media ảnh" },
 ];
 
 const SORT_OPTIONS: Array<{ value: LocalSortField; label: string }> = [
@@ -77,7 +94,8 @@ export function SearchWorkspace() {
   const [videoUrlInput, setVideoUrlInput] = useState("");
   const [aiSuggestionNote, setAiSuggestionNote] = useState<string | null>(null);
 
-  // Results state
+  // Results & Discovery session state
+  const [viewMode, setViewMode] = useState<WorkspaceViewMode>("discovery");
   const [tab, setTab] = useState<DiscoveryTab>("all");
   const [sortBy, setSortBy] = useState<LocalSortField>("last_seen_at");
   const [sortDirection, setSortDirection] = useState<LocalSortDirection>("desc");
@@ -86,11 +104,16 @@ export function SearchWorkspace() {
   const [hasMore, setHasMore] = useState(false);
   const [dataSourceKind, setDataSourceKind] = useState<"local" | "gateway" | "hybrid">("local");
   const [scopeNote, setScopeNote] = useState<string>(
-    "Kho quảng cáo đọc trực tiếp dữ liệu đã lưu trong Neon; tìm kiếm từ khóa sẽ bổ sung từ Gateway khi cần.",
+    "Khám phá ngẫu nhiên thông minh từ kho quảng cáo công khai dùng chung.",
   );
   const [freshnessLabel, setFreshnessLabel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const sessionSeedRef = useRef<string>(createDiscoverySeed());
+  const excludeSnapshotRef = useRef<string[]>([]);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const canAdvanced = subscription?.plan.can_use_advanced_filters ?? false;
 
@@ -127,33 +150,46 @@ export function SearchWorkspace() {
     duplicateMin,
   ]);
 
-  const executeDiscoveryFetch = useCallback(
+  const executeWorkspaceFetch = useCallback(
     async ({
+      mode,
       activeTab,
       cursorVal = null,
       append = false,
       submittedKeyword = keyword.trim() || null,
       nextSort = sortBy,
       nextDir = sortDirection,
-      useSearchEndpoint = false,
+      nextMediaType = mediaType,
+      nextSeed,
+      rememberCurrentIds = false,
     }: {
+      mode: WorkspaceViewMode;
       activeTab: DiscoveryTab;
       cursorVal?: string | null;
       append?: boolean;
       submittedKeyword?: string | null;
       nextSort?: LocalSortField;
       nextDir?: LocalSortDirection;
-      useSearchEndpoint?: boolean;
+      nextMediaType?: "all" | "image" | "video";
+      nextSeed?: string;
+      rememberCurrentIds?: boolean;
     }) => {
       if (!authenticated) return;
-      setBusy(true);
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setBusy(true);
+      }
       setErrorMsg(null);
       try {
-        const resolvedSort =
-          nextSort === "relevance" && !submittedKeyword ? "last_seen_at" : nextSort;
-        const filters = buildFiltersPayload();
+        const filters = {
+          ...buildFiltersPayload(),
+          media_type: nextMediaType,
+        };
 
-        if (useSearchEndpoint && submittedKeyword) {
+        if (mode === "search") {
+          const resolvedSort =
+            nextSort === "relevance" && !submittedKeyword ? "last_seen_at" : nextSort;
           const res = await customerApi.searchAds({
             keyword: submittedKeyword,
             mode: exactMatch ? "exact" : "keyword",
@@ -165,22 +201,23 @@ export function SearchWorkspace() {
             cursor: cursorVal,
             discovery_tab: activeTab,
           });
-          setItems((prev) => (append ? [...prev, ...res.items] : res.items));
+          setViewMode("search");
+          setItems((prev) => (append ? mergeUniqueAds(prev, res.items) : res.items));
           setNextCursor(res.next_cursor);
           setHasMore(res.has_more);
           setDataSourceKind(res.data_source);
           setScopeNote(
             res.data_source === "gateway"
-              ? "Đã truy vấn trực tiếp từ Gateway và lưu vào kho Neon."
+              ? "Kết quả tìm kiếm mới từ nguồn dữ liệu công khai và đã cập nhật vào kho dùng chung."
               : res.data_source === "hybrid"
-                ? "Kết hợp kết quả đã lưu trong Neon và dữ liệu mới thu thập từ Gateway."
-                : "Kết quả lấy từ dữ liệu đã lưu trong kho Neon (chỉ gọi Gateway khi cần).",
+                ? "Kết hợp kết quả trong kho dùng chung và dữ liệu mới thu thập theo từ khóa của bạn."
+                : "Kết quả tìm kiếm từ kho quảng cáo dùng chung theo từ khóa của bạn.",
           );
           setFreshnessLabel(
             res.last_observed_at ? formatShortDate(res.last_observed_at) : null,
           );
 
-          if (!append) {
+          if (!append && submittedKeyword) {
             void customerApi
               .recordHistory({
                 search_type: "keyword",
@@ -204,26 +241,38 @@ export function SearchWorkspace() {
               .catch(() => null);
           }
         } else {
-          const lib = await customerApi.browseLibrary({
+          if (!append) {
+            const seedVal = nextSeed ?? createDiscoverySeed();
+            sessionSeedRef.current = seedVal;
+            const currentSeen = readRecentlySeenIds();
+            excludeSnapshotRef.current = rememberCurrentIds
+              ? appendRecentlySeenIds(
+                  currentSeen,
+                  items.map((ad) => ad.library_id),
+                )
+              : currentSeen;
+          }
+
+          const feed = await customerApi.getDiscoveryFeed({
             tab: activeTab,
-            keyword: submittedKeyword,
             filters,
-            sort_by: resolvedSort,
-            sort_direction: nextDir,
-            page_size: 20,
+            seed: sessionSeedRef.current,
+            exclude_library_ids: excludeSnapshotRef.current,
             cursor: cursorVal,
           });
-          setItems((prev) => (append ? [...prev, ...lib.items] : lib.items));
-          setNextCursor(lib.next_cursor);
-          setHasMore(lib.has_more);
+          sessionSeedRef.current = feed.seed;
+          setViewMode("discovery");
+          setItems((prev) => (append ? mergeUniqueAds(prev, feed.items) : feed.items));
+          setNextCursor(feed.next_cursor);
+          setHasMore(feed.has_more);
           setDataSourceKind("local");
           setScopeNote(
-            lib.disclaimer ||
-              "Kho quảng cáo đã lưu nội bộ trong Neon; không tự động gọi Gateway khi duyệt kho.",
+            feed.disclaimer ||
+              "Khám phá ngẫu nhiên thông minh từ kho quảng cáo công khai dùng chung.",
           );
-          const observedAt =
-            lib.last_observed_at ?? lib.search_response?.last_observed_at ?? null;
-          setFreshnessLabel(observedAt ? formatShortDate(observedAt) : null);
+          setFreshnessLabel(
+            feed.last_observed_at ? formatShortDate(feed.last_observed_at) : null,
+          );
         }
       } catch (err) {
         if (!append) {
@@ -234,22 +283,85 @@ export function SearchWorkspace() {
         if (err instanceof ApiClientError) {
           setErrorMsg(`${err.code}: ${err.message}`);
         } else {
-          setErrorMsg("Không thể tải dữ liệu thư viện quảng cáo.");
+          setErrorMsg("Không thể tải dữ liệu quảng cáo lúc này.");
         }
       } finally {
-        setBusy(false);
+        if (append) {
+          setLoadingMore(false);
+        } else {
+          setBusy(false);
+        }
       }
     },
-    [authenticated, buildFiltersPayload, exactMatch, keyword, selectedPlatforms, sortBy, sortDirection],
+    [
+      authenticated,
+      buildFiltersPayload,
+      exactMatch,
+      items,
+      keyword,
+      mediaType,
+      selectedPlatforms,
+      sortBy,
+      sortDirection,
+    ],
   );
 
   useEffect(() => {
     if (authenticated) {
-      void executeDiscoveryFetch({ activeTab: "all" });
+      void executeWorkspaceFetch({
+        mode: "discovery",
+        activeTab: "all",
+        nextSeed: createDiscoverySeed(),
+      });
     }
-    // Load local library once after login
+    // Load fresh randomized Discovery Feed once after login
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authenticated]);
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (
+      !node ||
+      !hasMore ||
+      !nextCursor ||
+      busy ||
+      loadingMore ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries[0]?.isIntersecting) return;
+        void executeWorkspaceFetch({
+          mode: viewMode,
+          activeTab: tab,
+          cursorVal: nextCursor,
+          append: true,
+        });
+      },
+      { rootMargin: "280px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [busy, executeWorkspaceFetch, hasMore, loadingMore, nextCursor, tab, viewMode]);
+
+  const handleRefreshDiscovery = () => {
+    setKeyword("");
+    setFanpageName("");
+    setDomainInput("");
+    setAiSuggestionNote(null);
+    void executeWorkspaceFetch({
+      mode: "discovery",
+      activeTab: tab,
+      cursorVal: null,
+      append: false,
+      submittedKeyword: null,
+      nextSeed: createDiscoverySeed(),
+      rememberCurrentIds: true,
+    });
+  };
 
   const togglePlatform = (platformId: MetaPlatformId) => {
     setSelectedPlatforms((prev) =>
@@ -268,13 +380,29 @@ export function SearchWorkspace() {
     setAiSuggestionNote(null);
 
     if (inputMethod === "keyword") {
-      await executeDiscoveryFetch({
-        activeTab: tab,
-        cursorVal: null,
-        append: false,
-        submittedKeyword: keyword.trim() || null,
-        useSearchEndpoint: Boolean(keyword.trim()),
-      });
+      const cleanedKw = keyword.trim();
+      const hasTargetedFilter = Boolean(
+        cleanedKw || fanpageName.trim() || domainInput.trim(),
+      );
+      if (hasTargetedFilter) {
+        await executeWorkspaceFetch({
+          mode: "search",
+          activeTab: tab,
+          cursorVal: null,
+          append: false,
+          submittedKeyword: cleanedKw || null,
+        });
+      } else {
+        await executeWorkspaceFetch({
+          mode: "discovery",
+          activeTab: tab,
+          cursorVal: null,
+          append: false,
+          submittedKeyword: null,
+          nextSeed: createDiscoverySeed(),
+          rememberCurrentIds: true,
+        });
+      }
       return;
     }
 
@@ -296,6 +424,12 @@ export function SearchWorkspace() {
             ? `Nhận diện ảnh: "${primary}" (${res.recognition.recognition.product_category ?? "Chưa phân loại"})`
             : "Không đủ căn cứ xác định sản phẩm chính từ ảnh.",
         );
+        setViewMode("search");
+        setDataSourceKind(res.local_search?.data_source ?? "local");
+        setScopeNote(
+          "Kết quả khớp từ nhận diện hình ảnh sản phẩm (tự động đồng bộ vào kho dùng chung).",
+        );
+        if (primary) setKeyword(primary);
         setItems(res.local_search?.items ?? []);
         setHasMore(res.local_search?.has_more ?? false);
         setNextCursor(res.local_search?.next_cursor ?? null);
@@ -319,6 +453,9 @@ export function SearchWorkspace() {
       const targetCountry = country.trim() ? country.trim().toUpperCase() : "VN";
       if (videoUrlInput.trim()) {
         const res = await customerApi.searchVideoUrl(videoUrlInput.trim(), targetCountry);
+        setViewMode("search");
+        setDataSourceKind("local");
+        setScopeNote("Kết quả tìm kiếm từ video/Reels URL (tự động đồng bộ vào kho dùng chung).");
         setAiSuggestionNote(
           res.url_recognition.recognition.product_name
             ? `Sản phẩm nhận diện từ URL: "${res.url_recognition.recognition.product_name}"`
@@ -329,9 +466,16 @@ export function SearchWorkspace() {
         setNextCursor(null);
       } else if (selectedFile) {
         const res = await customerApi.searchVideoFile(selectedFile, targetCountry);
+        const primary = res.recognition.keywords.primary_keyword;
+        setViewMode("search");
+        setDataSourceKind(res.local_search?.data_source ?? "local");
+        setScopeNote(
+          "Kết quả khớp từ phân tích video sản phẩm (tự động đồng bộ vào kho dùng chung).",
+        );
+        if (primary) setKeyword(primary);
         setAiSuggestionNote(
-          res.recognition.keywords.primary_keyword
-            ? `Nhận diện video: "${res.recognition.keywords.primary_keyword}"`
+          primary
+            ? `Nhận diện video: "${primary}"`
             : "Video không đủ frame hoặc sản phẩm rõ ràng.",
         );
         setItems(res.local_search?.items ?? []);
@@ -356,12 +500,12 @@ export function SearchWorkspace() {
     const queryText = ad.title || ad.page_name || ad.library_id;
     setInputMethod("keyword");
     setKeyword(queryText);
-    void executeDiscoveryFetch({
+    void executeWorkspaceFetch({
+      mode: "search",
       activeTab: "all",
       cursorVal: null,
       append: false,
       submittedKeyword: queryText,
-      useSearchEndpoint: true,
     });
   };
 
@@ -379,11 +523,14 @@ export function SearchWorkspace() {
       <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-lg font-semibold tracking-tight text-zinc-950">
-              Tìm kiếm & Khám phá ADS Intelligence
+            <h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-zinc-950">
+              <Sparkles className="h-5 w-5 text-[#0866FF]" />
+              {viewMode === "discovery" ? "Khám phá quảng cáo" : "Tìm kiếm quảng cáo"}
             </h1>
             <p className="text-xs text-zinc-500">
-              Kho quảng cáo đọc trực tiếp dữ liệu trong Neon • Tìm kiếm từ khóa ưu tiên Neon và bổ sung từ Gateway khi nhấn Tìm kiếm
+              {viewMode === "discovery"
+                ? "Khám phá ngẫu nhiên các mẫu quảng cáo thực tế từ kho dùng chung • Nhấn Làm mới để đổi nhóm quảng cáo"
+                : "Kết quả tìm kiếm trực tiếp theo từ khóa / bộ lọc của bạn và tự động cập nhật vào kho dùng chung"}
             </p>
           </div>
 
@@ -441,8 +588,29 @@ export function SearchWorkspace() {
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}
                   placeholder="Nhập từ khóa sản phẩm, brand, Fanpage, domain hoặc Library ID (VD: Dép nam, Thịt trâu gác bếp)..."
-                  className="w-full rounded-lg border border-zinc-300 bg-white py-2.5 pl-9 pr-3 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none"
+                  className="w-full rounded-lg border border-zinc-300 bg-white py-2.5 pl-9 pr-8 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-[#0866FF] focus:outline-none"
                 />
+                {keyword && (
+                  <button
+                    type="button"
+                    aria-label="Xóa từ khóa và quay lại Khám phá"
+                    onClick={() => {
+                      setKeyword("");
+                      void executeWorkspaceFetch({
+                        mode: "discovery",
+                        activeTab: tab,
+                        cursorVal: null,
+                        append: false,
+                        submittedKeyword: null,
+                        nextSeed: createDiscoverySeed(),
+                        rememberCurrentIds: true,
+                      });
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-medium text-zinc-700">
                 <input
@@ -749,101 +917,165 @@ export function SearchWorkspace() {
         </div>
       )}
 
-      {/* Discovery Tabs + Sort Controls */}
+      {/* Discovery Tabs + Format Chips + Refresh / Sort Controls */}
       {authenticated && (
         <>
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap gap-1.5">
-              {DISCOVERY_TABS.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={item.hint}
-                    onClick={() => {
-                      setTab(item.id);
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex flex-wrap gap-1.5">
+                {DISCOVERY_TABS.map((item) => {
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={item.hint}
+                      onClick={() => {
+                        setTab(item.id);
+                        setNextCursor(null);
+                        void executeWorkspaceFetch({
+                          mode: viewMode,
+                          activeTab: item.id,
+                          cursorVal: null,
+                          append: false,
+                          nextSeed: createDiscoverySeed(),
+                        });
+                      }}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                        active
+                          ? "border-[#0866FF] bg-[#0866FF] text-white"
+                          : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {MEDIA_FORMAT_CHIPS.map((fmt) => {
+                  const active = mediaType === fmt.id;
+                  return (
+                    <button
+                      key={fmt.id}
+                      type="button"
+                      aria-label={fmt.aria}
+                      onClick={() => {
+                        setMediaType(fmt.id);
+                        setNextCursor(null);
+                        void executeWorkspaceFetch({
+                          mode: viewMode,
+                          activeTab: tab,
+                          cursorVal: null,
+                          append: false,
+                          nextMediaType: fmt.id,
+                          nextSeed: createDiscoverySeed(),
+                        });
+                      }}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                        active
+                          ? "border-[#0866FF]/40 bg-[#0866FF]/10 text-[#0866FF]"
+                          : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                      }`}
+                    >
+                      {fmt.label}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleRefreshDiscovery}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#0866FF]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#0866FF] hover:bg-[#0866FF]/10 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
+                  Làm mới quảng cáo
+                </button>
+              </div>
+            </div>
+
+            {viewMode === "search" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2">
+                <span className="text-xs font-medium text-blue-900">
+                  Đang hiển thị kết quả Tìm kiếm quảng cáo {keyword.trim() ? `cho “${keyword.trim()}”` : "theo bộ lọc"}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={sortBy}
+                    onChange={(e) => {
+                      const chosen = e.target.value as LocalSortField;
+                      setSortBy(chosen);
                       setNextCursor(null);
-                      void executeDiscoveryFetch({
-                        activeTab: item.id,
+                      void executeWorkspaceFetch({
+                        mode: "search",
+                        activeTab: tab,
                         cursorVal: null,
                         append: false,
+                        nextSort: chosen,
                       });
                     }}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
-                      active
-                        ? "border-[#0866FF] bg-[#0866FF] text-white"
-                        : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
-                    }`}
+                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800"
                   >
-                    {item.label}
+                    {SORT_OPTIONS.map((opt) => (
+                      <option
+                        key={opt.value}
+                        value={opt.value}
+                        disabled={opt.value === "relevance" && !keyword.trim()}
+                      >
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const flipped = sortDirection === "desc" ? "asc" : "desc";
+                      setSortDirection(flipped);
+                      setNextCursor(null);
+                      void executeWorkspaceFetch({
+                        mode: "search",
+                        activeTab: tab,
+                        cursorVal: null,
+                        append: false,
+                        nextDir: flipped,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:bg-zinc-50"
+                  >
+                    <ArrowDownUp className="h-3.5 w-3.5" />
+                    {sortDirection === "desc" ? "Giảm dần" : "Tăng dần"}
                   </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <select
-                value={sortBy}
-                onChange={(e) => {
-                  const chosen = e.target.value as LocalSortField;
-                  setSortBy(chosen);
-                  setNextCursor(null);
-                  void executeDiscoveryFetch({
-                    activeTab: tab,
-                    cursorVal: null,
-                    append: false,
-                    nextSort: chosen,
-                  });
-                }}
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800"
-              >
-                {SORT_OPTIONS.map((opt) => (
-                  <option
-                    key={opt.value}
-                    value={opt.value}
-                    disabled={opt.value === "relevance" && !keyword.trim()}
+                  <button
+                    type="button"
+                    onClick={handleRefreshDiscovery}
+                    className="rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#0866FF] border border-blue-200 hover:bg-blue-50"
                   >
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => {
-                  const flipped = sortDirection === "desc" ? "asc" : "desc";
-                  setSortDirection(flipped);
-                  setNextCursor(null);
-                  void executeDiscoveryFetch({
-                    activeTab: tab,
-                    cursorVal: null,
-                    append: false,
-                    nextDir: flipped,
-                  });
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50"
-              >
-                <ArrowDownUp className="h-3.5 w-3.5" />
-                {sortDirection === "desc" ? "Giảm dần" : "Tăng dần"}
-              </button>
-            </div>
+                    Quay lại Khám phá
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Scope & Freshness Banner */}
+          {/* Discovery / Search Mode Summary Banner */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs text-zinc-600">
             <span className="inline-flex items-center gap-2">
               <Database className="h-3.5 w-3.5 shrink-0 text-[#0866FF]" />
               <span className="rounded bg-[#0866FF]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0866FF]">
-                {dataSourceKind === "local"
-                  ? "Kho Neon"
-                  : dataSourceKind === "hybrid"
-                    ? "Neon + Gateway"
-                    : "Gateway -> Neon"}
+                {viewMode === "discovery"
+                  ? "Khám phá quảng cáo"
+                  : dataSourceKind === "gateway"
+                    ? "Tìm kiếm mới + Kho dùng chung"
+                    : dataSourceKind === "hybrid"
+                      ? "Kho dùng chung + Tìm kiếm mới"
+                      : "Tìm kiếm trong kho"}
               </span>
               <span>{scopeNote}</span>
             </span>
             <span className="tabular-nums text-[11px] text-zinc-500">
-              {freshnessLabel ? `Quan sát gần nhất: ${freshnessLabel}` : "Kho Neon hiện tại"} •{" "}
+              {freshnessLabel ? `Quan sát gần nhất: ${freshnessLabel} • ` : ""}
               {items.length} quảng cáo đang hiển thị
             </span>
           </div>
@@ -877,31 +1109,37 @@ export function SearchWorkspace() {
               <div className="rounded-xl border border-zinc-200 bg-white p-10 text-center">
                 <Database className="mx-auto h-8 w-8 text-zinc-300" />
                 <div className="mt-2 text-sm font-medium text-zinc-900">
-                  Không có quảng cáo phù hợp trong phạm vi kho nội bộ hiện tại
+                  Không có quảng cáo phù hợp với tiêu chí đang chọn
                 </div>
                 <p className="mt-1 text-xs text-zinc-500">
-                  Thử nới lỏng bộ lọc, chọn All platforms hoặc chuyển tab Tất cả ADS.
+                  Thử nới lỏng bộ lọc, chọn Tất cả định dạng hoặc nhấn Làm mới quảng cáo.
                 </p>
               </div>
             )
           )}
 
           {hasMore && nextCursor && (
-            <div className="flex justify-center pt-2">
+            <div ref={sentinelRef} className="flex flex-col items-center gap-2 pt-3">
+              {loadingMore && (
+                <div className="inline-flex items-center gap-2 text-xs text-zinc-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0866FF]" />
+                  Đang tải thêm quảng cáo...
+                </div>
+              )}
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || loadingMore}
                 onClick={() =>
-                  void executeDiscoveryFetch({
+                  void executeWorkspaceFetch({
+                    mode: viewMode,
                     activeTab: tab,
                     cursorVal: nextCursor,
                     append: true,
-                    useSearchEndpoint: Boolean(keyword.trim()),
                   })
                 }
                 className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-5 py-2 text-xs font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-50"
               >
-                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {(busy || loadingMore) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Tải thêm quảng cáo
               </button>
             </div>

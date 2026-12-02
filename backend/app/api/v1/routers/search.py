@@ -17,6 +17,7 @@ from backend.app.api.v1.deps import (
     get_app_settings,
     get_current_actor,
     get_customer_search_service,
+    get_discovery_feed_service,
     get_library_service,
     get_local_search_service,
     get_product_matching_service,
@@ -39,6 +40,9 @@ from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.discovery import (
     AdsLibraryService,
     AdsLibraryStatisticsService,
+    DiscoveryFeedQuery,
+    DiscoveryFeedResponse,
+    DiscoveryFeedService,
     WinningProductPage,
     WinningProductService,
 )
@@ -167,13 +171,31 @@ async def _run_primary_query_and_match(
     profile: ProductProfile,
     local_search: LocalSearchService,
     matcher: ProductMatchingService,
+    customer_search: CustomerSearchService | None = None,
+    actor: AuthenticatedActor | None = None,
+    idempotency_key: str | None = None,
 ) -> tuple[LocalFirstSearchResponse | None, MatchingResults]:
     if not queries or profile.name is None:
         return None, matcher.match(profile, ())
+    local_query = LocalSearchQuery.from_search_query(queries[0])
     local_resp = await local_search.search(
-        LocalSearchQuery.from_search_query(queries[0]),
+        local_query,
         execution_mode="local_only",
     )
+    if (
+        isinstance(local_search, LocalSearchService)
+        and customer_search is not None
+        and actor is not None
+        and idempotency_key is not None
+        and customer_search.orchestrator.settings.ads_live_requests_enabled
+        and customer_search.orchestrator.settings.collector_enabled
+    ):
+        local_resp = await customer_search.supplement_after_recognition(
+            actor,
+            query=local_query,
+            local_response=local_resp,
+            idempotency_key=idempotency_key,
+        )
     normalized_ads: list[NormalizedAd] = list(local_resp.items)
     matching = matcher.match_ads(profile, normalized_ads)
     return local_resp, matching
@@ -290,6 +312,9 @@ async def search_by_product_image(
         ProductRecognitionService, Depends(get_product_recognition_service)
     ],
     local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+    customer_search: Annotated[
+        CustomerSearchService, Depends(get_customer_search_service)
+    ],
     matcher: Annotated[ProductMatchingService, Depends(get_product_matching_service)],
     subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
     file: Annotated[UploadFile, File(...)],
@@ -325,6 +350,9 @@ async def search_by_product_image(
         profile=profile,
         local_search=local_search,
         matcher=matcher,
+        customer_search=customer_search,
+        actor=actor,
+        idempotency_key=resolved_key,
     )
     return ImageSearchResponse(
         recognition=result, local_search=local_resp, matching=matching
@@ -339,6 +367,9 @@ async def search_by_product_video(
         VideoProductRecognitionService, Depends(get_video_recognition_service)
     ],
     local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+    customer_search: Annotated[
+        CustomerSearchService, Depends(get_customer_search_service)
+    ],
     matcher: Annotated[ProductMatchingService, Depends(get_product_matching_service)],
     subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
     file: Annotated[UploadFile, File(...)],
@@ -386,6 +417,9 @@ async def search_by_product_video(
         profile=profile,
         local_search=local_search,
         matcher=matcher,
+        customer_search=customer_search,
+        actor=actor,
+        idempotency_key=resolved_key,
     )
     return VideoUploadSearchResponse(
         recognition=result, local_search=local_resp, matching=matching
@@ -400,6 +434,10 @@ async def search_by_video_url(
         VideoSearchPipelineService, Depends(get_video_pipeline_service)
     ],
     local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+    customer_search: Annotated[
+        CustomerSearchService, Depends(get_customer_search_service)
+    ],
+    matcher: Annotated[ProductMatchingService, Depends(get_product_matching_service)],
     subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> VideoSearchPipelineResult:
@@ -408,18 +446,83 @@ async def search_by_video_url(
         pipeline.preflight_url(
             payload.url, country=payload.country, query_index=payload.query_index
         )
+    resolved_key = _resolve_idempotency_key(idempotency_key)
     await _reserve_ai_quota(
         subscriptions,
         actor,
         operation_kind="video_recognition",
-        idempotency_key=_resolve_idempotency_key(idempotency_key),
+        idempotency_key=resolved_key,
     )
-    return await pipeline.search_by_url(
+    pipeline_result = await pipeline.search_by_url(
         payload.url,
         country=payload.country,
         local_search_service=local_search,
         query_index=payload.query_index,
     )
+    if (
+        isinstance(local_search, LocalSearchService)
+        and pipeline_result.executed_query is not None
+        and customer_search.orchestrator.settings.ads_live_requests_enabled
+        and customer_search.orchestrator.settings.collector_enabled
+        and len(pipeline_result.search_items)
+        < customer_search.orchestrator.settings.local_search_min_results
+    ):
+        derived_query = LocalSearchQuery.from_search_query(pipeline_result.executed_query)
+        baseline_resp = await local_search.search(derived_query, execution_mode="local_only")
+        enriched = await customer_search.supplement_after_recognition(
+            actor,
+            query=derived_query,
+            local_response=baseline_resp,
+            idempotency_key=resolved_key,
+        )
+        if enriched.upstream_attempted and enriched.items:
+            refreshed_matches = matcher.match_ads(
+                pipeline_result.product_profile, enriched.items
+            )
+            return pipeline_result.model_copy(
+                update={
+                    "search_source": "local_first",
+                    "search_items": list(enriched.items),
+                    "matching": refreshed_matches,
+                }
+            )
+    return pipeline_result
+
+
+@discovery_router.get("/feed", response_model=DiscoveryFeedResponse)
+async def get_discovery_feed(
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    entitlements: Annotated[ActorEntitlementBundle, Depends(get_actor_entitlements)],
+    service: Annotated[DiscoveryFeedService, Depends(get_discovery_feed_service)],
+    tab: LibraryTab = "all",
+    seed: str | None = None,
+    page_size: int | None = Query(default=None, ge=1, le=50),
+    cursor: str | None = None,
+) -> DiscoveryFeedResponse:
+    _ = (actor, entitlements)
+    return await service.get_feed(
+        DiscoveryFeedQuery(
+            tab=tab,
+            seed=seed,
+            page_size=page_size,
+            cursor=cursor,
+        )
+    )
+
+
+@discovery_router.post("/feed", response_model=DiscoveryFeedResponse)
+async def post_discovery_feed(
+    request: DiscoveryFeedQuery,
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    entitlements: Annotated[ActorEntitlementBundle, Depends(get_actor_entitlements)],
+    service: Annotated[DiscoveryFeedService, Depends(get_discovery_feed_service)],
+) -> DiscoveryFeedResponse:
+    _ = actor
+    if not entitlements.can_use_advanced_filters:
+        for field_name in _ADVANCED_FILTER_FIELDS:
+            if getattr(request.filters, field_name) is not None:
+                raise PermissionDeniedError()
+    return await service.get_feed(request)
 
 
 @discovery_router.get("/library", response_model=LibraryResponse)

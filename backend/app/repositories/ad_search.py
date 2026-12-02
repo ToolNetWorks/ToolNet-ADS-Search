@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -293,6 +293,35 @@ class AdSearchRepository:
         if not page_rows:
             return LocalAdSearchPage(rows=(), has_more=False)
 
+        items = await self._hydrate_page_rows(page_rows, criteria=criteria)
+        return LocalAdSearchPage(rows=items, has_more=has_more)
+
+    async def fetch_rows_by_ordered_ids(
+        self,
+        ordered_ids: Sequence[UUID],
+        *,
+        criteria: LocalAdSearchCriteria,
+    ) -> tuple[LocalAdSearchRow, ...]:
+        """Hydrate full LocalAdSearchRow contracts for pre-selected IDs in exact order."""
+        if not ordered_ids:
+            return ()
+        scoped_criteria = replace(
+            criteria,
+            include_advertisement_ids=tuple(ordered_ids),
+            exclude_advertisement_ids=(),
+            cursor_key=None,
+            page_size=len(ordered_ids),
+        )
+        page = await self.search(scoped_criteria)
+        by_id = {row.id: row for row in page.rows}
+        return tuple(by_id[ad_id] for ad_id in ordered_ids if ad_id in by_id)
+
+    async def _hydrate_page_rows(
+        self,
+        page_rows: Sequence[Any],
+        *,
+        criteria: LocalAdSearchCriteria,
+    ) -> tuple[LocalAdSearchRow, ...]:
         ad_ids = [row.id for row in page_rows]
         creatives_by_ad = await self._load_creatives(ad_ids)
         domains_by_ad = await self._load_verified_domains(ad_ids)
@@ -302,7 +331,7 @@ class AdSearchRepository:
             page_rows, criteria=criteria
         )
 
-        items = tuple(
+        return tuple(
             self._to_search_row(
                 row,
                 creatives=creatives_by_ad.get(row.id, ()),
@@ -314,7 +343,122 @@ class AdSearchRepository:
             )
             for row in page_rows
         )
-        return LocalAdSearchPage(rows=items, has_more=has_more)
+
+    def build_discovery_filter_context(
+        self, criteria: LocalAdSearchCriteria
+    ) -> tuple[Any, list[Any], Any, Any, Any]:
+        """Build shared base joins & predicates for policy-enforced feed selection."""
+        running_days_expr, _, _ = _running_days_expressions()
+        statement = (
+            select(Advertisement.id)
+            .select_from(Advertisement)
+            .outerjoin(
+                Fanpage,
+                and_(
+                    Advertisement.platform == Fanpage.platform,
+                    Advertisement.page_id == Fanpage.page_id,
+                ),
+            )
+        )
+        self_cgm: Any = None
+        duplicate_count_expr: Any = None
+        similar_creative_count_expr: Any = None
+        if _needs_duplicate_query_join(criteria):
+            self_cgm = aliased(CreativeGroupMember)
+            cg = aliased(CreativeGroup)
+            duplicate_count_expr, similar_creative_count_expr = (
+                _duplicate_metric_expressions(criteria=criteria, self_cgm=self_cgm)
+            )
+            statement = statement.outerjoin(
+                self_cgm,
+                and_(
+                    self_cgm.advertisement_id == Advertisement.id,
+                    self_cgm.algorithm_version == criteria.duplicate_algorithm_version,
+                ),
+            ).outerjoin(cg, cg.id == self_cgm.group_id)
+
+        score_alias = aliased(AdvertisementScore)
+        score_valid_pred = _score_validity_predicate(
+            score_alias=score_alias, criteria=criteria
+        )
+        statement = statement.outerjoin(
+            score_alias,
+            and_(
+                score_alias.advertisement_id == Advertisement.id,
+                score_alias.algorithm_version == criteria.scoring_algorithm_version,
+                score_alias.config_version == criteria.scoring_config_version,
+            ),
+        )
+
+        predicates: list[Any] = [self._source_policy_predicate(criteria)]
+        if criteria.require_verified_start_date:
+            verified_snapshot = aliased(AdvertisementObservation)
+            snapshot_source = aliased(AdvertisementSource)
+            snapshot_policy = advertisement_source_policy_predicate(
+                permitted_providers=criteria.permitted_providers,
+                evaluated_at=criteria.evaluated_at,
+                provider_allowed_countries=criteria.provider_allowed_countries,
+                ad_model=Advertisement,
+            )
+            predicates.append(
+                exists(
+                    select(1)
+                    .select_from(verified_snapshot)
+                    .join(
+                        snapshot_source,
+                        and_(
+                            snapshot_source.advertisement_id == verified_snapshot.advertisement_id,
+                            snapshot_source.provider == verified_snapshot.provider,
+                        ),
+                    )
+                    .where(
+                        verified_snapshot.advertisement_id == Advertisement.id,
+                        verified_snapshot.is_verified_observation.is_(True),
+                        verified_snapshot.start_date == Advertisement.start_date,
+                        verified_snapshot.start_date.is_not(None),
+                        verified_snapshot.observed_at <= criteria.evaluated_at,
+                        snapshot_policy,
+                    )
+                    .correlate(Advertisement)
+                )
+            )
+
+        if criteria.estimated_spend_min is not None or criteria.estimated_spend_max is not None or criteria.estimated_reach_min is not None or criteria.estimated_reach_max is not None:
+            analytics_payload = analytics_payload_expression(
+                context=criteria.estimation_context,
+                evaluated_at=criteria.evaluated_at,
+                benchmark_fingerprint=criteria.analytics_benchmark_fingerprint,
+                permitted_providers=criteria.permitted_providers,
+                provider_allowed_countries=criteria.provider_allowed_countries,
+            )
+            statement, estimation_expressions = join_metric_estimates(
+                statement,
+                context=criteria.estimation_context,
+                permitted_providers=criteria.permitted_providers,
+                provider_allowed_countries=criteria.provider_allowed_countries,
+                evaluated_at=criteria.evaluated_at,
+                analytics_payload=analytics_payload,
+            )
+            for metric in ("estimated_spend", "estimated_reach"):
+                lower = getattr(criteria, f"{metric}_min")
+                upper = getattr(criteria, f"{metric}_max")
+                if lower is not None:
+                    predicates.append(estimation_expressions[metric] >= lower)
+                if upper is not None:
+                    predicates.append(estimation_expressions[metric] <= upper)
+
+        predicates.extend(
+            _filter_predicates(
+                criteria,
+                running_days_expr=running_days_expr,
+                self_cgm=self_cgm,
+                duplicate_count_expr=duplicate_count_expr,
+                similar_creative_count_expr=similar_creative_count_expr,
+                score_alias=score_alias,
+                score_valid_pred=score_valid_pred,
+            )
+        )
+        return statement, predicates, score_alias, score_valid_pred, self_cgm
 
     def _build_search_statement(self, criteria: LocalAdSearchCriteria) -> Select[Any]:
         running_days_expr, running_basis_expr, running_cutoff_expr = (

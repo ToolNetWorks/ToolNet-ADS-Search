@@ -34,6 +34,7 @@ from backend.app.models import (  # noqa: F401 — register the complete schema.
     CreativeGroupMember,
     CreativeGroupSnapshotMember,
     CreativeGroupSnapshotRecord,
+    DiscoveryTelemetryDailyRow,
     Domain,
     Fanpage,
     FanpageTrackingSnapshot,

@@ -96,6 +96,12 @@ export interface AdminPolicyConfigSummary {
   history_retention_days: number;
   retention_batch_size: number;
   allow_live_refresh_for_paid_tiers: boolean;
+  discovery_feed_page_size: number;
+  discovery_prioritize_active: boolean;
+  discovery_prioritize_media: boolean;
+  discovery_prioritize_recent: boolean;
+  discovery_prioritize_scored: boolean;
+  discovery_diversity_enabled: boolean;
   effective_from: string;
   notes: string | null;
   updated_at: string;
@@ -155,6 +161,21 @@ export interface AdminAuditLogEntry {
   created_at: string;
 }
 
+export interface SharedWarehouseStats {
+  total_unique_ads: number;
+  total_fanpages_collected: number;
+  new_ads_today: number;
+  active_ads_count: number;
+  ads_with_image_count: number;
+  ads_with_video_count: number;
+  discovery_feed_serves_today: number;
+  discovery_feed_serves_total: number;
+  local_cache_requests_today: number;
+  local_cache_requests_total: number;
+  gateway_requests_today: number;
+  gateway_requests_total: number;
+}
+
 export interface AdminOverviewStats {
   generated_at: string;
   total_users: number;
@@ -174,6 +195,7 @@ export interface AdminOverviewStats {
     by_reason_code: Record<string, number>;
     counts_note: string;
   };
+  shared_warehouse: SharedWarehouseStats;
   quota_separation_note: string;
 }
 

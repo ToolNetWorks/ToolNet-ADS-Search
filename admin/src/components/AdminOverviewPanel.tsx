@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Activity, Cpu, Download, Loader2, Server, Users, Wallet } from "lucide-react";
+import { Activity, Cpu, Database, Download, Loader2, Server, Sparkles, Users, Wallet } from "lucide-react";
 import { useAdminAuth } from "@/context/AdminAuthContext";
 import { adminApi, AdminApiError } from "@/lib/api";
 import type { AdminCollectorJobSummary, AdminOverviewStats } from "@/types/admin";
@@ -118,6 +118,75 @@ export function AdminOverviewPanel() {
                 </div>
               </div>
             </div>
+
+            <section className="rounded-xl border border-zinc-200 bg-white p-5 space-y-4">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-950">
+                  <Database className="h-4 w-4 text-[#0866FF]" />
+                  Kho ADS dùng chung &amp; Discovery Feed Engine (Số liệu thực DB)
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-blue-700">
+                  <Sparkles className="h-3 w-3" /> Shared Warehouse Live Telemetry
+                </span>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs tabular-nums">
+                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="text-[11px] text-zinc-500">Tổng ADS unique trong kho</div>
+                  <div className="mt-1 text-xl font-bold text-zinc-950">
+                    {stats.shared_warehouse.total_unique_ads}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-500">
+                    Đang chạy: {stats.shared_warehouse.active_ads_count} • Mới hôm nay: {stats.shared_warehouse.new_ads_today}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="text-[11px] text-zinc-500">Fanpage đã thu thập</div>
+                  <div className="mt-1 text-xl font-bold text-zinc-950">
+                    {stats.shared_warehouse.total_fanpages_collected}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-500">
+                    Không trùng lặp theo (platform, library_id)
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="text-[11px] text-zinc-500">Phân loại Media công khai</div>
+                  <div className="mt-1 text-xl font-bold text-zinc-950">
+                    {stats.shared_warehouse.ads_with_image_count} ảnh / {stats.shared_warehouse.ads_with_video_count} video
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-500">
+                    Số ADS có creative media hợp lệ trong kho
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+                  <div className="text-[11px] text-zinc-500">Lượt hiển thị Discovery Feed</div>
+                  <div className="mt-1 text-xl font-bold text-zinc-950">
+                    {stats.shared_warehouse.discovery_feed_serves_today} hôm nay ({stats.shared_warehouse.discovery_feed_serves_total} tổng)
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-500">
+                    Phục vụ 0 chi phí Gateway / AI
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 text-xs tabular-nums">
+                <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/50 px-3.5 py-2.5">
+                  <span className="text-zinc-700 font-medium">Request phục vụ từ Cache / Kho Local</span>
+                  <span className="font-bold text-emerald-800">
+                    {stats.shared_warehouse.local_cache_requests_today} hôm nay / {stats.shared_warehouse.local_cache_requests_total} tổng
+                  </span>
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50/50 px-3.5 py-2.5">
+                  <span className="text-zinc-700 font-medium">Request gọi Gateway thật (Upstream)</span>
+                  <span className="font-bold text-blue-800">
+                    {stats.shared_warehouse.gateway_requests_today} hôm nay / {stats.shared_warehouse.gateway_requests_total} tổng
+                  </span>
+                </div>
+              </div>
+            </section>
 
             <div className="grid gap-4 lg:grid-cols-2">
               <section className="rounded-xl border border-zinc-200 bg-white p-5 space-y-3">

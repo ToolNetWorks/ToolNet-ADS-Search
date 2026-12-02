@@ -45,6 +45,7 @@ from backend.app.services.collector.service import CollectorService
 from backend.app.services.discovery import (
     AdsLibraryService,
     AdsLibraryStatisticsService,
+    DiscoveryFeedService,
     WinningProductService,
 )
 from backend.app.services.history_favorites import (
@@ -275,6 +276,12 @@ def get_library_service(
     local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
 ) -> AdsLibraryService:
     return AdsLibraryService(local_search_service=local_search)
+
+
+def get_discovery_feed_service(
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+) -> DiscoveryFeedService:
+    return DiscoveryFeedService(local_search_service=local_search)
 
 
 def get_statistics_service(

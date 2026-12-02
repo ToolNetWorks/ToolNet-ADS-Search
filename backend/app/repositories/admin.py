@@ -3,23 +3,27 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.admin import (
     AdminAuditLogRow,
     AdminPolicyConfigRow,
     BenchmarkRecordRow,
+    DiscoveryTelemetryDailyRow,
 )
+from backend.app.models.advertisement import Advertisement
+from backend.app.models.creative import Creative
 from backend.app.models.estimation import (
     AdvertisementAnalytics,
     AdvertisementMetricEstimate,
 )
+from backend.app.models.fanpage import Fanpage
 from backend.app.models.ingestion import CollectorJob
 from backend.app.models.subscription import (
     PaymentTransactionRow,
@@ -332,12 +336,111 @@ class AdminOperationsRepository:
             )
         ).one()
 
+        gateway_total_ledger = int(
+            (
+                await self.session.scalar(
+                    select(
+                        func.coalesce(
+                            func.sum(UsageLedgerEntryRow.upstream_requests_made), 0
+                        )
+                    )
+                )
+            )
+            or 0
+        )
+
+        day_start = datetime(day_utc.year, day_utc.month, day_utc.day, tzinfo=UTC)
+        day_end = day_start + timedelta(days=1)
+        has_image_expr = exists().where(
+            Creative.advertisement_id == Advertisement.id,
+            Creative.media_type == "image",
+            Creative.media_url.is_not(None),
+        )
+        has_video_expr = exists().where(
+            Creative.advertisement_id == Advertisement.id,
+            Creative.media_type == "video",
+            Creative.media_url.is_not(None),
+        )
+        ad_counts = (
+            await self.session.execute(
+                select(
+                    func.count(Advertisement.id).label("total_unique_ads"),
+                    func.count(Advertisement.id)
+                    .filter(
+                        and_(
+                            Advertisement.first_seen_at >= day_start,
+                            Advertisement.first_seen_at < day_end,
+                        )
+                    )
+                    .label("new_ads_today"),
+                    func.count(Advertisement.id)
+                    .filter(Advertisement.status == "active")
+                    .label("active_ads_count"),
+                    func.count(Advertisement.id)
+                    .filter(has_image_expr)
+                    .label("ads_with_image_count"),
+                    func.count(Advertisement.id)
+                    .filter(has_video_expr)
+                    .label("ads_with_video_count"),
+                )
+            )
+        ).one()
+
+        total_fanpages_collected = int(
+            (await self.session.scalar(select(func.count()).select_from(Fanpage))) or 0
+        )
+
+        telemetry_row = (
+            await self.session.execute(
+                select(
+                    func.coalesce(
+                        func.sum(DiscoveryTelemetryDailyRow.discovery_feed_serves), 0
+                    ).label("feed_total"),
+                    func.coalesce(
+                        func.sum(DiscoveryTelemetryDailyRow.discovery_feed_serves).filter(
+                            DiscoveryTelemetryDailyRow.telemetry_day_utc == day_utc
+                        ),
+                        0,
+                    ).label("feed_today"),
+                    func.coalesce(
+                        func.sum(DiscoveryTelemetryDailyRow.local_search_served), 0
+                    ).label("local_total"),
+                    func.coalesce(
+                        func.sum(DiscoveryTelemetryDailyRow.local_search_served).filter(
+                            DiscoveryTelemetryDailyRow.telemetry_day_utc == day_utc
+                        ),
+                        0,
+                    ).label("local_today"),
+                    func.coalesce(
+                        func.sum(DiscoveryTelemetryDailyRow.gateway_search_served), 0
+                    ).label("gateway_tel_total"),
+                )
+            )
+        ).one()
+
+        upstream_today = int(provider_totals[0] or 0)
         return {
             "total_users": total_users,
             "total_tenants": total_tenants,
             "active_subscriptions": active_subs,
             "paid_revenue_total": Decimal(str(paid_rev or 0)),
             "customer_operations_today": customer_ops,
-            "upstream_requests_today": int(provider_totals[0] or 0),
+            "upstream_requests_today": upstream_today,
             "ai_requests_today": int(provider_totals[1] or 0),
+            "shared_warehouse": {
+                "total_unique_ads": int(ad_counts.total_unique_ads or 0),
+                "total_fanpages_collected": total_fanpages_collected,
+                "new_ads_today": int(ad_counts.new_ads_today or 0),
+                "active_ads_count": int(ad_counts.active_ads_count or 0),
+                "ads_with_image_count": int(ad_counts.ads_with_image_count or 0),
+                "ads_with_video_count": int(ad_counts.ads_with_video_count or 0),
+                "discovery_feed_serves_today": int(telemetry_row.feed_today or 0),
+                "discovery_feed_serves_total": int(telemetry_row.feed_total or 0),
+                "local_cache_requests_today": int(telemetry_row.local_today or 0),
+                "local_cache_requests_total": int(telemetry_row.local_total or 0),
+                "gateway_requests_today": upstream_today,
+                "gateway_requests_total": max(
+                    gateway_total_ledger, int(telemetry_row.gateway_tel_total or 0)
+                ),
+            },
         }
