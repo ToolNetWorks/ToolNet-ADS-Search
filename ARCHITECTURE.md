@@ -1,9 +1,9 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith. TASK 06.1/06.A/06.2/06.3/06.4, TASK 07, TASK 08, TASK 09, TASK 10, TASK 11/11.1 and TASK 12 are complete within their documented database/offline scopes. TASK 12 is **DONE — Neon schema verified** at Alembic head `9e61a1f84c20` (report: `docs/TASK_12_WINNING_PRODUCT_DISCOVERY.md`). **TASK 13 NEXT; TASK 04 remains IN PROGRESS; progress 11/19.** Live collection and source-storage permissions remain unverified; this document distinguishes implemented scope from future expansion.
+Status: modular monolith. TASK 06.1/06.A/06.2/06.3/06.4, TASK 07, TASK 08, TASK 09, TASK 10, TASK 11/11.1, TASK 12, and TASK 13 (offline) are complete within their documented database/offline scopes. TASK 12 is **DONE — Neon schema verified** at Alembic head `9e61a1f84c20` (report: `docs/TASK_12_WINNING_PRODUCT_DISCOVERY.md`). TASK 13 (Campaign Builder & Budget Planner) is **DONE OFFLINE**, reusing schema `9e61a1f84c20` (report: `docs/TASK_13_CAMPAIGN_BUILDER.md`). **TASK 14 NEXT; TASK 04 remains IN PROGRESS; progress 12/19.** Live collection and source-storage permissions remain unverified; this document distinguishes implemented scope from future expansion.
 
-TASK 11.1 (Advanced ADS Cost & Performance Intelligence) is **DONE — Neon schema verified** at `d4ca08fcb15b`. Finalize applied `3488a1c99641 → d4ca08fcb15b` through the verified direct endpoint; pooled read-only acceptance passed with all 20 application tables empty. TASK 12/13/17/18 responsibilities are documented in their respective roadmap sections. Current status: TASK 12 DONE, TASK 13 NEXT, TASK 04 IN PROGRESS, progress 11/19. See `docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md`.
+TASK 11.1 (Advanced ADS Cost & Performance Intelligence) is **DONE — Neon schema verified** at `d4ca08fcb15b`. Finalize applied `3488a1c99641 → d4ca08fcb15b` through the verified direct endpoint; pooled read-only acceptance passed with all 20 application tables empty. TASK 12/13/17/18 responsibilities are documented in their respective roadmap sections. Current status: TASK 12 DONE, TASK 13 DONE OFFLINE, TASK 14 NEXT, TASK 04 IN PROGRESS, progress 12/19. See `docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md`.
 
 ## Overall architecture
 
@@ -48,6 +48,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   ├── discovery_scores.py     # verified snapshot/scope guards for discovery tabs
 │   │   │   ├── advertisements.py
 │   │   │   ├── base.py
+│   │   │   ├── campaign.py             # authorized source reads & tenant-scoped draft store contract
 │   │   │   ├── creatives.py
 │   │   │   ├── discovery.py            # authorized library aggregate statistics
 │   │   │   ├── domains.py
@@ -67,6 +68,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   ├── schemas/
 │   │   │   ├── ads.py                  # provider-neutral normalized ADS
 │   │   │   ├── analytics.py            # shared nullable source/cost/performance/budget response
+│   │   │   ├── campaign.py             # shared campaign ownership, entitlement & draft persistence contracts
 │   │   │   ├── metrics.py              # shared evidence, measurement scope & comparison context
 │   │   │   └── search.py               # shared submitted SearchQuery contract
 │   │   ├── services/
@@ -80,6 +82,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   │   ├── fanpage/            # FanpageAnalyzerService & offline URL/ID/name parser
 │   │   │   │   ├── history/            # AdGrowthHistoryService, running duration & timeline
 │   │   │   │   └── scoring/            # AdScoringService, Burst Index & Scaling Score (TASK 10)
+│   │   │   ├── campaign/               # CampaignBuilderService, Budget Planner, Templates, Drafts & Export (TASK 13)
 │   │   │   ├── collector/              # ingestion, policy, provenance, sync, lifecycle, retention
 │   │   │   │   ├── lifecycle.py        # atomic queued claim, lease & crash recovery
 │   │   │   │   ├── retention.py        # batched dry-run/cleanup & fail-closed quarantine
@@ -123,6 +126,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 └── tests/
     ├── fixtures/                       # synthetic offline fixtures (gateway, vision, video, matching, collector, local_search)
     ├── integration/
+    │   ├── test_campaign_builder_postgres.py
     │   ├── test_collector_postgres.py
     │   ├── test_database_foundation_postgres.py
     │   ├── test_domain_fanpage_postgres.py
@@ -172,7 +176,7 @@ backend/app/
 │   │   ├── history/                    # existing (TASK 09 — Neon verified de0a6b6edd30)
 │   │   ├── scoring/                    # existing (TASK 10 — Neon verified f8b5ec856d8c)
 │   │   └── estimation/                 # existing (TASK 11 — Neon verified 3488a1c99641)
-│   ├── campaign/                       # planned
+│   ├── campaign/                       # existing (TASK 13 offline — schema 9e61a1f84c20 reused)
 │   ├── auth/                           # planned
 │   ├── users/                          # planned
 │   ├── subscriptions/                  # planned
@@ -277,6 +281,7 @@ Existing fields are grouped by Application, Database, ADS Gateway, Vision, Media
 - TASK 11 finalize verified 68 targeted tests, scoped Ruff/Mypy (29 files), 177 reverse-order offline imports/startup with 0 AST boundary violations, local Alembic history/current/check, and exactly one full PostgreSQL 17 local pytest run: **889 passed, 0 skipped** (101.88s, one existing Starlette deprecation warning). Only two static-check issues in tests were corrected during finalize; production algorithms were preserved.
 - TASK 11.1 backend verification: scoped Ruff/Mypy pass (31 files), 182 offline imports/startup and clean AST boundaries, local migration current/check/catalog verified (116 valid indexes, 190 validated constraints). Final full PostgreSQL 17 pytest: **920 passed, 0 skipped** (107.62s). An earlier run found two legacy whole-response equality assertions; those retain source-field equality and now assert the added analytics contract. The final rerun followed that scoped fix. Finalize preserved all source/tests/migrations/config, applied and verified the Neon migration, and did not rerun pytest. Secret/artifact scan found 0 issues across 34 changed files; acceptance details are in the TASK 11.1 report.
 - TASK 12 finalize: all 63 analytics public exports resolved; static dependency graph covered 186 backend modules with zero cycles when `TYPE_CHECKING`-only imports are excluded. Full local PostgreSQL 17.12 pytest: **926 passed** (one existing Starlette/httpx deprecation warning); Ruff passed on `backend tests migrations`; scoped Mypy passed on 11 changed production modules. Neon advanced `d4ca08fcb15b → 9e61a1f84c20`; `current`/`heads` point to head and `alembic check` is clean. Pooled read-only smoke verified the new table (12 columns/5 constraints/4 indexes), returned an empty local page, and left all 21 application tables at 0 rows. No API/AI/live traffic or synthetic Neon records. Product grouping is limited to each authorized Local Search page. See the TASK 12 report.
+- TASK 13 offline: 47 campaign public exports verified; static dependency graph covered 196 backend modules with zero cycles excluding `TYPE_CHECKING`; 195 offline imports, `create_app()` (0 product routes), and AST boundary checks passed with 0 violations. Ruff passed on `backend tests migrations`; scoped Mypy passed on 13 source/test files; Alembic local PG17 check remained clean at `9e61a1f84c20` (reused; no Neon migration). Full local PostgreSQL 17.12 pytest: **945 passed, 0 skipped** (116.36s, 1 existing Starlette deprecation warning). Report: `docs/TASK_13_CAMPAIGN_BUILDER.md`.
 
 ## Deployment strategy
 

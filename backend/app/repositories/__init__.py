@@ -3,6 +3,10 @@
 from backend.app.repositories.ad_search import AdSearchRepository
 from backend.app.repositories.advertisements import AdvertisementRepository
 from backend.app.repositories.base import BaseRepository
+from backend.app.repositories.campaign import (
+    CampaignSourceRepository,
+    InMemoryCampaignDraftStore,
+)
 from backend.app.repositories.creatives import CreativeRepository
 from backend.app.repositories.discovery import DiscoveryRepository
 from backend.app.repositories.domains import DomainRepository
@@ -26,6 +30,7 @@ __all__ = [
     "AdvertisementRepository",
     "AdvertisementSourceRepository",
     "BaseRepository",
+    "CampaignSourceRepository",
     "CollectorJobRepository",
     "CreativeRepository",
     "DiscoveryRepository",
@@ -34,6 +39,7 @@ __all__ = [
     "EstimationRepository",
     "FanpageRepository",
     "HistoryRepository",
+    "InMemoryCampaignDraftStore",
     "IngestionBatchRepository",
     "MetricEvidenceRepository",
     "RetentionRepository",
