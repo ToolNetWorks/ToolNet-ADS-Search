@@ -28,6 +28,7 @@ class SourceStoragePolicy(BaseModel):
     policy_reference: str | None = Field(default=None, min_length=1, max_length=255)
     license_type: str | None = Field(default=None, min_length=1, max_length=120)
     terms_url: str | None = Field(default=None, max_length=500)
+    allow_display: bool = False
     allow_creative_urls: bool = False
     allow_cdn_media_urls: bool = False
     allow_observations: bool = True
@@ -57,6 +58,11 @@ class SourceStoragePolicy(BaseModel):
             raise ValueError(
                 "retention_period_days is required when retention_policy is until_expiry."
             )
+        if self.allow_display:
+            if self.permission_status.casefold() in {"unverified", "denied", "unknown", "revoked", "expired"}:
+                raise ValueError("Display permission requires a verified permission_status.")
+            if not self.permission_reference and not self.policy_reference:
+                raise ValueError("Display permission requires an explicit reference.")
         if self.storage_right == "storable":
             if self.retention_policy not in {"allowed", "until_expiry"}:
                 raise ValueError(

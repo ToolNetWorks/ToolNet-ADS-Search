@@ -130,9 +130,9 @@ class LocalFirstSearchOrchestrator:
         country = request.query.filters.country or self.settings.default_country
         if policy.allowed_countries is not None and country != "ALL" and country not in policy.allowed_countries:
             return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "failed_source_scope", "partial_result": True, "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
-        if policy.storage_right == "denied":
+        if policy.storage_right != "storable" and not policy.allow_display:
             return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "failed_source_permission", "partial_result": True, "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
-        if policy.storage_right == "temporary_cache_only":
+        if policy.storage_right != "storable":
             now = datetime.now(UTC)
             existing = {ad.library_id for ad in local_result.items}
             temporary = []
