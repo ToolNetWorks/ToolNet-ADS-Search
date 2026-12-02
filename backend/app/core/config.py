@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -52,7 +53,16 @@ class Settings(BaseSettings):
     search_cache_ttl: int = Field(default=21600, ge=60)
 
     # Database
+    # DATABASE_URL is retained for legacy configuration only; ADS Search never
+    # uses it as a fallback for its dedicated Search database.
     database_url: SecretStr | None = None
+    search_database_url: SecretStr | None = None
+    search_direct_database_url: SecretStr | None = None
+    search_db_pool_size: int = Field(default=3, ge=1, le=10)
+    search_db_max_overflow: int = Field(default=2, ge=0, le=10)
+    search_db_pool_timeout: int = Field(default=15, ge=1, le=120)
+    search_db_pool_recycle: int = Field(default=300, ge=1, le=3600)
+    search_db_query_timeout: int = Field(default=30, ge=1, le=300)
     redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
 
     # Vector Database
@@ -125,9 +135,7 @@ class Settings(BaseSettings):
     sepay_webhook_secret: SecretStr | None = None
 
     # Logging
-    log_level: Literal[
-        "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"
-    ] = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     log_format: Literal["json", "console"] = "console"
 
@@ -144,6 +152,53 @@ class Settings(BaseSettings):
             raise ValueError(
                 "VIDEO_SELECTED_FRAMES must not exceed VIDEO_CANDIDATE_FRAMES"
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_search_database_urls(self) -> "Settings":
+        pooled_secret = self.search_database_url
+        direct_secret = self.search_direct_database_url
+
+        if pooled_secret is None and direct_secret is None:
+            return self
+
+        if pooled_secret is None or direct_secret is None:
+            raise ValueError("Both Search Database URLs must be configured together.")
+
+        pooled = _parse_search_neon_url(pooled_secret)
+        direct = _parse_search_neon_url(direct_secret)
+
+        pooled_host = (pooled.host or "").split(".", 1)[0]
+        direct_host = (direct.host or "").split(".", 1)[0]
+        if not pooled_host.endswith("-pooler"):
+            raise ValueError("SEARCH_DATABASE_URL must use the Neon pooled endpoint.")
+        if direct_host.endswith("-pooler"):
+            raise ValueError(
+                "SEARCH_DIRECT_DATABASE_URL must use the Neon direct endpoint."
+            )
+
+        if _neon_project_endpoint(pooled) != _neon_project_endpoint(direct):
+            raise ValueError(
+                "Pooled and direct Search Database URLs must target the same "
+                "Neon project endpoint."
+            )
+
+        if (
+            pooled.database != direct.database
+            or pooled.username != direct.username
+            or pooled.password != direct.password
+        ):
+            raise ValueError(
+                "Pooled and direct Search Database URLs must target the "
+                "same database and credentials."
+            )
+
+        database_name = (pooled.database or "").casefold().replace("_", "-")
+        if database_name != "toolnet-ads-search":
+            raise ValueError(
+                "Search Database URLs must use the dedicated toolnet-ads-search database."
+            )
+
         return self
 
     @property
@@ -183,9 +238,7 @@ class Settings(BaseSettings):
         if self.toolzerhub_api_key is None:
             return False
 
-        return bool(
-            self.toolzerhub_api_key.get_secret_value().strip()
-        )
+        return bool(self.toolzerhub_api_key.get_secret_value().strip())
 
     @property
     def has_ads_api_internal_key(self) -> bool:
@@ -216,3 +269,45 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings()
+
+
+def _parse_search_neon_url(secret: SecretStr) -> URL:
+    """Validate a database URL without including credentials in error messages."""
+
+    try:
+        url = make_url(secret.get_secret_value())
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("Search Database URL is invalid.") from None
+
+    if url.drivername not in {"postgresql", "postgresql+asyncpg"}:
+        raise ValueError("Search Database URLs must use PostgreSQL with AsyncPG.")
+
+    host = (url.host or "").casefold().rstrip(".")
+    if not host.startswith("ep-") or not host.endswith(".neon.tech"):
+        raise ValueError("Search Database URLs must point to Neon PostgreSQL.")
+
+    if not url.username or url.password is None or not url.database:
+        raise ValueError("Search Database URLs require a database and credentials.")
+
+    ssl_mode = str(url.query.get("sslmode", url.query.get("ssl", ""))).casefold()
+    if ssl_mode not in {"require", "verify-ca", "verify-full"}:
+        raise ValueError("Search Database URLs must require encrypted SSL.")
+
+    return url
+
+
+def _neon_project_endpoint(url: URL) -> tuple[str, int | None]:
+    """Treat Neon pooled and direct hostnames for one endpoint as identical."""
+
+    host = (url.host or "").casefold().rstrip(".")
+    if not host.endswith(".neon.tech"):
+        raise ValueError("Search Database URLs must point to Neon PostgreSQL.")
+
+    endpoint = host.removesuffix(".neon.tech").split(".", 1)
+    if len(endpoint) != 2:
+        raise ValueError("Search Database URLs must point to a Neon endpoint.")
+    project_host, neon_suffix = endpoint
+    if project_host.endswith("-pooler"):
+        project_host = project_host.removesuffix("-pooler")
+
+    return f"{project_host}.{neon_suffix}.neon.tech", url.port
