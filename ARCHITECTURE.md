@@ -200,9 +200,8 @@ backend/app/
 │   │   └── estimation/                 # existing (TASK 11 — Neon verified 3488a1c99641)
 │   ├── campaign/                       # existing (TASK 13 offline — schema 9e61a1f84c20 reused)
 │   ├── history_favorites/              # existing (TASK 14 offline — schema 9e61a1f84c20 reused)
-│   ├── auth/                           # existing (TASK 15 offline — local PG17 schema 4f799bf2c318)
-│   ├── subscriptions/                  # planned (TASK 16)
-│   └── payments/                      # planned
+│   ├── auth/                           # existing (TASK 15 — Neon schema verified 4f799bf2c318)
+│   ├── subscriptions/                  # existing (TASK 16 — Neon schema verified 661b47270aac; includes SePay payments)
 ├── workers/                            # existing bounded runners (TASK 06.4; no daemons)
 ├── middleware/                         # planned HTTP concerns
 └── utils/                              # existing; only genuinely shared helpers
@@ -221,7 +220,7 @@ The planned domain names follow the roadmap. Do not create speculative services,
 
 | Directory | Responsibility and constraints |
 |---|---|
-| `backend/app/api/` | HTTP routing/composition, dependencies, authentication and request/response validation. Keep routes thin; delegate use cases. Active error mapping exists; product routes do not. |
+| `backend/app/api/` | HTTP routing/composition, dependencies, authentication, and request/response validation for `/api/v1`. Keep routes thin; delegate use cases to services. |
 | `core/` | One Pydantic Settings source, shared security/logging/exceptions. HTTP handlers now live under `api/`; the old path is a compatibility bridge only. |
 | `db/` | Async engine/session, base metadata, and transaction/health lifecycle. URL sanitization implementation is in `utils/`; the old db path is compatibility-only. |
 | `models/` | SQLAlchemy persistence mappings and storage invariants. No API or service imports. |
@@ -313,7 +312,8 @@ Existing fields are grouped by Application, Database, ADS Gateway, Vision, Media
 - TASK 04.3 Facebook/Instagram integration offline: 23 `providers.media` exports and 9 `services.media.sources` exports verified; static dependency graph covered 203 backend modules with zero cycles excluding `TYPE_CHECKING`; offline imports & `create_app()` passed with 0 `/api/` product routes. Ruff passed on `backend tests migrations`; scoped Mypy passed on 27 source/test files. Full local PostgreSQL 17.12 pytest: **982 passed, 0 skipped** (120.73s, 1 existing Starlette deprecation warning). Report: `docs/TASK_04_3_VIDEO_URL_ADAPTER.md`.
 - TASK 04.4 Ultra-Lightweight ADS Media Downloader offline: 13 `services.media.downloads` exports verified; static dependency graph covered 210 backend modules with zero cycles excluding `TYPE_CHECKING`; offline imports & `create_app()` passed with 0 `/api/` product routes. Ruff passed on `backend tests migrations`; scoped Mypy passed on 8 files. Full local PostgreSQL 17.12 pytest: **1003 passed, 0 skipped** (121.73s, 1 existing Starlette deprecation warning). Report: `docs/TASK_04_4_ADS_MEDIA_DOWNLOADER.md`.
 - TASK 14 Search History & Favorites offline: 27 `services.history_favorites` exports verified; static dependency graph covered 218 backend modules with zero cycles excluding `TYPE_CHECKING`; 217 `backend.app.*` offline imports & `create_app()` passed with 0 `/api/` product routes and 0 schema-layer boundary violations. Ruff passed on `backend tests migrations`; scoped Mypy passed on 12 source/test files; Alembic head `9e61a1f84c20` reused unchanged. Full local PostgreSQL 17.12 pytest: **1010 passed, 0 skipped** (127.70s, 1 existing Starlette deprecation warning). Report: `docs/TASK_14_SEARCH_HISTORY_FAVORITES.md`.
-- TASK 15 User Management & Persistent Customer Data offline: 33 `services.auth` exports verified; 229 `backend.app.*` offline imports & static DAG across 238 modules (`0` cycles excluding `TYPE_CHECKING`); `create_app()` exposes 54 `/api/v1` OpenAPI paths with zero startup DB/network I/O. Alembic roundtrip `9e61a1f84c20 ↔ 4f799bf2c318` clean on local PG17 (Neon sync scheduled with TASK 16). Ruff passed (`backend tests migrations`); Mypy passed (`28 source files`); targeted TASK 14/15 unit & PG17 suite passed (**30 passed in 12.27s**). Report: `docs/TASK_15_USER_MANAGEMENT_AND_API.md`.
+- TASK 15 User Management & Persistent Customer Data (**DONE — Neon schema verified** `4f799bf2c318`): 33 `services.auth` exports verified; 229 `backend.app.*` offline imports & static DAG across 238 modules (`0` cycles excluding `TYPE_CHECKING`); `create_app()` exposes 54 `/api/v1` OpenAPI paths with zero startup DB/network I/O. Alembic roundtrip `9e61a1f84c20 ↔ 4f799bf2c318` clean on local PG17 and synced with Neon. Ruff passed (`backend tests migrations`); Mypy passed (`28 source files`); targeted TASK 14/15 PG17 suite passed (**30 passed in 12.27s**). Report: `docs/TASK_15_USER_MANAGEMENT_AND_API.md`.
+- TASK 16 Subscriptions, Usage Metering & SePay Payments (**DONE — Neon schema verified** `661b47270aac`): Alembic `661b47270aac` verified `upgrade ↔ downgrade ↔ upgrade` & `alembic check` on local PG17, `MediaDownloadConcurrencyError` moved to `schemas/media_download.py` (preserving backward re-export in `services/media/downloads/exceptions.py`) so `repositories/` has zero service imports; `create_app()` exposes 59 `/api/v1` OpenAPI paths. Ruff (`backend tests migrations`) clean, Mypy clean (`14 source files`), targeted TASK 15/16 unit & PG17 suite passed (**51 passed, 1 warning in 12.10s**). Neon upgraded direct `9e61a1f84c20 → 4f799bf2c318 → 661b47270aac (head)`, `alembic check` clean; pooled `SET TRANSACTION READ ONLY` verified all `37` ORM tables at `0` rows, `SubscriptionService.list_plans()` returned `()`, and all live flags (`ads_live`, `vision_live`, `collector_live`, `video_source_live`) stayed `False`. Report: `docs/TASK_16_SUBSCRIPTIONS_AND_PAYMENTS.md`.
 
 ## Deployment strategy
 

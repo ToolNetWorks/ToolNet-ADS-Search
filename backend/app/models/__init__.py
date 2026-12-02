@@ -26,6 +26,15 @@ from backend.app.models.scoring import (
     SCORING_CONFIG_VERSION,
     AdvertisementScore,
 )
+from backend.app.models.subscription import (
+    MediaDownloadLedgerRow,
+    PaymentTransactionRow,
+    PaymentWebhookEventRow,
+    SubscriptionPlanRow,
+    TenantSubscriptionRow,
+    UsageDailyCounterRow,
+    UsageLedgerEntryRow,
+)
 from backend.app.models.user import ApiRateLimitBucket, Tenant, User, UserSession
 from backend.app.models.user_activity import (
     CampaignDraftRow,
@@ -62,8 +71,15 @@ __all__ = [
     "FavoriteCollectionItemRow",
     "FavoriteCollectionRow",
     "IngestionBatch",
+    "MediaDownloadLedgerRow",
+    "PaymentTransactionRow",
+    "PaymentWebhookEventRow",
     "SearchHistoryRow",
+    "SubscriptionPlanRow",
     "Tenant",
+    "TenantSubscriptionRow",
+    "UsageDailyCounterRow",
+    "UsageLedgerEntryRow",
     "User",
     "UserSession",
     "ad_snapshot_domains",

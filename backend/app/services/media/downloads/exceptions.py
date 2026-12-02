@@ -7,6 +7,16 @@ from backend.app.core.exceptions import (
     PermissionDeniedError,
     RateLimitError,
 )
+from backend.app.schemas.media_download import MediaDownloadConcurrencyError
+
+__all__ = [
+    "MediaDownloadConcurrencyError",
+    "MediaDownloadEntitlementError",
+    "MediaDownloadQuotaExceededError",
+    "MediaDownloadSizeLimitError",
+    "MediaDownloadUnavailableError",
+    "MediaDownloadValidationError",
+]
 
 
 class MediaDownloadUnavailableError(MediaProcessingError):
@@ -35,12 +45,6 @@ class MediaDownloadQuotaExceededError(RateLimitError):
     code = "DOWNLOAD_DAILY_QUOTA_EXCEEDED"
     status_code = 429
     message = "Daily media download request limit exceeded"
-
-
-class MediaDownloadConcurrencyError(RateLimitError):
-    code = "DOWNLOAD_CONCURRENCY_LIMIT_EXCEEDED"
-    status_code = 429
-    message = "Concurrent media download request limit exceeded"
 
 
 class MediaDownloadSizeLimitError(MediaProcessingError):

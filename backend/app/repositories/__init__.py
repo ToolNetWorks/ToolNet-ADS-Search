@@ -31,6 +31,12 @@ from backend.app.repositories.observations import AdvertisementObservationReposi
 from backend.app.repositories.retention import RetentionRepository
 from backend.app.repositories.scoring import ScoringRepository
 from backend.app.repositories.sources import AdvertisementSourceRepository
+from backend.app.repositories.subscriptions import (
+    PaymentRepository,
+    PostgresMediaDownloadLedger,
+    SubscriptionRepository,
+    UsageMeteringRepository,
+)
 from backend.app.repositories.users import (
     RateLimitRepository,
     SessionRepository,
@@ -59,13 +65,17 @@ __all__ = [
     "InMemorySearchHistoryRepository",
     "IngestionBatchRepository",
     "MetricEvidenceRepository",
+    "PaymentRepository",
     "PostgresCampaignDraftStore",
     "PostgresFavoritesRepository",
+    "PostgresMediaDownloadLedger",
     "PostgresSearchHistoryRepository",
     "RateLimitRepository",
     "RetentionRepository",
     "ScoringRepository",
     "SessionRepository",
+    "SubscriptionRepository",
     "TenantRepository",
+    "UsageMeteringRepository",
     "UserRepository",
 ]

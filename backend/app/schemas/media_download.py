@@ -15,6 +15,15 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
+from backend.app.core.exceptions import RateLimitError
+
+
+class MediaDownloadConcurrencyError(RateLimitError):
+    code = "DOWNLOAD_CONCURRENCY_LIMIT_EXCEEDED"
+    status_code = 429
+    message = "Concurrent media download request limit exceeded"
+
+
 MediaDeliveryMethod = Literal["DIRECT_CDN_DOWNLOAD", "HTTP_302_REDIRECT"]
 MediaDownloadAssetKind = Literal["video", "image", "thumbnail"]
 MediaUrlClassification = Literal[

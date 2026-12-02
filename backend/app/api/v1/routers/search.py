@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from typing import Annotated
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 
 from backend.app.api.v1.deps import (
     ActorEntitlementBundle,
@@ -13,6 +14,7 @@ from backend.app.api.v1.deps import (
     get_library_service,
     get_local_search_service,
     get_statistics_service,
+    get_subscription_service,
     get_winning_product_service,
 )
 from backend.app.core.exceptions import PermissionDeniedError
@@ -37,6 +39,7 @@ from backend.app.services.search.local_schemas import (
     LocalSortDirection,
     LocalSortField,
 )
+from backend.app.services.subscriptions import SubscriptionService
 
 search_router = APIRouter(prefix="/search", tags=["search"])
 discovery_router = APIRouter(prefix="/discovery", tags=["discovery"])
@@ -69,12 +72,20 @@ async def execute_local_search(
     query: LocalSearchQuery,
     actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
     entitlements: Annotated[ActorEntitlementBundle, Depends(get_actor_entitlements)],
-    service: Annotated[LocalSearchService, Depends(get_local_search_service)],
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+    subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> LocalFirstSearchResponse:
-    """Execute strict local-only PostgreSQL search with zero Gateway or AI calls."""
-    _ = actor
+    """Execute strict local-only PostgreSQL search with atomic idempotent quota metering."""
     _enforce_advanced_filter_entitlement(query, entitlements)
-    return await service.search(query, execution_mode="local_only")
+    await subscriptions.consume_customer_quota(
+        actor,
+        operation_kind="search",
+        idempotency_key=(idempotency_key or uuid4().hex),
+        upstream_requests_made=0,
+        ai_requests_made=0,
+    )
+    return await local_search.search(query, execution_mode="local_only")
 
 
 @discovery_router.get("/library", response_model=LibraryResponse)

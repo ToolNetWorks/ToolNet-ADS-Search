@@ -16,6 +16,7 @@ from backend.app.repositories.history_favorites import (
     PostgresFavoritesRepository,
     PostgresSearchHistoryRepository,
 )
+from backend.app.repositories.subscriptions import PostgresMediaDownloadLedger
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.schemas.campaign import CampaignEntitlementSpec
 from backend.app.schemas.history_favorites import UserActivityEntitlementSpec
@@ -42,11 +43,9 @@ from backend.app.services.history_favorites import (
     FavoritesService,
     SearchHistoryService,
 )
-from backend.app.services.media.downloads import (
-    AdMediaDownloadService,
-    InMemoryMediaDownloadLedger,
-)
+from backend.app.services.media.downloads import AdMediaDownloadService
 from backend.app.services.search.local import LocalSearchService
+from backend.app.services.subscriptions import PaymentService, SubscriptionService
 
 _BEARER = HTTPBearer(auto_error=False)
 
@@ -81,13 +80,27 @@ def get_benchmark_registry() -> BenchmarkRegistry:
     return BenchmarkRegistry()
 
 
+def get_subscription_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> SubscriptionService:
+    return SubscriptionService(settings=settings, session_factory=session_transaction)
+
+
+def get_payment_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> PaymentService:
+    return PaymentService(settings=settings, session_factory=session_transaction)
+
+
 def get_auth_service(
     settings: Annotated[Settings, Depends(get_app_settings)],
+    sub_service: Annotated[SubscriptionService, Depends(get_subscription_service)],
 ) -> AuthService:
     return AuthService(
         settings=settings,
         session_factory=session_transaction,
         rate_limiter=PostgresRateLimiter(session_factory=session_transaction),
+        on_tenant_registered=sub_service.provision_default_free_subscription,
     )
 
 
@@ -114,9 +127,17 @@ async def require_admin_actor(
 
 async def get_actor_entitlements(
     actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    sub_service: Annotated[SubscriptionService, Depends(get_subscription_service)],
 ) -> ActorEntitlementBundle:
-    _ = actor
-    return ActorEntitlementBundle()
+    snapshot = await sub_service.resolve_entitlements(actor.tenant_id)
+    return ActorEntitlementBundle(
+        plan_code=snapshot.plan_code,
+        can_use_advanced_filters=snapshot.can_use_advanced_filters,
+        can_use_competitor_analytics=snapshot.can_use_competitor_analytics,
+        history_favorites=snapshot.history_favorites,
+        campaign=snapshot.campaign,
+        media_download=snapshot.media_download,
+    )
 
 
 def get_local_search_service(
@@ -241,7 +262,7 @@ def get_media_download_service(
     return AdMediaDownloadService(
         settings=settings,
         policy_registry=policies,
-        ledger=InMemoryMediaDownloadLedger(),
+        ledger=PostgresMediaDownloadLedger(session_factory=session_transaction),
     )
 
 

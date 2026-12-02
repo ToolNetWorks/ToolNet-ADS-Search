@@ -155,6 +155,9 @@ def test_api_v1_authenticated_dependency_delegates_cleanly() -> None:
     )
 
     app.dependency_overrides[deps.get_current_actor] = lambda: actor
+    app.dependency_overrides[deps.get_actor_entitlements] = (
+        lambda: deps.ActorEntitlementBundle()
+    )
     app.dependency_overrides[deps.get_history_service] = lambda: mock_history
     try:
         with TestClient(app) as client:

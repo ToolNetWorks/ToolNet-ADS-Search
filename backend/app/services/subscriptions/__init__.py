@@ -1,0 +1,63 @@
+"""Public exports for configurable Subscriptions, Quota Metering, and SePay Payments (TASK 16)."""
+
+from backend.app.services.subscriptions.exceptions import (
+    ImageRecognitionQuotaExceededError,
+    PaymentOrderInvalidError,
+    PaymentWebhookVerificationError,
+    SearchQuotaExceededError,
+    SubscriptionExpiredError,
+    SubscriptionFeatureDisabledError,
+    SubscriptionPlanConflictError,
+    SubscriptionPlanNotFoundError,
+    UpstreamProviderQuotaExhaustedError,
+    UpstreamRefreshQuotaExceededError,
+    VideoRecognitionQuotaExceededError,
+)
+from backend.app.services.subscriptions.payments import PaymentService
+from backend.app.services.subscriptions.schemas import (
+    CheckoutIntentRequest,
+    CheckoutOrderResponse,
+    OperationUsageSummary,
+    QuotaConsumptionResult,
+    ResolvedEntitlementSnapshot,
+    SePayWebhookPayload,
+    SubscriptionPlanCreate,
+    SubscriptionPlanSummary,
+    SubscriptionPlanUpdate,
+    SubscriptionStatus,
+    TenantSubscriptionSummary,
+    UsageOperationKind,
+    WebhookProcessResult,
+    WorkspaceUsageSummary,
+)
+from backend.app.services.subscriptions.service import SubscriptionService
+
+__all__ = [
+    "CheckoutIntentRequest",
+    "CheckoutOrderResponse",
+    "ImageRecognitionQuotaExceededError",
+    "OperationUsageSummary",
+    "PaymentOrderInvalidError",
+    "PaymentService",
+    "PaymentWebhookVerificationError",
+    "QuotaConsumptionResult",
+    "ResolvedEntitlementSnapshot",
+    "SePayWebhookPayload",
+    "SearchQuotaExceededError",
+    "SubscriptionExpiredError",
+    "SubscriptionFeatureDisabledError",
+    "SubscriptionPlanConflictError",
+    "SubscriptionPlanCreate",
+    "SubscriptionPlanNotFoundError",
+    "SubscriptionPlanSummary",
+    "SubscriptionPlanUpdate",
+    "SubscriptionService",
+    "SubscriptionStatus",
+    "TenantSubscriptionSummary",
+    "UpstreamProviderQuotaExhaustedError",
+    "UpstreamRefreshQuotaExceededError",
+    "UsageOperationKind",
+    "VideoRecognitionQuotaExceededError",
+    "WebhookProcessResult",
+    "WorkspaceUsageSummary",
+]

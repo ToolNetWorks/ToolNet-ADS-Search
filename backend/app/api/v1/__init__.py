@@ -12,12 +12,18 @@ from backend.app.api.v1.routers.history_favorites import (
 )
 from backend.app.api.v1.routers.media_downloads import router as media_downloads_router
 from backend.app.api.v1.routers.search import discovery_router, search_router
+from backend.app.api.v1.routers.subscriptions import (
+    subscriptions_router,
+    webhooks_router,
+)
 from backend.app.api.v1.routers.users import router as users_router
 
 api_v1_router = APIRouter()
 api_v1_router.include_router(health_router)
 api_v1_router.include_router(auth_router)
 api_v1_router.include_router(users_router)
+api_v1_router.include_router(subscriptions_router)
+api_v1_router.include_router(webhooks_router)
 api_v1_router.include_router(search_router)
 api_v1_router.include_router(discovery_router)
 api_v1_router.include_router(analytics_router)
