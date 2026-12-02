@@ -5,16 +5,21 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     UniqueConstraint,
+    event,
     text,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from backend.app.db.base import Base, UTCDateTime, UUIDPrimaryKey
+from backend.app.utils.perceptual_bands import compute_dhash64_bands
 from backend.app.utils.url_safety import public_url_for_storage
 
 if TYPE_CHECKING:
@@ -65,6 +70,18 @@ class Creative(UUIDPrimaryKey, Base):
         Index(
             "ix_creatives_sha256", "sha256", postgresql_where=text("sha256 IS NOT NULL")
         ),
+        Index(
+            "ix_creatives_phash_algo_media_type",
+            "perceptual_hash_algorithm",
+            "media_type",
+            postgresql_where=text("perceptual_hash IS NOT NULL"),
+        ),
+        Index(
+            "ix_creatives_phash_bands",
+            "phash_bands",
+            postgresql_using="gin",
+            postgresql_where=text("phash_bands IS NOT NULL"),
+        ).ddl_if(dialect="postgresql"),
     )
 
     advertisement_id: Mapped[UUID] = mapped_column(nullable=False)
@@ -84,6 +101,9 @@ class Creative(UUIDPrimaryKey, Base):
     sha256: Mapped[str | None] = mapped_column(String(64))
     perceptual_hash: Mapped[str | None] = mapped_column(String(16))
     perceptual_hash_algorithm: Mapped[str | None] = mapped_column(String(32))
+    phash_bands: Mapped[list[int] | None] = mapped_column(
+        JSON().with_variant(ARRAY(Integer), "postgresql")
+    )
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
@@ -106,3 +126,14 @@ class Creative(UUIDPrimaryKey, Base):
     def sanitize_thumbnail_url(self, key: str, value: str | None) -> str | None:
         del key
         return public_url_for_storage(value)
+
+
+@event.listens_for(Creative, "before_insert")
+@event.listens_for(Creative, "before_update")
+def _populate_creative_phash_bands(
+    mapper: object, connection: object, target: Creative
+) -> None:
+    del mapper, connection
+    target.phash_bands = compute_dhash64_bands(
+        target.perceptual_hash, target.perceptual_hash_algorithm
+    )

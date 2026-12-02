@@ -91,8 +91,6 @@ def test_vietnamese_normalization_matches_across_nfc_nfd_d_stroke_and_spaces(
         "estimated_spend_max",
         "estimated_reach_min",
         "estimated_reach_max",
-        "duplicate_count_min",
-        "duplicate_count_max",
         "burst_index_min",
         "burst_index_max",
     ],
@@ -104,6 +102,34 @@ def test_deferred_metric_filters_fail_explicitly_never_silently_ignored(
     with pytest.raises(UnsupportedFilterError) as error:
         LocalSearchFilters(**payload)
     assert error.value.field == deferred_field
+
+
+def test_duplicate_filter_and_sort_contracts():
+    from uuid import uuid4
+
+    gid = uuid4()
+    valid = LocalSearchFilters(
+        duplicate_count_min=1,
+        duplicate_count_max=10,
+        similar_creative_count_min=0,
+        similar_creative_count_max=5,
+        creative_group_id=gid,
+    )
+    assert valid.duplicate_count_min == 1
+    assert valid.duplicate_count_max == 10
+    assert valid.similar_creative_count_min == 0
+    assert valid.similar_creative_count_max == 5
+    assert valid.creative_group_id == gid
+
+    for sort_field in ("duplicate_count", "similar_creative_count"):
+        q = LocalSearchQuery(sort_by=sort_field)
+        assert q.resolved_sort_by == sort_field
+
+    with pytest.raises(PydanticValidationError):
+        LocalSearchFilters(duplicate_count_min=5, duplicate_count_max=2)
+
+    with pytest.raises(PydanticValidationError):
+        LocalSearchFilters(similar_creative_count_min=4, similar_creative_count_max=1)
 
 
 def test_filter_and_query_validation_rejects_invalid_combinations():

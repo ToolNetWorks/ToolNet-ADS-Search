@@ -21,7 +21,9 @@ from backend.app.services.search.schemas import (
 )
 
 _LOCAL_CURSOR_PREFIX = "local.v1."
-_NULLABLE_SORTS: frozenset[LocalSortField] = frozenset({"start_date", "running_days"})
+_NULLABLE_SORTS: frozenset[LocalSortField] = frozenset(
+    {"start_date", "running_days", "duplicate_count", "similar_creative_count"}
+)
 
 
 def query_fingerprint(query: SearchQuery | PageAdsQuery) -> str:
@@ -101,6 +103,16 @@ def encode_local_cursor(
             is_primary_null = True
         else:
             p_int = row.running_days
+    elif sort_by == "duplicate_count":
+        if row.duplicate_count is None:
+            is_primary_null = True
+        else:
+            p_int = row.duplicate_count
+    elif sort_by == "similar_creative_count":
+        if row.similar_creative_count is None:
+            is_primary_null = True
+        else:
+            p_int = row.similar_creative_count
     elif sort_by == "start_date":
         if row.start_date is None:
             is_primary_null = True
@@ -203,7 +215,12 @@ def _extract_primary_key(
             raise InvalidPaginationError()
         return None, None, None
 
-    if sort_by in {"relevance", "running_days"}:
+    if sort_by in {
+        "relevance",
+        "running_days",
+        "duplicate_count",
+        "similar_creative_count",
+    }:
         if type(p_int) is not int or p_date is not None or p_dt is not None:
             raise InvalidPaginationError()
         return p_int, None, None

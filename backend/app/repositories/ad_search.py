@@ -29,12 +29,15 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from backend.app.models import (
     Advertisement,
     AdvertisementObservation,
     AdvertisementSource,
     Creative,
+    CreativeGroup,
+    CreativeGroupMember,
     Domain,
     Fanpage,
 )
@@ -48,6 +51,8 @@ LocalSortField = Literal[
     "running_days",
     "first_seen_at",
     "last_seen_at",
+    "duplicate_count",
+    "similar_creative_count",
 ]
 LocalSortDirection = Literal["asc", "desc"]
 LocalSearchMode = Literal["keyword", "product", "exact"]
@@ -95,6 +100,12 @@ class LocalAdSearchCriteria:
     end_date_to: date | None = None
     min_running_days: int | None = None
     max_running_days: int | None = None
+    duplicate_count_min: int | None = None
+    duplicate_count_max: int | None = None
+    similar_creative_count_min: int | None = None
+    similar_creative_count_max: int | None = None
+    creative_group_id: UUID | None = None
+    duplicate_algorithm_version: str = "creative-dup-v1.0"
     sort_by: LocalSortField = "last_seen_at"
     sort_direction: LocalSortDirection = "desc"
     page_size: int = 20
@@ -159,6 +170,18 @@ class LocalAdSearchRow:
     verified_domains: tuple[str, ...] = ()
     sources: tuple[LocalAdSourceRow, ...] = ()
     latest_observation: LocalAdObservationSummary | None = None
+    creative_group_id: UUID | None = None
+    duplicate_count: int | None = None
+    similar_creative_count: int | None = None
+    duplicate_classification: str | None = None
+
+
+@dataclass(frozen=True)
+class _DuplicateSummary:
+    creative_group_id: UUID | None
+    duplicate_count: int | None
+    similar_creative_count: int | None
+    duplicate_classification: str | None
 
 
 @dataclass(frozen=True)
@@ -201,6 +224,9 @@ class AdSearchRepository:
         domains_by_ad = await self._load_verified_domains(ad_ids)
         sources_by_ad = await self._load_sources(ad_ids)
         observations_by_ad = await self._load_latest_observations(ad_ids)
+        dup_by_ad = await self._resolve_page_duplicate_summaries(
+            page_rows, criteria=criteria
+        )
 
         items = tuple(
             self._to_search_row(
@@ -209,6 +235,7 @@ class AdSearchRepository:
                 verified_domains=domains_by_ad.get(row.id, ()),
                 sources=sources_by_ad.get(row.id, ()),
                 latest_observation=observations_by_ad.get(row.id),
+                duplicate_summary=dup_by_ad.get(row.id),
             )
             for row in page_rows
         )
@@ -219,36 +246,40 @@ class AdSearchRepository:
             _running_days_expressions()
         )
         relevance_expr = _relevance_bp_expression(criteria)
+        needs_dup_join = _needs_duplicate_query_join(criteria)
+
+        columns: list[Any] = [
+            Advertisement.id,
+            Advertisement.platform,
+            Advertisement.library_id,
+            Advertisement.page_id,
+            Fanpage.page_name,
+            Fanpage.page_url,
+            Advertisement.title,
+            Advertisement.body,
+            Advertisement.description,
+            Advertisement.cta,
+            Advertisement.landing_url,
+            Advertisement.status,
+            Advertisement.start_date,
+            Advertisement.end_date,
+            Advertisement.publisher_platforms,
+            Advertisement.country_code,
+            Advertisement.language,
+            Advertisement.category,
+            Advertisement.impressions_min,
+            Advertisement.impressions_max,
+            Advertisement.first_seen_at,
+            Advertisement.last_seen_at,
+            Advertisement.duplicate_evidence_status,
+            running_days_expr.label("running_days"),
+            running_basis_expr.label("running_days_basis"),
+            running_cutoff_expr.label("running_days_cutoff"),
+            relevance_expr.label("relevance_bp"),
+        ]
 
         statement = (
-            select(
-                Advertisement.id,
-                Advertisement.platform,
-                Advertisement.library_id,
-                Advertisement.page_id,
-                Fanpage.page_name,
-                Fanpage.page_url,
-                Advertisement.title,
-                Advertisement.body,
-                Advertisement.description,
-                Advertisement.cta,
-                Advertisement.landing_url,
-                Advertisement.status,
-                Advertisement.start_date,
-                Advertisement.end_date,
-                Advertisement.publisher_platforms,
-                Advertisement.country_code,
-                Advertisement.language,
-                Advertisement.category,
-                Advertisement.impressions_min,
-                Advertisement.impressions_max,
-                Advertisement.first_seen_at,
-                Advertisement.last_seen_at,
-                running_days_expr.label("running_days"),
-                running_basis_expr.label("running_days_basis"),
-                running_cutoff_expr.label("running_days_cutoff"),
-                relevance_expr.label("relevance_bp"),
-            )
+            select(*columns)
             .select_from(Advertisement)
             .outerjoin(
                 Fanpage,
@@ -258,6 +289,33 @@ class AdSearchRepository:
                 ),
             )
         )
+
+        self_cgm: Any = None
+        duplicate_count_expr: Any = None
+        similar_creative_count_expr: Any = None
+        if needs_dup_join:
+            self_cgm = aliased(CreativeGroupMember)
+            cg = aliased(CreativeGroup)
+            duplicate_count_expr, similar_creative_count_expr = (
+                _duplicate_metric_expressions(criteria=criteria, self_cgm=self_cgm)
+            )
+            statement = (
+                statement.add_columns(
+                    self_cgm.group_id.label("raw_creative_group_id"),
+                    cg.classification.label("raw_duplicate_classification"),
+                    duplicate_count_expr.label("duplicate_count"),
+                    similar_creative_count_expr.label("similar_creative_count"),
+                )
+                .outerjoin(
+                    self_cgm,
+                    and_(
+                        self_cgm.advertisement_id == Advertisement.id,
+                        self_cgm.algorithm_version
+                        == criteria.duplicate_algorithm_version,
+                    ),
+                )
+                .outerjoin(cg, cg.id == self_cgm.group_id)
+            )
 
         predicates: list[Any] = [self._source_policy_predicate(criteria)]
 
@@ -272,13 +330,21 @@ class AdSearchRepository:
                     predicates.append(exact_pred)
 
         predicates.extend(
-            _filter_predicates(criteria, running_days_expr=running_days_expr)
+            _filter_predicates(
+                criteria,
+                running_days_expr=running_days_expr,
+                self_cgm=self_cgm,
+                duplicate_count_expr=duplicate_count_expr,
+                similar_creative_count_expr=similar_creative_count_expr,
+            )
         )
 
         primary_expr = _primary_sort_expression(
             criteria.sort_by,
             running_days_expr=running_days_expr,
             relevance_expr=relevance_expr,
+            duplicate_count_expr=duplicate_count_expr,
+            similar_creative_count_expr=similar_creative_count_expr,
         )
         if criteria.cursor_key is not None:
             predicates.append(
@@ -422,6 +488,108 @@ class AdSearchRepository:
             )
         return result
 
+    async def _resolve_page_duplicate_summaries(
+        self,
+        page_rows: Sequence[Any],
+        *,
+        criteria: LocalAdSearchCriteria,
+    ) -> dict[UUID, _DuplicateSummary]:
+        if _needs_duplicate_query_join(criteria):
+            summaries: dict[UUID, _DuplicateSummary] = {}
+            for row in page_rows:
+                dup_count = (
+                    int(row.duplicate_count)
+                    if row.duplicate_count is not None
+                    else None
+                )
+                sim_count = (
+                    int(row.similar_creative_count)
+                    if row.similar_creative_count is not None
+                    else None
+                )
+                has_cluster = dup_count is not None and dup_count >= 1
+                summaries[row.id] = _DuplicateSummary(
+                    creative_group_id=(
+                        row.raw_creative_group_id if has_cluster else None
+                    ),
+                    duplicate_count=dup_count,
+                    similar_creative_count=sim_count,
+                    duplicate_classification=(
+                        row.raw_duplicate_classification if has_cluster else None
+                    ),
+                )
+            return summaries
+
+        clustered_ids = [
+            row.id
+            for row in page_rows
+            if row.duplicate_evidence_status == "clustered"
+        ]
+        loaded_clusters: dict[UUID, _DuplicateSummary] = {}
+        if clustered_ids:
+            self_cgm = aliased(CreativeGroupMember)
+            cg = aliased(CreativeGroup)
+            duplicate_count_expr, similar_creative_count_expr = (
+                _duplicate_metric_expressions(criteria=criteria, self_cgm=self_cgm)
+            )
+            stmt = (
+                select(
+                    Advertisement.id.label("ad_id"),
+                    self_cgm.group_id.label("group_id"),
+                    cg.classification.label("group_classification"),
+                    duplicate_count_expr.label("duplicate_count"),
+                    similar_creative_count_expr.label("similar_creative_count"),
+                )
+                .select_from(self_cgm)
+                .join(Advertisement, Advertisement.id == self_cgm.advertisement_id)
+                .join(cg, cg.id == self_cgm.group_id)
+                .where(
+                    Advertisement.id.in_(clustered_ids),
+                    self_cgm.algorithm_version
+                    == criteria.duplicate_algorithm_version,
+                )
+            )
+            for item in (await self.session.execute(stmt)).all():
+                dup_count = (
+                    int(item.duplicate_count)
+                    if item.duplicate_count is not None
+                    else None
+                )
+                sim_count = (
+                    int(item.similar_creative_count)
+                    if item.similar_creative_count is not None
+                    else None
+                )
+                has_cluster = dup_count is not None and dup_count >= 1
+                loaded_clusters[item.ad_id] = _DuplicateSummary(
+                    creative_group_id=item.group_id if has_cluster else None,
+                    duplicate_count=dup_count,
+                    similar_creative_count=sim_count,
+                    duplicate_classification=(
+                        item.group_classification if has_cluster else None
+                    ),
+                )
+
+        result: dict[UUID, _DuplicateSummary] = {}
+        for row in page_rows:
+            if row.id in loaded_clusters:
+                result[row.id] = loaded_clusters[row.id]
+            elif row.duplicate_evidence_status == "evaluated_unique":
+                result[row.id] = _DuplicateSummary(
+                    creative_group_id=None,
+                    duplicate_count=0,
+                    similar_creative_count=0,
+                    duplicate_classification=None,
+                )
+            else:
+                result[row.id] = _DuplicateSummary(
+                    creative_group_id=None,
+                    duplicate_count=None,
+                    similar_creative_count=None,
+                    duplicate_classification=None,
+                )
+        return result
+
     @staticmethod
     def _to_search_row(
         row: Any,
@@ -430,6 +598,7 @@ class AdSearchRepository:
         verified_domains: tuple[str, ...],
         sources: tuple[LocalAdSourceRow, ...],
         latest_observation: LocalAdObservationSummary | None,
+        duplicate_summary: _DuplicateSummary | None = None,
     ) -> LocalAdSearchRow:
         platforms_raw = row.publisher_platforms or []
         return LocalAdSearchRow(
@@ -463,6 +632,26 @@ class AdSearchRepository:
             verified_domains=verified_domains,
             sources=sources,
             latest_observation=latest_observation,
+            creative_group_id=(
+                duplicate_summary.creative_group_id
+                if duplicate_summary is not None
+                else None
+            ),
+            duplicate_count=(
+                duplicate_summary.duplicate_count
+                if duplicate_summary is not None
+                else None
+            ),
+            similar_creative_count=(
+                duplicate_summary.similar_creative_count
+                if duplicate_summary is not None
+                else None
+            ),
+            duplicate_classification=(
+                duplicate_summary.duplicate_classification
+                if duplicate_summary is not None
+                else None
+            ),
         )
 
 
@@ -665,8 +854,78 @@ def _exact_phrase_predicate(criteria: LocalAdSearchCriteria) -> Any:
     return or_(*checks) if checks else None
 
 
+def _needs_duplicate_query_join(criteria: LocalAdSearchCriteria) -> bool:
+    return (
+        criteria.duplicate_count_min is not None
+        or criteria.duplicate_count_max is not None
+        or criteria.similar_creative_count_min is not None
+        or criteria.similar_creative_count_max is not None
+        or criteria.creative_group_id is not None
+        or criteria.sort_by in {"duplicate_count", "similar_creative_count"}
+    )
+
+
+def _duplicate_metric_expressions(
+    *,
+    criteria: LocalAdSearchCriteria,
+    self_cgm: Any,
+) -> tuple[Any, Any]:
+    sib_cgm = aliased(CreativeGroupMember)
+    sib_ad = aliased(Advertisement)
+    sib_policy = advertisement_source_policy_predicate(
+        permitted_providers=criteria.permitted_providers,
+        evaluated_at=criteria.evaluated_at,
+        provider_allowed_countries=criteria.provider_allowed_countries,
+        ad_model=sib_ad,
+    )
+    authorized_sibling_count = (
+        select(func.count(sib_cgm.id))
+        .select_from(sib_cgm)
+        .join(sib_ad, sib_ad.id == sib_cgm.advertisement_id)
+        .where(
+            sib_cgm.group_id == self_cgm.group_id,
+            sib_cgm.advertisement_id != Advertisement.id,
+            sib_policy,
+        )
+        .correlate(self_cgm, Advertisement)
+        .scalar_subquery()
+    )
+    authorized_similar_sibling_count = (
+        select(func.count(sib_cgm.id))
+        .select_from(sib_cgm)
+        .join(sib_ad, sib_ad.id == sib_cgm.advertisement_id)
+        .where(
+            sib_cgm.group_id == self_cgm.group_id,
+            sib_cgm.advertisement_id != Advertisement.id,
+            sib_cgm.classification == "NEAR_DUPLICATE_CREATIVE",
+            sib_policy,
+        )
+        .correlate(self_cgm, Advertisement)
+        .scalar_subquery()
+    )
+
+    zero_big = cast(literal(0), BigInteger)
+    null_big = cast(literal(None), BigInteger)
+    dup_expr = case(
+        (self_cgm.group_id.is_not(None), authorized_sibling_count),
+        (Advertisement.duplicate_evidence_status == "evaluated_unique", zero_big),
+        else_=null_big,
+    )
+    sim_expr = case(
+        (self_cgm.group_id.is_not(None), authorized_similar_sibling_count),
+        (Advertisement.duplicate_evidence_status == "evaluated_unique", zero_big),
+        else_=null_big,
+    )
+    return dup_expr, sim_expr
+
+
 def _filter_predicates(
-    criteria: LocalAdSearchCriteria, *, running_days_expr: Any
+    criteria: LocalAdSearchCriteria,
+    *,
+    running_days_expr: Any,
+    self_cgm: Any = None,
+    duplicate_count_expr: Any = None,
+    similar_creative_count_expr: Any = None,
 ) -> list[Any]:
     predicates: list[Any] = []
 
@@ -767,6 +1026,34 @@ def _filter_predicates(
         predicates.append(running_days_expr.is_not(None))
         predicates.append(running_days_expr <= criteria.max_running_days)
 
+    if criteria.creative_group_id is not None:
+        assert self_cgm is not None and duplicate_count_expr is not None
+        predicates.append(self_cgm.group_id == criteria.creative_group_id)
+        predicates.append(duplicate_count_expr.is_not(None))
+        predicates.append(duplicate_count_expr >= 1)
+
+    if criteria.duplicate_count_min is not None:
+        assert duplicate_count_expr is not None
+        predicates.append(duplicate_count_expr.is_not(None))
+        predicates.append(duplicate_count_expr >= criteria.duplicate_count_min)
+    if criteria.duplicate_count_max is not None:
+        assert duplicate_count_expr is not None
+        predicates.append(duplicate_count_expr.is_not(None))
+        predicates.append(duplicate_count_expr <= criteria.duplicate_count_max)
+
+    if criteria.similar_creative_count_min is not None:
+        assert similar_creative_count_expr is not None
+        predicates.append(similar_creative_count_expr.is_not(None))
+        predicates.append(
+            similar_creative_count_expr >= criteria.similar_creative_count_min
+        )
+    if criteria.similar_creative_count_max is not None:
+        assert similar_creative_count_expr is not None
+        predicates.append(similar_creative_count_expr.is_not(None))
+        predicates.append(
+            similar_creative_count_expr <= criteria.similar_creative_count_max
+        )
+
     return predicates
 
 
@@ -853,6 +1140,8 @@ def _primary_sort_expression(
     *,
     running_days_expr: Any,
     relevance_expr: Any,
+    duplicate_count_expr: Any = None,
+    similar_creative_count_expr: Any = None,
 ) -> Any:
     mapping: dict[LocalSortField, Any] = {
         "relevance": relevance_expr,
@@ -860,6 +1149,8 @@ def _primary_sort_expression(
         "running_days": running_days_expr,
         "first_seen_at": Advertisement.first_seen_at,
         "last_seen_at": Advertisement.last_seen_at,
+        "duplicate_count": duplicate_count_expr,
+        "similar_creative_count": similar_creative_count_expr,
     }
     return mapping[sort_by]
 
@@ -911,7 +1202,12 @@ def _keyset_cursor_predicate(
         return and_(primary_expr.is_(None), tie_after)
 
     cursor_value: Any
-    if criteria.sort_by in {"relevance", "running_days"}:
+    if criteria.sort_by in {
+        "relevance",
+        "running_days",
+        "duplicate_count",
+        "similar_creative_count",
+    }:
         cursor_value = cursor.primary_int
     elif criteria.sort_by == "start_date":
         cursor_value = cursor.primary_date

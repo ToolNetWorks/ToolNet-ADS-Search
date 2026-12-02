@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.models import Creative
 from backend.app.models._types import require_provider, require_sha256
 from backend.app.repositories.base import BaseRepository
+from backend.app.utils.perceptual_bands import compute_dhash64_bands
 from backend.app.utils.url_safety import public_url_for_storage
 
 
@@ -147,6 +148,10 @@ class CreativeRepository(BaseRepository[Creative]):
                         (has_phash, excluded.perceptual_hash_algorithm),
                         else_=Creative.perceptual_hash_algorithm,
                     ),
+                    "phash_bands": case(
+                        (has_phash, excluded.phash_bands),
+                        else_=Creative.phash_bands,
+                    ),
                     "first_seen_at": Creative.first_seen_at,
                     "last_seen_at": last_seen_expr,
                 }
@@ -194,6 +199,10 @@ class CreativeRepository(BaseRepository[Creative]):
                         Creative.perceptual_hash_algorithm,
                         excluded.perceptual_hash_algorithm,
                     ),
+                    "phash_bands": case(
+                        (Creative.perceptual_hash.is_(None), excluded.phash_bands),
+                        else_=Creative.phash_bands,
+                    ),
                     "first_seen_at": Creative.first_seen_at,
                     "last_seen_at": last_seen_expr,
                 }
@@ -222,6 +231,7 @@ class CreativeRepository(BaseRepository[Creative]):
                 )
             safe_media_url = public_url_for_storage(item.media_url)
 
+        normalized_phash = item.perceptual_hash.lower() if item.perceptual_hash else None
         return {
             "id": uuid4(),
             "advertisement_id": item.advertisement_id,
@@ -235,10 +245,11 @@ class CreativeRepository(BaseRepository[Creative]):
             "height": item.height,
             "duration_seconds": item.duration_seconds,
             "sha256": require_sha256(item.sha256),
-            "perceptual_hash": (
-                item.perceptual_hash.lower() if item.perceptual_hash else None
-            ),
+            "perceptual_hash": normalized_phash,
             "perceptual_hash_algorithm": item.perceptual_hash_algorithm,
+            "phash_bands": compute_dhash64_bands(
+                normalized_phash, item.perceptual_hash_algorithm
+            ),
             "first_seen_at": item.observed_at,
             "last_seen_at": item.observed_at,
         }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import (
     BaseModel,
@@ -33,6 +34,8 @@ LocalSortField = Literal[
     "running_days",
     "first_seen_at",
     "last_seen_at",
+    "duplicate_count",
+    "similar_creative_count",
 ]
 LocalSortDirection = Literal["asc", "desc"]
 
@@ -43,8 +46,6 @@ _DEFERRED_FILTER_FIELDS: tuple[str, ...] = (
     "estimated_spend_max",
     "estimated_reach_min",
     "estimated_reach_max",
-    "duplicate_count_min",
-    "duplicate_count_max",
     "burst_index_min",
     "burst_index_max",
 )
@@ -74,15 +75,20 @@ class LocalSearchFilters(BaseModel):
     min_running_days: int | None = Field(default=None, ge=1, le=36500)
     max_running_days: int | None = Field(default=None, ge=1, le=36500)
 
-    # Deferred TASK 07–11 metrics: explicitly rejected rather than silently ignored.
+    # TASK 07 duplicate / creative group filters:
+    duplicate_count_min: int | None = Field(default=None, ge=0, le=1_000_000)
+    duplicate_count_max: int | None = Field(default=None, ge=0, le=1_000_000)
+    similar_creative_count_min: int | None = Field(default=None, ge=0, le=1_000_000)
+    similar_creative_count_max: int | None = Field(default=None, ge=0, le=1_000_000)
+    creative_group_id: UUID | None = None
+
+    # Deferred TASK 08–11 metrics: explicitly rejected rather than silently ignored.
     scaling_score_min: float | None = None
     scaling_score_max: float | None = None
     estimated_spend_min: float | None = None
     estimated_spend_max: float | None = None
     estimated_reach_min: int | None = None
     estimated_reach_max: int | None = None
-    duplicate_count_min: int | None = None
-    duplicate_count_max: int | None = None
     burst_index_min: float | None = None
     burst_index_max: float | None = None
 
@@ -156,6 +162,22 @@ class LocalSearchFilters(BaseModel):
             and self.min_running_days > self.max_running_days
         ):
             raise ValueError("min_running_days must not exceed max_running_days.")
+        if (
+            self.duplicate_count_min is not None
+            and self.duplicate_count_max is not None
+            and self.duplicate_count_min > self.duplicate_count_max
+        ):
+            raise ValueError(
+                "duplicate_count_min must not exceed duplicate_count_max."
+            )
+        if (
+            self.similar_creative_count_min is not None
+            and self.similar_creative_count_max is not None
+            and self.similar_creative_count_min > self.similar_creative_count_max
+        ):
+            raise ValueError(
+                "similar_creative_count_min must not exceed similar_creative_count_max."
+            )
         return self
 
 
@@ -198,7 +220,15 @@ class LocalSearchQuery(BaseModel):
             resolved_sort = "relevance" if self.keyword is not None else "last_seen_at"
 
         supported_sorts: frozenset[str] = frozenset(
-            {"relevance", "start_date", "running_days", "first_seen_at", "last_seen_at"}
+            {
+                "relevance",
+                "start_date",
+                "running_days",
+                "first_seen_at",
+                "last_seen_at",
+                "duplicate_count",
+                "similar_creative_count",
+            }
         )
         if resolved_sort not in supported_sorts:
             raise UnsupportedSortError(resolved_sort)
@@ -215,6 +245,8 @@ class LocalSearchQuery(BaseModel):
             "running_days",
             "first_seen_at",
             "last_seen_at",
+            "duplicate_count",
+            "similar_creative_count",
         }
         return self.sort_by  # type: ignore[return-value]
 
@@ -267,6 +299,11 @@ class LocalSearchAd(SearchAd):
     providers: list[str] = Field(default_factory=list)
     observed_scope: str | None = None
     creative_media_types: list[str] = Field(default_factory=list)
+    creative_group_id: UUID | None = None
+    duplicate_count: int | None = Field(default=None, ge=0)
+    similar_creative_count: int | None = Field(default=None, ge=0)
+    duplicate_classification: str | None = None
+    duplicate_scope_note: str | None = None
 
 
 class FreshnessAssessment(BaseModel):

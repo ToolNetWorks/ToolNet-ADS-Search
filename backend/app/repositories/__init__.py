@@ -6,6 +6,7 @@ from backend.app.repositories.base import BaseRepository
 from backend.app.repositories.creatives import CreativeRepository
 from backend.app.repositories.discovery import DiscoveryRepository
 from backend.app.repositories.domains import DomainRepository
+from backend.app.repositories.duplicates import DuplicateRepository
 from backend.app.repositories.fanpages import FanpageRepository
 from backend.app.repositories.ingestion import (
     CollectorJobRepository,
@@ -25,6 +26,7 @@ __all__ = [
     "CreativeRepository",
     "DiscoveryRepository",
     "DomainRepository",
+    "DuplicateRepository",
     "FanpageRepository",
     "IngestionBatchRepository",
     "RetentionRepository",

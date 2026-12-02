@@ -148,6 +148,13 @@ class Settings(BaseSettings):
     ads_retention_cleanup_enabled: bool = False
     ads_retention_batch_size: int = Field(default=100, ge=1, le=500)
 
+    # Duplicate detection & creative clustering (TASK 07)
+    duplicate_dhash_max_distance: int = Field(default=6, ge=0, le=16)
+    duplicate_content_similarity_threshold: float = Field(
+        default=75.0, ge=0.0, le=100.0, allow_inf_nan=False
+    )
+    duplicate_candidate_limit: int = Field(default=200, ge=1, le=1000)
+
     # Authentication
     jwt_secret: SecretStr | None = None
     jwt_algorithm: str = "HS256"

@@ -16,8 +16,10 @@ from backend.app.models import (
     AdvertisementObservation,
     AdvertisementSource,
     Creative,
+    CreativeGroupMember,
     Fanpage,
 )
+from backend.app.repositories.duplicates import DuplicateRepository
 from backend.app.repositories.ingestion import CollectorJobRepository
 from backend.app.repositories.source_policy import (
     INVALID_PERMISSION_STATUSES,
@@ -89,7 +91,17 @@ class RetentionRepository:
         purge_ids = purgeable_ad_ids[:batch_size]
 
         ads_deleted = len(purge_ids)
+        purge_affected_groups: list[UUID] = []
         if not dry_run and purge_ids:
+            purge_affected_groups = list(
+                (
+                    await self.session.scalars(
+                        select(CreativeGroupMember.group_id)
+                        .where(CreativeGroupMember.advertisement_id.in_(purge_ids))
+                        .distinct()
+                    )
+                ).all()
+            )
             deleted_ads = (
                 await self.session.execute(
                     delete(Advertisement)
@@ -244,6 +256,11 @@ class RetentionRepository:
         )
 
         if not dry_run:
+            dup_repo = DuplicateRepository(self.session)
+            if mixed_ad_ids:
+                await dup_repo.purge_ads_from_groups(sorted(mixed_ad_ids))
+            if purge_affected_groups:
+                await dup_repo.refresh_or_prune_groups(purge_affected_groups)
             await self.session.flush()
 
         return RetentionExecutionCounts(

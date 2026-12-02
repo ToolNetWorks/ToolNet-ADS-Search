@@ -1,7 +1,7 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 is next. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE OFFLINE** with Alembic revision `6b3b8659c3af` verified on local PostgreSQL 17 (**NEON MIGRATION PENDING**); TASK 08 is next. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
 ## Overall architecture
 
@@ -32,18 +32,20 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   ├── session.py
 │   │   │   └── url_safety.py           # deprecated compatibility re-export
 │   │   ├── models/                     # advertisements, fanpages, creatives,
-│   │   │                                # domains, observations, provenance, jobs
+│   │   │                                # domains, observations, provenance, jobs,
+│   │   │                                # creative_groups, creative_group_members
 │   │   ├── providers/
 │   │   │   ├── gateway/                # ADS API client and wire contracts
 │   │   │   ├── vision/                 # OpenAI-compatible HTTP boundary
 │   │   │   └── toolzerhub/             # legacy fail-closed compatibility shim
 │   │   ├── repositories/               # async, session-injected persistence
-│   │   │   ├── ad_search.py            # PostgreSQL FTS/pg_trgm local search
+│   │   │   ├── ad_search.py            # PostgreSQL FTS/pg_trgm/duplicate local search
 │   │   │   ├── advertisements.py
 │   │   │   ├── base.py
 │   │   │   ├── creatives.py
 │   │   │   ├── discovery.py            # authorized library aggregate statistics
 │   │   │   ├── domains.py
+│   │   │   ├── duplicates.py           # creative group reconciliation & band queries
 │   │   │   ├── fanpages.py
 │   │   │   ├── ingestion.py            # atomic claim, lease, batch & stale detection
 │   │   │   ├── observations.py
@@ -54,6 +56,8 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   ├── ads.py                  # provider-neutral normalized ADS
 │   │   │   └── search.py               # shared submitted SearchQuery contract
 │   │   ├── services/
+│   │   │   ├── analytics/
+│   │   │   │   └── duplicate/          # identity, SHA/dHash/text clustering & stats
 │   │   │   ├── collector/              # ingestion, policy, provenance, sync, lifecycle, retention
 │   │   │   │   ├── lifecycle.py        # atomic queued claim, lease & crash recovery
 │   │   │   │   ├── retention.py        # batched dry-run/cleanup & fail-closed quarantine
@@ -82,6 +86,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   ├── collector.py            # CollectorSyncWorker
 │   │   │   └── maintenance.py          # MaintenanceWorker (stale leases + retention)
 │   │   ├── utils/
+│   │   │   ├── perceptual_bands.py     # dHash64 validation, entropy & 7-band GIN keys
 │   │   │   ├── text_normalization.py   # shared Vietnamese/Unicode normalization
 │   │   │   └── url_safety.py           # shared public-link sanitization
 │   │   └── main.py                     # ASGI composition root / create_app()
@@ -95,6 +100,7 @@ Current implementation is primarily offline-capable domain services, repositorie
     ├── integration/
     │   ├── test_collector_postgres.py
     │   ├── test_database_foundation_postgres.py
+    │   ├── test_duplicate_postgres.py
     │   ├── test_local_search_postgres.py
     │   ├── test_matching_integration.py
     │   ├── test_task06_4_postgres.py
@@ -129,7 +135,7 @@ backend/app/
 │   ├── discovery/                      # existing (TASK 06.4)
 │   ├── tracking/                       # planned
 │   ├── analytics/
-│   │   ├── duplicate/                  # planned
+│   │   ├── duplicate/                  # existing (TASK 07 offline)
 │   │   ├── domain/                     # planned
 │   │   ├── fanpage/                    # planned
 │   │   ├── growth/                     # planned

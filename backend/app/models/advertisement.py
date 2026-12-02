@@ -123,6 +123,16 @@ class Advertisement(UUIDPrimaryKey, TimestampMixin, Base):
             postgresql_ops={"title_normalized": "gin_trgm_ops"},
             postgresql_where=text("title_normalized IS NOT NULL"),
         ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "duplicate_evidence_status IS NULL OR duplicate_evidence_status IN "
+            "('clustered', 'evaluated_unique', 'insufficient_evidence')",
+            name="valid_duplicate_evidence_status",
+        ),
+        Index(
+            "ix_advertisements_duplicate_status",
+            "duplicate_evidence_status",
+            postgresql_where=text("duplicate_evidence_status IS NOT NULL"),
+        ),
     )
 
     platform: Mapped[str] = mapped_column(String(32), nullable=False, default="meta")
@@ -158,6 +168,8 @@ class Advertisement(UUIDPrimaryKey, TimestampMixin, Base):
     impressions_max: Mapped[int | None] = mapped_column(BigInteger)
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    duplicate_evidence_status: Mapped[str | None] = mapped_column(String(32))
+    duplicate_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
     @validates("platform")
     def normalize_platform(self, key: str, value: str) -> str:

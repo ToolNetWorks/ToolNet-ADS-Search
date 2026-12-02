@@ -4,6 +4,7 @@ from backend.app.models.advertisement import Advertisement
 from backend.app.models.advertisement_source import AdvertisementSource
 from backend.app.models.creative import Creative
 from backend.app.models.domain import Domain
+from backend.app.models.duplicate import CreativeGroup, CreativeGroupMember
 from backend.app.models.fanpage import Fanpage
 from backend.app.models.ingestion import CollectorJob, IngestionBatch
 from backend.app.models.observation import AdvertisementObservation
@@ -14,6 +15,8 @@ __all__ = [
     "AdvertisementSource",
     "CollectorJob",
     "Creative",
+    "CreativeGroup",
+    "CreativeGroupMember",
     "Domain",
     "Fanpage",
     "IngestionBatch",

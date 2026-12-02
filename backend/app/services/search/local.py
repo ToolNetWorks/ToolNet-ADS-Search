@@ -22,6 +22,7 @@ from backend.app.repositories.ad_search import (
     LocalAdSearchRow,
 )
 from backend.app.schemas.ads import AdMedia, MetricRange, NormalizedAd
+from backend.app.services.analytics.duplicate.schemas import ALGORITHM_VERSION
 from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.search.exceptions import (
     LocalSearchDisabledError,
@@ -222,6 +223,12 @@ class LocalSearchService:
             end_date_to=f.end_date_to,
             min_running_days=f.min_running_days,
             max_running_days=f.max_running_days,
+            duplicate_count_min=f.duplicate_count_min,
+            duplicate_count_max=f.duplicate_count_max,
+            similar_creative_count_min=f.similar_creative_count_min,
+            similar_creative_count_max=f.similar_creative_count_max,
+            creative_group_id=f.creative_group_id,
+            duplicate_algorithm_version=ALGORITHM_VERSION,
             sort_by=query.resolved_sort_by,
             sort_direction=query.sort_direction,
             page_size=query.page_size,
@@ -335,6 +342,15 @@ class LocalSearchService:
                 else None
             ),
             creative_media_types=sorted(creative_media_types),
+            creative_group_id=row.creative_group_id,
+            duplicate_count=row.duplicate_count,
+            similar_creative_count=row.similar_creative_count,
+            duplicate_classification=row.duplicate_classification,
+            duplicate_scope_note=(
+                "Observed count across authorized local advertisements only."
+                if row.duplicate_count is not None
+                else "Duplicate evidence insufficient or not yet evaluated across stored creatives."
+            ),
         )
 
 

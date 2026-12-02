@@ -29,6 +29,7 @@ def valid_source_row_predicate(
     evaluated_at: datetime,
     provider_allowed_countries: Mapping[str, frozenset[str] | None] | None = None,
     source_model: Any = AdvertisementSource,
+    ad_model: Any = Advertisement,
 ) -> Any:
     """Return SQL predicate identifying an active, unexpired, permitted source row."""
 
@@ -65,8 +66,8 @@ def valid_source_row_predicate(
             and_(
                 source_model.provider == provider,
                 or_(
-                    Advertisement.country_code.is_(None),
-                    Advertisement.country_code.in_(sorted(allowed_countries)),
+                    ad_model.country_code.is_(None),
+                    ad_model.country_code.in_(sorted(allowed_countries)),
                 ),
             )
         )
@@ -81,6 +82,7 @@ def advertisement_source_policy_predicate(
     permitted_providers: frozenset[str],
     evaluated_at: datetime,
     provider_allowed_countries: Mapping[str, frozenset[str] | None] | None = None,
+    ad_model: Any = Advertisement,
 ) -> Any:
     """Fail-closed advertisement predicate requiring all attached sources be valid."""
 
@@ -93,18 +95,19 @@ def advertisement_source_policy_predicate(
         evaluated_at=evaluated_at,
         provider_allowed_countries=provider_allowed_countries,
         source_model=src_alias,
+        ad_model=ad_model,
     )
     return and_(
         exists()
         .where(
-            src_alias.advertisement_id == Advertisement.id,
+            src_alias.advertisement_id == ad_model.id,
             valid_with_scope,
         )
-        .correlate(Advertisement),
+        .correlate(ad_model),
         ~exists()
         .where(
-            src_alias.advertisement_id == Advertisement.id,
+            src_alias.advertisement_id == ad_model.id,
             ~valid_with_scope,
         )
-        .correlate(Advertisement),
+        .correlate(ad_model),
     )
