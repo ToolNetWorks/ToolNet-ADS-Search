@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 
 from backend.app.api.error_handlers import register_error_handlers
+from backend.app.api.v1 import api_v1_router
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging
 
@@ -18,6 +19,7 @@ def create_app() -> FastAPI:
         debug=settings.debug,
     )
     register_error_handlers(application)
+    application.include_router(api_v1_router, prefix=settings.api_prefix)
     return application
 
 

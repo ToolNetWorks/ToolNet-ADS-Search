@@ -3,22 +3,26 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, exists, select
+from sqlalchemy import and_, delete, exists, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from backend.app.db.session import session_transaction
 from backend.app.models import (
     Advertisement,
     AdvertisementAnalytics,
     AdvertisementMetricEvidence,
     AdvertisementProductEvidence,
     AdvertisementSource,
+    CampaignDraftRow,
     Creative,
     CreativeGroup,
     CreativeGroupMember,
@@ -28,6 +32,7 @@ from backend.app.models import (
 from backend.app.models.domain import advertisement_domains
 from backend.app.models.duplicate import DUPLICATE_ALGORITHM_VERSION
 from backend.app.repositories.ad_analytics import analytics_validity_predicate
+from backend.app.repositories.base import affected_row_count
 from backend.app.repositories.metric_evidence import metric_geography_policy
 from backend.app.repositories.source_policy import (
     advertisement_source_policy_predicate,
@@ -36,8 +41,12 @@ from backend.app.repositories.source_policy import (
 from backend.app.schemas.campaign import (
     CampaignDraftRecord,
     CampaignDraftRepositoryProtocol,
+    CampaignDraftSourceRef,
+    CampaignDraftStatus,
 )
 from backend.app.schemas.metrics import MetricComparisonContext, metric_fingerprint
+
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
 @dataclass(frozen=True)
@@ -860,3 +869,147 @@ class InMemoryCampaignDraftStore(CampaignDraftRepositoryProtocol):
             return False
         del self._records[draft_id]
         return True
+
+
+def _draft_row_to_record(row: CampaignDraftRow) -> CampaignDraftRecord:
+    return CampaignDraftRecord(
+        draft_id=row.id,
+        tenant_id=row.tenant_id,
+        owner_user_id=row.owner_user_id,
+        version=row.version,
+        status=row.status if row.status in {"draft", "archived"} else "draft",  # type: ignore[arg-type]
+        plan_payload=dict(row.plan_payload),
+        source_refs=CampaignDraftSourceRef.model_validate(row.source_refs),
+        copied_from_draft_id=row.copied_from_draft_id,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+class PostgresCampaignDraftStore(CampaignDraftRepositoryProtocol):
+    """PostgreSQL tenant & owner isolated Campaign Draft repository (TASK 15)."""
+
+    def __init__(self, *, session_factory: SessionFactory | None = None) -> None:
+        self._session_factory: SessionFactory = session_factory or session_transaction
+
+    async def count_by_owner(self, *, tenant_id: UUID, owner_user_id: UUID) -> int:
+        async with self._session_factory() as session:
+            count = await session.scalar(
+                select(func.count())
+                .select_from(CampaignDraftRow)
+                .where(
+                    CampaignDraftRow.tenant_id == tenant_id,
+                    CampaignDraftRow.owner_user_id == owner_user_id,
+                )
+            )
+            return int(count or 0)
+
+    async def create(self, record: CampaignDraftRecord) -> CampaignDraftRecord:
+        status_val: CampaignDraftStatus = record.status
+        async with self._session_factory() as session:
+            row = CampaignDraftRow(
+                id=record.draft_id,
+                tenant_id=record.tenant_id,
+                owner_user_id=record.owner_user_id,
+                version=record.version,
+                status=status_val,
+                source_origin=record.source_refs.origin,
+                plan_payload=dict(record.plan_payload),
+                source_refs=record.source_refs.model_dump(mode="json"),
+                copied_from_draft_id=record.copied_from_draft_id,
+                created_at=record.created_at,
+                updated_at=record.updated_at,
+            )
+            session.add(row)
+            try:
+                await session.flush()
+            except IntegrityError:
+                raise ValueError("Campaign draft identifier already exists.") from None
+            return _draft_row_to_record(row)
+
+    async def get_for_owner(
+        self, *, draft_id: UUID, tenant_id: UUID, owner_user_id: UUID
+    ) -> CampaignDraftRecord | None:
+        async with self._session_factory() as session:
+            row = await session.scalar(
+                select(CampaignDraftRow).where(
+                    CampaignDraftRow.id == draft_id,
+                    CampaignDraftRow.tenant_id == tenant_id,
+                    CampaignDraftRow.owner_user_id == owner_user_id,
+                )
+            )
+            return _draft_row_to_record(row) if row is not None else None
+
+    async def list_for_owner(
+        self,
+        *,
+        tenant_id: UUID,
+        owner_user_id: UUID,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[CampaignDraftRecord, ...]:
+        if limit < 1 or offset < 0:
+            raise ValueError("Invalid pagination bounds.")
+        async with self._session_factory() as session:
+            rows = await session.scalars(
+                select(CampaignDraftRow)
+                .where(
+                    CampaignDraftRow.tenant_id == tenant_id,
+                    CampaignDraftRow.owner_user_id == owner_user_id,
+                )
+                .order_by(CampaignDraftRow.updated_at.desc(), CampaignDraftRow.id.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+            return tuple(_draft_row_to_record(r) for r in rows.all())
+
+    async def update_for_owner(
+        self, record: CampaignDraftRecord, *, expected_version: int
+    ) -> CampaignDraftRecord:
+        async with self._session_factory() as session:
+            existing = await session.scalar(
+                select(CampaignDraftRow).where(
+                    CampaignDraftRow.id == record.draft_id,
+                    CampaignDraftRow.tenant_id == record.tenant_id,
+                    CampaignDraftRow.owner_user_id == record.owner_user_id,
+                )
+            )
+            if existing is None:
+                raise KeyError("Campaign draft not found for owner.")
+            res = await session.execute(
+                update(CampaignDraftRow)
+                .where(
+                    CampaignDraftRow.id == record.draft_id,
+                    CampaignDraftRow.tenant_id == record.tenant_id,
+                    CampaignDraftRow.owner_user_id == record.owner_user_id,
+                    CampaignDraftRow.version == expected_version,
+                )
+                .values(
+                    version=record.version,
+                    status=record.status,
+                    source_origin=record.source_refs.origin,
+                    plan_payload=dict(record.plan_payload),
+                    source_refs=record.source_refs.model_dump(mode="json"),
+                    updated_at=record.updated_at,
+                )
+            )
+            if not affected_row_count(res):
+                raise ValueError("Campaign draft version conflict.")
+            refreshed = await session.scalar(
+                select(CampaignDraftRow).where(CampaignDraftRow.id == record.draft_id)
+            )
+            assert refreshed is not None
+            return _draft_row_to_record(refreshed)
+
+    async def delete_for_owner(
+        self, *, draft_id: UUID, tenant_id: UUID, owner_user_id: UUID
+    ) -> bool:
+        async with self._session_factory() as session:
+            res = await session.execute(
+                delete(CampaignDraftRow).where(
+                    CampaignDraftRow.id == draft_id,
+                    CampaignDraftRow.tenant_id == tenant_id,
+                    CampaignDraftRow.owner_user_id == owner_user_id,
+                )
+            )
+            return affected_row_count(res) > 0

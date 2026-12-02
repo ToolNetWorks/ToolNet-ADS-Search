@@ -2,17 +2,30 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from uuid import UUID
 
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.db.session import session_transaction
+from backend.app.models.user_activity import (
+    FavoriteAdvertisementRow,
+    FavoriteCollectionItemRow,
+    FavoriteCollectionRow,
+    SearchHistoryRow,
+)
 from backend.app.repositories.ad_search import (
     AdSearchRepository,
     LocalAdSearchCriteria,
     LocalAdSearchRow,
 )
+from backend.app.repositories.base import affected_row_count
 from backend.app.schemas.history_favorites import (
     FavoriteAdvertisementRecord,
     FavoriteCollectionRecord,
@@ -20,6 +33,8 @@ from backend.app.schemas.history_favorites import (
     SearchHistoryRecord,
     SearchHistoryRepositoryProtocol,
 )
+
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 MAX_HYDRATE_BATCH = 200
 
@@ -341,3 +356,528 @@ class InMemoryFavoritesRepository(FavoritesRepositoryProtocol):
                     }
                 )
         return True
+
+
+def _history_row_to_record(row: SearchHistoryRow) -> SearchHistoryRecord:
+    return SearchHistoryRecord(
+        history_id=row.id,
+        tenant_id=row.tenant_id,
+        owner_user_id=row.owner_user_id,
+        search_type=row.search_type,  # type: ignore[arg-type]
+        status=row.status,  # type: ignore[arg-type]
+        returned_count=row.returned_count,
+        searched_at=row.searched_at,
+        retention_expires_at=row.retention_expires_at,
+        keyword=row.keyword,
+        image_sha256=row.image_sha256,
+        video_sha256=row.video_sha256,
+        source_platform=row.source_platform,
+        source_video_id=row.source_video_id,
+        normalized_source_url=row.normalized_source_url,
+        country=row.country,
+        mode=row.mode,  # type: ignore[arg-type]
+        publisher_platforms=tuple(str(item) for item in (row.publisher_platforms or [])),
+        selected_filters=dict(row.selected_filters or {}),
+        replay_query=dict(row.replay_query) if row.replay_query is not None else None,
+        searchable_text=row.searchable_text,
+    )
+
+
+def _collection_row_to_record(row: FavoriteCollectionRow) -> FavoriteCollectionRecord:
+    return FavoriteCollectionRecord(
+        collection_id=row.id,
+        tenant_id=row.tenant_id,
+        owner_user_id=row.owner_user_id,
+        name=row.name,
+        normalized_name=row.normalized_name,
+        kind=row.kind,  # type: ignore[arg-type]
+        description=row.description,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _favorite_row_to_record(
+    row: FavoriteAdvertisementRow, collection_ids: Sequence[UUID]
+) -> FavoriteAdvertisementRecord:
+    return FavoriteAdvertisementRecord(
+        favorite_id=row.id,
+        tenant_id=row.tenant_id,
+        owner_user_id=row.owner_user_id,
+        advertisement_id=row.advertisement_id,
+        platform=row.platform,
+        library_id=row.library_id,
+        collection_ids=tuple(collection_ids),
+        note=row.note,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+class PostgresSearchHistoryRepository(SearchHistoryRepositoryProtocol):
+    """PostgreSQL tenant & owner isolated search history repository (TASK 15)."""
+
+    def __init__(self, *, session_factory: SessionFactory | None = None) -> None:
+        self._session_factory: SessionFactory = session_factory or session_transaction
+
+    async def count_by_owner(self, *, tenant_id: UUID, owner_user_id: UUID) -> int:
+        async with self._session_factory() as session:
+            val = await session.scalar(
+                select(func.count())
+                .select_from(SearchHistoryRow)
+                .where(
+                    SearchHistoryRow.tenant_id == tenant_id,
+                    SearchHistoryRow.owner_user_id == owner_user_id,
+                )
+            )
+            return int(val or 0)
+
+    async def add(self, record: SearchHistoryRecord) -> SearchHistoryRecord:
+        async with self._session_factory() as session:
+            row = SearchHistoryRow(
+                id=record.history_id,
+                tenant_id=record.tenant_id,
+                owner_user_id=record.owner_user_id,
+                search_type=record.search_type,
+                status=record.status,
+                returned_count=record.returned_count,
+                searched_at=record.searched_at.astimezone(UTC),
+                retention_expires_at=(
+                    record.retention_expires_at.astimezone(UTC)
+                    if record.retention_expires_at is not None
+                    else None
+                ),
+                keyword=record.keyword,
+                image_sha256=record.image_sha256,
+                video_sha256=record.video_sha256,
+                source_platform=record.source_platform,
+                source_video_id=record.source_video_id,
+                normalized_source_url=record.normalized_source_url,
+                country=record.country,
+                mode=record.mode,
+                publisher_platforms=list(record.publisher_platforms),
+                selected_filters=dict(record.selected_filters),
+                replay_query=dict(record.replay_query) if record.replay_query is not None else None,
+                searchable_text=record.searchable_text,
+                created_at=record.searched_at.astimezone(UTC),
+            )
+            session.add(row)
+            await session.flush()
+            return _history_row_to_record(row)
+
+    async def get_for_owner(
+        self, *, history_id: UUID, tenant_id: UUID, owner_user_id: UUID
+    ) -> SearchHistoryRecord | None:
+        async with self._session_factory() as session:
+            row = await session.scalar(
+                select(SearchHistoryRow).where(
+                    SearchHistoryRow.id == history_id,
+                    SearchHistoryRow.tenant_id == tenant_id,
+                    SearchHistoryRow.owner_user_id == owner_user_id,
+                )
+            )
+            return _history_row_to_record(row) if row is not None else None
+
+    async def list_for_owner(
+        self,
+        *,
+        tenant_id: UUID,
+        owner_user_id: UUID,
+    ) -> tuple[SearchHistoryRecord, ...]:
+        async with self._session_factory() as session:
+            rows = await session.scalars(
+                select(SearchHistoryRow)
+                .where(
+                    SearchHistoryRow.tenant_id == tenant_id,
+                    SearchHistoryRow.owner_user_id == owner_user_id,
+                )
+                .order_by(SearchHistoryRow.searched_at.desc(), SearchHistoryRow.id.desc())
+                .limit(1000)
+            )
+            return tuple(_history_row_to_record(r) for r in rows.all())
+
+    async def delete_for_owner(
+        self, *, history_id: UUID, tenant_id: UUID, owner_user_id: UUID
+    ) -> bool:
+        async with self._session_factory() as session:
+            res = await session.execute(
+                delete(SearchHistoryRow).where(
+                    SearchHistoryRow.id == history_id,
+                    SearchHistoryRow.tenant_id == tenant_id,
+                    SearchHistoryRow.owner_user_id == owner_user_id,
+                )
+            )
+            return affected_row_count(res) > 0
+
+    async def clear_for_owner(self, *, tenant_id: UUID, owner_user_id: UUID) -> int:
+        async with self._session_factory() as session:
+            res = await session.execute(
+                delete(SearchHistoryRow).where(
+                    SearchHistoryRow.tenant_id == tenant_id,
+                    SearchHistoryRow.owner_user_id == owner_user_id,
+                )
+            )
+            return affected_row_count(res)
+
+    async def purge_expired(self, *, evaluated_at: datetime) -> int:
+        async with self._session_factory() as session:
+            res = await session.execute(
+                delete(SearchHistoryRow).where(
+                    SearchHistoryRow.retention_expires_at.is_not(None),
+                    SearchHistoryRow.retention_expires_at <= evaluated_at.astimezone(UTC),
+                )
+            )
+            return affected_row_count(res)
+
+
+class PostgresFavoritesRepository(FavoritesRepositoryProtocol):
+    """PostgreSQL tenant & owner isolated Favorites & Collections repository (TASK 15)."""
+
+    def __init__(self, *, session_factory: SessionFactory | None = None) -> None:
+        self._session_factory: SessionFactory = session_factory or session_transaction
+
+    async def _load_collections_for_favorites(
+        self, session: AsyncSession, favorite_ids: Sequence[UUID]
+    ) -> dict[UUID, list[UUID]]:
+        if not favorite_ids:
+            return {}
+        rows = (
+            await session.execute(
+                select(
+                    FavoriteCollectionItemRow.favorite_id,
+                    FavoriteCollectionItemRow.collection_id,
+                )
+                .where(FavoriteCollectionItemRow.favorite_id.in_(list(favorite_ids)))
+                .order_by(FavoriteCollectionItemRow.added_at.asc())
+            )
+        ).all()
+        grouped: dict[UUID, list[UUID]] = defaultdict(list)
+        for fav_id, col_id in rows:
+            grouped[fav_id].append(col_id)
+        return grouped
+
+    async def _sync_collection_links(
+        self,
+        session: AsyncSession,
+        *,
+        favorite_id: UUID,
+        collection_ids: Sequence[UUID],
+        added_at: datetime,
+    ) -> None:
+        await session.execute(
+            delete(FavoriteCollectionItemRow).where(
+                FavoriteCollectionItemRow.favorite_id == favorite_id
+            )
+        )
+        unique_cols = tuple(dict.fromkeys(collection_ids))
+        if not unique_cols:
+            return
+        values = [
+            {
+                "collection_id": col_id,
+                "favorite_id": favorite_id,
+                "added_at": added_at.astimezone(UTC),
+            }
+            for col_id in unique_cols
+        ]
+        await session.execute(pg_insert(FavoriteCollectionItemRow).values(values))
+
+    async def count_favorites_by_owner(self, *, tenant_id: UUID, owner_user_id: UUID) -> int:
+        async with self._session_factory() as session:
+            val = await session.scalar(
+                select(func.count())
+                .select_from(FavoriteAdvertisementRow)
+                .where(
+                    FavoriteAdvertisementRow.tenant_id == tenant_id,
+                    FavoriteAdvertisementRow.owner_user_id == owner_user_id,
+                )
+            )
+            return int(val or 0)
+
+    async def get_favorite_for_owner(
+        self, *, favorite_id: UUID, tenant_id: UUID, owner_user_id: UUID
+    ) -> FavoriteAdvertisementRecord | None:
+        async with self._session_factory() as session:
+            row = await session.scalar(
+                select(FavoriteAdvertisementRow).where(
+                    FavoriteAdvertisementRow.id == favorite_id,
+                    FavoriteAdvertisementRow.tenant_id == tenant_id,
+                    FavoriteAdvertisementRow.owner_user_id == owner_user_id,
+                )
+            )
+            if row is None:
+                return None
+            cols = await self._load_collections_for_favorites(session, [row.id])
+            return _favorite_row_to_record(row, cols.get(row.id, ()))
+
+    async def get_favorite_by_identity(
+        self,
+        *,
+        tenant_id: UUID,
+        owner_user_id: UUID,
+        platform: str,
+        library_id: str,
+    ) -> FavoriteAdvertisementRecord | None:
+        async with self._session_factory() as session:
+            row = await session.scalar(
+                select(FavoriteAdvertisementRow).where(
+                    FavoriteAdvertisementRow.tenant_id == tenant_id,
+                    FavoriteAdvertisementRow.owner_user_id == owner_user_id,
+                    FavoriteAdvertisementRow.platform == platform.strip().casefold(),
+                    FavoriteAdvertisementRow.library_id == library_id.strip(),
+                )
+            )
+            if row is None:
+                return None
+            cols = await self._load_collections_for_favorites(session, [row.id])
+            return _favorite_row_to_record(row, cols.get(row.id, ()))
+
+    async def list_favorites_for_owner(
+        self, *, tenant_id: UUID, owner_user_id: UUID
+    ) -> tuple[FavoriteAdvertisementRecord, ...]:
+        async with self._session_factory() as session:
+            rows = list(
+                (
+                    await session.scalars(
+                        select(FavoriteAdvertisementRow)
+                        .where(
+                            FavoriteAdvertisementRow.tenant_id == tenant_id,
+                            FavoriteAdvertisementRow.owner_user_id == owner_user_id,
+                        )
+                        .order_by(
+                            FavoriteAdvertisementRow.created_at.desc(),
+                            FavoriteAdvertisementRow.id.desc(),
+                        )
+                        .limit(2000)
+                    )
+                ).all()
+            )
+            cols_by_fav = await self._load_collections_for_favorites(
+                session, [r.id for r in rows]
+            )
+            return tuple(
+                _favorite_row_to_record(r, cols_by_fav.get(r.id, ())) for r in rows
+            )
+
+    async def save_favorite(
+        self, record: FavoriteAdvertisementRecord
+    ) -> tuple[FavoriteAdvertisementRecord, bool]:
+        async with self._session_factory() as session:
+            norm_platform = record.platform.strip().casefold()
+            norm_lib = record.library_id.strip()
+            inserted_id = await session.scalar(
+                pg_insert(FavoriteAdvertisementRow)
+                .values(
+                    id=record.favorite_id,
+                    tenant_id=record.tenant_id,
+                    owner_user_id=record.owner_user_id,
+                    advertisement_id=record.advertisement_id,
+                    platform=norm_platform,
+                    library_id=norm_lib,
+                    note=record.note,
+                    created_at=record.created_at.astimezone(UTC),
+                    updated_at=record.updated_at.astimezone(UTC),
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[
+                        FavoriteAdvertisementRow.tenant_id,
+                        FavoriteAdvertisementRow.owner_user_id,
+                        FavoriteAdvertisementRow.platform,
+                        FavoriteAdvertisementRow.library_id,
+                    ]
+                )
+                .returning(FavoriteAdvertisementRow.id)
+            )
+            created = inserted_id is not None
+            if created and record.collection_ids:
+                await self._sync_collection_links(
+                    session,
+                    favorite_id=record.favorite_id,
+                    collection_ids=record.collection_ids,
+                    added_at=record.created_at,
+                )
+            row = await session.scalar(
+                select(FavoriteAdvertisementRow).where(
+                    FavoriteAdvertisementRow.tenant_id == record.tenant_id,
+                    FavoriteAdvertisementRow.owner_user_id == record.owner_user_id,
+                    FavoriteAdvertisementRow.platform == norm_platform,
+                    FavoriteAdvertisementRow.library_id == norm_lib,
+                )
+            )
+            assert row is not None
+            cols = await self._load_collections_for_favorites(session, [row.id])
+            return _favorite_row_to_record(row, cols.get(row.id, ())), created
+
+    async def update_favorite_for_owner(
+        self, record: FavoriteAdvertisementRecord
+    ) -> FavoriteAdvertisementRecord:
+        async with self._session_factory() as session:
+            res = await session.execute(
+                update(FavoriteAdvertisementRow)
+                .where(
+                    FavoriteAdvertisementRow.id == record.favorite_id,
+                    FavoriteAdvertisementRow.tenant_id == record.tenant_id,
+                    FavoriteAdvertisementRow.owner_user_id == record.owner_user_id,
+                )
+                .values(
+                    note=record.note,
+                    advertisement_id=record.advertisement_id,
+                    updated_at=record.updated_at.astimezone(UTC),
+                )
+            )
+            if not affected_row_count(res):
+                raise KeyError("Favorite not found for owner.")
+            await self._sync_collection_links(
+                session,
+                favorite_id=record.favorite_id,
+                collection_ids=record.collection_ids,
+                added_at=record.updated_at,
+            )
+            row = await session.scalar(
+                select(FavoriteAdvertisementRow).where(
+                    FavoriteAdvertisementRow.id == record.favorite_id
+                )
+            )
+            assert row is not None
+            cols = await self._load_collections_for_favorites(session, [row.id])
+            return _favorite_row_to_record(row, cols.get(row.id, ()))
+
+    async def delete_favorite_for_owner(
+        self, *, favorite_id: UUID, tenant_id: UUID, owner_user_id: UUID
+    ) -> bool:
+        async with self._session_factory() as session:
+            res = await session.execute(
+                delete(FavoriteAdvertisementRow).where(
+                    FavoriteAdvertisementRow.id == favorite_id,
+                    FavoriteAdvertisementRow.tenant_id == tenant_id,
+                    FavoriteAdvertisementRow.owner_user_id == owner_user_id,
+                )
+            )
+            return affected_row_count(res) > 0
+
+    async def delete_favorite_by_identity(
+        self,
+        *,
+        tenant_id: UUID,
+        owner_user_id: UUID,
+        platform: str,
+        library_id: str,
+    ) -> bool:
+        async with self._session_factory() as session:
+            res = await session.execute(
+                delete(FavoriteAdvertisementRow).where(
+                    FavoriteAdvertisementRow.tenant_id == tenant_id,
+                    FavoriteAdvertisementRow.owner_user_id == owner_user_id,
+                    FavoriteAdvertisementRow.platform == platform.strip().casefold(),
+                    FavoriteAdvertisementRow.library_id == library_id.strip(),
+                )
+            )
+            return affected_row_count(res) > 0
+
+    async def count_collections_by_owner(self, *, tenant_id: UUID, owner_user_id: UUID) -> int:
+        async with self._session_factory() as session:
+            val = await session.scalar(
+                select(func.count())
+                .select_from(FavoriteCollectionRow)
+                .where(
+                    FavoriteCollectionRow.tenant_id == tenant_id,
+                    FavoriteCollectionRow.owner_user_id == owner_user_id,
+                )
+            )
+            return int(val or 0)
+
+    async def get_collection_for_owner(
+        self, *, collection_id: UUID, tenant_id: UUID, owner_user_id: UUID
+    ) -> FavoriteCollectionRecord | None:
+        async with self._session_factory() as session:
+            row = await session.scalar(
+                select(FavoriteCollectionRow).where(
+                    FavoriteCollectionRow.id == collection_id,
+                    FavoriteCollectionRow.tenant_id == tenant_id,
+                    FavoriteCollectionRow.owner_user_id == owner_user_id,
+                )
+            )
+            return _collection_row_to_record(row) if row is not None else None
+
+    async def list_collections_for_owner(
+        self, *, tenant_id: UUID, owner_user_id: UUID
+    ) -> tuple[FavoriteCollectionRecord, ...]:
+        async with self._session_factory() as session:
+            rows = await session.scalars(
+                select(FavoriteCollectionRow)
+                .where(
+                    FavoriteCollectionRow.tenant_id == tenant_id,
+                    FavoriteCollectionRow.owner_user_id == owner_user_id,
+                )
+                .order_by(FavoriteCollectionRow.normalized_name.asc(), FavoriteCollectionRow.id.asc())
+                .limit(500)
+            )
+            return tuple(_collection_row_to_record(r) for r in rows.all())
+
+    async def create_collection(
+        self, record: FavoriteCollectionRecord
+    ) -> FavoriteCollectionRecord:
+        async with self._session_factory() as session:
+            row = FavoriteCollectionRow(
+                id=record.collection_id,
+                tenant_id=record.tenant_id,
+                owner_user_id=record.owner_user_id,
+                name=record.name,
+                normalized_name=record.normalized_name,
+                kind=record.kind,
+                description=record.description,
+                created_at=record.created_at.astimezone(UTC),
+                updated_at=record.updated_at.astimezone(UTC),
+            )
+            session.add(row)
+            try:
+                await session.flush()
+            except IntegrityError:
+                raise ValueError("Duplicate collection name for owner.") from None
+            return _collection_row_to_record(row)
+
+    async def update_collection_for_owner(
+        self, record: FavoriteCollectionRecord
+    ) -> FavoriteCollectionRecord:
+        async with self._session_factory() as session:
+            try:
+                res = await session.execute(
+                    update(FavoriteCollectionRow)
+                    .where(
+                        FavoriteCollectionRow.id == record.collection_id,
+                        FavoriteCollectionRow.tenant_id == record.tenant_id,
+                        FavoriteCollectionRow.owner_user_id == record.owner_user_id,
+                    )
+                    .values(
+                        name=record.name,
+                        normalized_name=record.normalized_name,
+                        kind=record.kind,
+                        description=record.description,
+                        updated_at=record.updated_at.astimezone(UTC),
+                    )
+                )
+                await session.flush()
+            except IntegrityError:
+                raise ValueError("Duplicate collection name for owner.") from None
+            if not affected_row_count(res):
+                raise KeyError("Collection not found for owner.")
+            row = await session.scalar(
+                select(FavoriteCollectionRow).where(
+                    FavoriteCollectionRow.id == record.collection_id
+                )
+            )
+            assert row is not None
+            return _collection_row_to_record(row)
+
+    async def delete_collection_for_owner(
+        self, *, collection_id: UUID, tenant_id: UUID, owner_user_id: UUID
+    ) -> bool:
+        async with self._session_factory() as session:
+            res = await session.execute(
+                delete(FavoriteCollectionRow).where(
+                    FavoriteCollectionRow.id == collection_id,
+                    FavoriteCollectionRow.tenant_id == tenant_id,
+                    FavoriteCollectionRow.owner_user_id == owner_user_id,
+                )
+            )
+            return affected_row_count(res) > 0

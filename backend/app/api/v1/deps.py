@@ -1,0 +1,273 @@
+"""FastAPI dependency wiring for /api/v1 routers without startup I/O (TASK 15)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Annotated
+
+from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from backend.app.core.config import Settings, get_settings
+from backend.app.core.exceptions import AuthenticationError
+from backend.app.db.session import session_transaction
+from backend.app.repositories.campaign import PostgresCampaignDraftStore
+from backend.app.repositories.history_favorites import (
+    PostgresFavoritesRepository,
+    PostgresSearchHistoryRepository,
+)
+from backend.app.schemas.auth import AuthenticatedActor
+from backend.app.schemas.campaign import CampaignEntitlementSpec
+from backend.app.schemas.history_favorites import UserActivityEntitlementSpec
+from backend.app.schemas.media_download import MediaDownloadEntitlementSpec
+from backend.app.services.analytics.domain import DomainAnalyzerService
+from backend.app.services.analytics.estimation import BenchmarkRegistry
+from backend.app.services.analytics.fanpage import FanpageAnalyzerService
+from backend.app.services.analytics.history import AdGrowthHistoryService
+from backend.app.services.analytics.related import RelatedAdsService
+from backend.app.services.auth import (
+    AuthService,
+    InsufficientRoleError,
+    PostgresRateLimiter,
+    UserManagementService,
+)
+from backend.app.services.campaign import CampaignBuilderService, CampaignDraftService
+from backend.app.services.collector.policy import SourcePolicyRegistry
+from backend.app.services.discovery import (
+    AdsLibraryService,
+    AdsLibraryStatisticsService,
+    WinningProductService,
+)
+from backend.app.services.history_favorites import (
+    FavoritesService,
+    SearchHistoryService,
+)
+from backend.app.services.media.downloads import (
+    AdMediaDownloadService,
+    InMemoryMediaDownloadLedger,
+)
+from backend.app.services.search.local import LocalSearchService
+
+_BEARER = HTTPBearer(auto_error=False)
+
+
+@dataclass(frozen=True)
+class ActorEntitlementBundle:
+    """Resolved server-side entitlements (overridden cleanly by TASK 16 Subscriptions)."""
+
+    plan_code: str = "task15_default"
+    can_use_advanced_filters: bool = True
+    can_use_competitor_analytics: bool = True
+    history_favorites: UserActivityEntitlementSpec = field(
+        default_factory=lambda: UserActivityEntitlementSpec(plan_code="task15_default")
+    )
+    campaign: CampaignEntitlementSpec = field(
+        default_factory=lambda: CampaignEntitlementSpec(plan_code="task15_default")
+    )
+    media_download: MediaDownloadEntitlementSpec = field(
+        default_factory=lambda: MediaDownloadEntitlementSpec(plan_code="task15_default")
+    )
+
+
+def get_app_settings() -> Settings:
+    return get_settings()
+
+
+def get_source_policy_registry() -> SourcePolicyRegistry:
+    return SourcePolicyRegistry()
+
+
+def get_benchmark_registry() -> BenchmarkRegistry:
+    return BenchmarkRegistry()
+
+
+def get_auth_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> AuthService:
+    return AuthService(
+        settings=settings,
+        session_factory=session_transaction,
+        rate_limiter=PostgresRateLimiter(session_factory=session_transaction),
+    )
+
+
+def get_user_management_service() -> UserManagementService:
+    return UserManagementService(session_factory=session_transaction)
+
+
+async def get_current_actor(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_BEARER)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+) -> AuthenticatedActor:
+    if credentials is None or credentials.scheme.casefold() != "bearer":
+        raise AuthenticationError()
+    return await auth_service.authenticate_access_token(credentials.credentials)
+
+
+async def require_admin_actor(
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+) -> AuthenticatedActor:
+    if actor.role != "admin":
+        raise InsufficientRoleError()
+    return actor
+
+
+async def get_actor_entitlements(
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+) -> ActorEntitlementBundle:
+    _ = actor
+    return ActorEntitlementBundle()
+
+
+def get_local_search_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+) -> LocalSearchService:
+    return LocalSearchService(
+        settings=settings,
+        policy_registry=policies,
+        session_factory=session_transaction,
+    )
+
+
+def get_growth_history_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+) -> AdGrowthHistoryService:
+    return AdGrowthHistoryService(
+        settings=settings,
+        policy_registry=policies,
+        session_factory=session_transaction,
+    )
+
+
+def get_related_ads_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+) -> RelatedAdsService:
+    return RelatedAdsService(
+        settings=settings,
+        policy_registry=policies,
+        session_factory=session_transaction,
+        local_search_service=local_search,
+    )
+
+
+def get_domain_analyzer_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+) -> DomainAnalyzerService:
+    return DomainAnalyzerService(
+        settings=settings,
+        policy_registry=policies,
+        session_factory=session_transaction,
+        local_search_service=local_search,
+    )
+
+
+def get_fanpage_analyzer_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+) -> FanpageAnalyzerService:
+    return FanpageAnalyzerService(
+        settings=settings,
+        policy_registry=policies,
+        session_factory=session_transaction,
+        local_search_service=local_search,
+    )
+
+
+def get_library_service(
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+) -> AdsLibraryService:
+    return AdsLibraryService(local_search_service=local_search)
+
+
+def get_statistics_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+) -> AdsLibraryStatisticsService:
+    return AdsLibraryStatisticsService(
+        settings=settings,
+        policy_registry=policies,
+        session_factory=session_transaction,
+    )
+
+
+def get_winning_product_service(
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+) -> WinningProductService:
+    return WinningProductService(
+        local_search_service=local_search,
+        session_factory=session_transaction,
+    )
+
+
+def get_campaign_builder_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_benchmark_registry)],
+) -> CampaignBuilderService:
+    return CampaignBuilderService(
+        settings=settings,
+        policy_registry=policies,
+        benchmarks=benchmarks,
+        session_factory=session_transaction,
+    )
+
+
+def get_campaign_draft_service(
+    builder: Annotated[CampaignBuilderService, Depends(get_campaign_builder_service)],
+) -> CampaignDraftService:
+    return CampaignDraftService(
+        builder=builder,
+        draft_store=PostgresCampaignDraftStore(session_factory=session_transaction),
+    )
+
+
+def get_history_service() -> SearchHistoryService:
+    return SearchHistoryService(
+        repository=PostgresSearchHistoryRepository(session_factory=session_transaction),
+    )
+
+
+def get_media_download_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+) -> AdMediaDownloadService:
+    return AdMediaDownloadService(
+        settings=settings,
+        policy_registry=policies,
+        ledger=InMemoryMediaDownloadLedger(),
+    )
+
+
+def get_favorites_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    growth_history: Annotated[AdGrowthHistoryService, Depends(get_growth_history_service)],
+    related_ads: Annotated[RelatedAdsService, Depends(get_related_ads_service)],
+    builder: Annotated[CampaignBuilderService, Depends(get_campaign_builder_service)],
+    downloader: Annotated[AdMediaDownloadService, Depends(get_media_download_service)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_benchmark_registry)],
+) -> FavoritesService:
+    return FavoritesService(
+        settings=settings,
+        policy_registry=policies,
+        repository=PostgresFavoritesRepository(session_factory=session_transaction),
+        session_factory=session_transaction,
+        growth_history_service=growth_history,
+        related_ads_service=related_ads,
+        campaign_builder_service=builder,
+        media_download_service=downloader,
+        benchmarks=benchmarks,
+    )
+
+
+def extract_client_meta(request: Request) -> tuple[str | None, str | None]:
+    user_agent = request.headers.get("user-agent")
+    client_ip = request.client.host if request.client is not None else None
+    return user_agent, client_ip

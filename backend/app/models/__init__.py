@@ -26,6 +26,14 @@ from backend.app.models.scoring import (
     SCORING_CONFIG_VERSION,
     AdvertisementScore,
 )
+from backend.app.models.user import ApiRateLimitBucket, Tenant, User, UserSession
+from backend.app.models.user_activity import (
+    CampaignDraftRow,
+    FavoriteAdvertisementRow,
+    FavoriteCollectionItemRow,
+    FavoriteCollectionRow,
+    SearchHistoryRow,
+)
 
 __all__ = [
     "SCORING_ALGORITHM_VERSION",
@@ -39,6 +47,8 @@ __all__ = [
     "AdvertisementProductEvidence",
     "AdvertisementScore",
     "AdvertisementSource",
+    "ApiRateLimitBucket",
+    "CampaignDraftRow",
     "CollectorJob",
     "Creative",
     "CreativeGroup",
@@ -48,6 +58,13 @@ __all__ = [
     "Domain",
     "Fanpage",
     "FanpageTrackingSnapshot",
+    "FavoriteAdvertisementRow",
+    "FavoriteCollectionItemRow",
+    "FavoriteCollectionRow",
     "IngestionBatch",
+    "SearchHistoryRow",
+    "Tenant",
+    "User",
+    "UserSession",
     "ad_snapshot_domains",
 ]

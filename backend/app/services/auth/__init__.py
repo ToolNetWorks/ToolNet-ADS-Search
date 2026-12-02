@@ -1,0 +1,78 @@
+"""Public exports for user authentication, sessions, rate limiting, and personal data (TASK 15)."""
+
+from backend.app.services.auth.exceptions import (
+    AccountSuspendedError,
+    AuthRateLimitExceededError,
+    EmailAlreadyExistsError,
+    InsufficientRoleError,
+    InvalidCredentialsError,
+    InvalidPasswordInputError,
+    SessionRevokedError,
+    UserNotFoundError,
+)
+from backend.app.services.auth.rate_limit import (
+    InMemoryRateLimiter,
+    PostgresRateLimiter,
+    RateLimiterProtocol,
+    RateLimitPolicy,
+    RateLimitResult,
+    enforce_rate_limit,
+)
+from backend.app.services.auth.schemas import (
+    AuthResponse,
+    ChangePasswordRequest,
+    LoginRequest,
+    LogoutRequest,
+    PersonalDataDeletionSummary,
+    PersonalDataExport,
+    RefreshTokenRequest,
+    RegisterRequest,
+    SessionSummary,
+    TenantSummary,
+    TokenPairResponse,
+    UserProfileUpdateRequest,
+    UserSummary,
+)
+from backend.app.services.auth.security import (
+    decode_access_token,
+    hash_password,
+    issue_access_token,
+    verify_password,
+)
+from backend.app.services.auth.service import AuthService, UserManagementService
+
+__all__ = [
+    "AccountSuspendedError",
+    "AuthRateLimitExceededError",
+    "AuthResponse",
+    "AuthService",
+    "ChangePasswordRequest",
+    "EmailAlreadyExistsError",
+    "InMemoryRateLimiter",
+    "InsufficientRoleError",
+    "InvalidCredentialsError",
+    "InvalidPasswordInputError",
+    "LoginRequest",
+    "LogoutRequest",
+    "PersonalDataDeletionSummary",
+    "PersonalDataExport",
+    "PostgresRateLimiter",
+    "RateLimitPolicy",
+    "RateLimitResult",
+    "RateLimiterProtocol",
+    "RefreshTokenRequest",
+    "RegisterRequest",
+    "SessionRevokedError",
+    "SessionSummary",
+    "TenantSummary",
+    "TokenPairResponse",
+    "UserManagementService",
+    "UserNotFoundError",
+    "UserProfileUpdateRequest",
+    "UserSummary",
+    "decode_access_token",
+    "enforce_rate_limit",
+    "hash_password",
+    "issue_access_token",
+    "verify_password",
+]

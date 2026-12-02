@@ -23,6 +23,8 @@ from backend.app.models import (  # noqa: F401 — register the complete schema.
     AdvertisementProductEvidence,
     AdvertisementScore,
     AdvertisementSource,
+    ApiRateLimitBucket,
+    CampaignDraftRow,
     CollectorJob,
     Creative,
     CreativeGroup,
@@ -32,7 +34,14 @@ from backend.app.models import (  # noqa: F401 — register the complete schema.
     Domain,
     Fanpage,
     FanpageTrackingSnapshot,
+    FavoriteAdvertisementRow,
+    FavoriteCollectionItemRow,
+    FavoriteCollectionRow,
     IngestionBatch,
+    SearchHistoryRow,
+    Tenant,
+    User,
+    UserSession,
     ad_snapshot_domains,
 )
 

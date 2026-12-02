@@ -6,6 +6,7 @@ from backend.app.repositories.base import BaseRepository
 from backend.app.repositories.campaign import (
     CampaignSourceRepository,
     InMemoryCampaignDraftStore,
+    PostgresCampaignDraftStore,
 )
 from backend.app.repositories.creatives import CreativeRepository
 from backend.app.repositories.discovery import DiscoveryRepository
@@ -18,6 +19,8 @@ from backend.app.repositories.history_favorites import (
     FavoriteAdHydrationRepository,
     InMemoryFavoritesRepository,
     InMemorySearchHistoryRepository,
+    PostgresFavoritesRepository,
+    PostgresSearchHistoryRepository,
 )
 from backend.app.repositories.ingestion import (
     CollectorJobRepository,
@@ -28,6 +31,12 @@ from backend.app.repositories.observations import AdvertisementObservationReposi
 from backend.app.repositories.retention import RetentionRepository
 from backend.app.repositories.scoring import ScoringRepository
 from backend.app.repositories.sources import AdvertisementSourceRepository
+from backend.app.repositories.users import (
+    RateLimitRepository,
+    SessionRepository,
+    TenantRepository,
+    UserRepository,
+)
 
 __all__ = [
     "AdSearchRepository",
@@ -50,6 +59,13 @@ __all__ = [
     "InMemorySearchHistoryRepository",
     "IngestionBatchRepository",
     "MetricEvidenceRepository",
+    "PostgresCampaignDraftStore",
+    "PostgresFavoritesRepository",
+    "PostgresSearchHistoryRepository",
+    "RateLimitRepository",
     "RetentionRepository",
     "ScoringRepository",
+    "SessionRepository",
+    "TenantRepository",
+    "UserRepository",
 ]

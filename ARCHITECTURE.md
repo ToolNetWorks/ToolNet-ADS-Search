@@ -1,15 +1,15 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith. TASK 04.1/04.2 (offline), TASK 04.3 Facebook/Instagram integration framework (offline HTTP mock, Facebook single-video MP4 endpoint missing on upstream OpenAPI v4.0.0; Instagram `/reel/details` `200` schema `{}` unverified; TikTok pending), TASK 04.4 Ultra-Lightweight ADS Media Downloader (`DIRECT_CDN_DOWNLOAD` / `HTTP_302_REDIRECT` offline, zero VPS media proxying), TASK 06.1/06.A/06.2/06.3/06.4, TASK 07, TASK 08, TASK 09, TASK 10, TASK 11/11.1, TASK 12, TASK 13 (offline), and TASK 14 (offline) are complete within their documented database/offline scopes. TASK 12 is **DONE — Neon schema verified** at Alembic head `9e61a1f84c20` (report: `docs/TASK_12_WINNING_PRODUCT_DISCOVERY.md`). TASK 13 (Campaign Builder & Budget Planner) is **DONE OFFLINE**, reusing schema `9e61a1f84c20` (report: `docs/TASK_13_CAMPAIGN_BUILDER.md`). TASK 14 (Search History & Favorites) is **DONE OFFLINE**, reusing schema `9e61a1f84c20` until TASK 15 introduces `users` and `tenants` tables (report: `docs/TASK_14_SEARCH_HISTORY_FAVORITES.md`). **TASK 15 NEXT; TASK 04 remains IN PROGRESS; progress 13/19.** Live collection and source-storage permissions remain unverified; this document distinguishes implemented scope from future expansion.
+Status: modular monolith. TASK 04.1/04.2 (offline), TASK 04.3 Facebook/Instagram integration framework (offline HTTP mock, Facebook single-video MP4 endpoint missing on upstream OpenAPI v4.0.0; Instagram `/reel/details` `200` schema `{}` unverified; TikTok pending), TASK 04.4 Ultra-Lightweight ADS Media Downloader (`DIRECT_CDN_DOWNLOAD` / `HTTP_302_REDIRECT` offline, zero VPS media proxying), TASK 06.1/06.A/06.2/06.3/06.4, TASK 07, TASK 08, TASK 09, TASK 10, TASK 11/11.1, TASK 12, TASK 13 (offline), TASK 14 (offline), and TASK 15 (offline) are complete within their documented database/offline scopes. TASK 12 is **DONE — Neon schema verified** at Alembic `9e61a1f84c20` (report: `docs/TASK_12_WINNING_PRODUCT_DISCOVERY.md`). TASK 13 (report: `docs/TASK_13_CAMPAIGN_BUILDER.md`) and TASK 14 (report: `docs/TASK_14_SEARCH_HISTORY_FAVORITES.md`) are **DONE OFFLINE** and now backed by PostgreSQL persistent tables in TASK 15 (`campaign_drafts`, `search_history`, `favorite_collections`, `favorite_advertisements`, `favorite_collection_items`). TASK 15 (User Management, Auth, Persistence & API v1 routes) is **DONE OFFLINE** at local Alembic head `4f799bf2c318` (Neon sync batched with TASK 16; report: `docs/TASK_15_USER_MANAGEMENT_AND_API.md`). **TASK 16 NEXT; TASK 04 remains IN PROGRESS; progress 14/19.** Live collection and source-storage permissions remain unverified; this document distinguishes implemented scope from future expansion.
 
-TASK 11.1 (Advanced ADS Cost & Performance Intelligence) is **DONE — Neon schema verified** at `d4ca08fcb15b`. Finalize applied `3488a1c99641 → d4ca08fcb15b` through the verified direct endpoint; pooled read-only acceptance passed with all 20 application tables empty. TASK 12/13/17/18 responsibilities are documented in their respective roadmap sections. Current status: TASK 12 DONE, TASK 13 DONE OFFLINE, TASK 14 DONE OFFLINE, TASK 15 NEXT, TASK 04 IN PROGRESS, progress 13/19. See `docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md`.
+TASK 11.1 (Advanced ADS Cost & Performance Intelligence) is **DONE — Neon schema verified** at `d4ca08fcb15b`. Finalize applied `3488a1c99641 → d4ca08fcb15b` through the verified direct endpoint; pooled read-only acceptance passed with all 20 application tables empty. TASK 12/13/17/18 responsibilities are documented in their respective roadmap sections. Current status: TASK 12 DONE, TASK 13–15 DONE OFFLINE, TASK 16 NEXT, TASK 04 IN PROGRESS, progress 14/19. See `docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md`.
 
 ## Overall architecture
 
 The backend is one Python modular monolith, not a set of services. Domain packages have explicit responsibilities, use injected collaborators, and are composed by `backend/app/main.py`. External ADS traffic goes through the ToolNet ADS API Gateway. The frontend and admin system are separate future clients; they do not own backend business rules or database access.
 
-Current implementation is primarily offline-capable domain services, repositories, and bounded worker runners. There are no customer API routes, authentication flows, background scheduler/daemon loops, subscription/payment workflows, or deployment manifests yet. The ASGI app factory starts without connecting to PostgreSQL, AI, or an external API and without launching any workers; its OpenAPI document currently has no product routes.
+Current implementation covers offline-capable domain services, repositories, bounded worker runners, and versioned `/api/v1` FastAPI routers with JWT/session authentication (54 OpenAPI paths). Background scheduler/daemon loops, subscription/payment workflows (TASK 16), frontend/admin UIs (TASK 17–18), and deployment manifests (TASK 19) remain pending. The ASGI app factory starts without connecting to PostgreSQL, AI, or any external API and without launching workers.
 
 ## Unified Multi-Platform ADS Search contract
 
@@ -32,7 +32,8 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   ├── app/
 │   │   ├── api/
 │   │   │   ├── __init__.py
-│   │   │   └── error_handlers.py
+│   │   │   ├── error_handlers.py
+│   │   │   └── v1/                     # deps & routers (auth, users, search, discovery, analytics, history, favorites, campaigns, media, health)
 │   │   ├── core/
 │   │   │   ├── config.py
 │   │   │   ├── exceptions.py
@@ -54,6 +55,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   │   ├── vision/                 # OpenAI-compatible HTTP boundary
 │   │   │   └── toolzerhub/             # legacy fail-closed compatibility shim
 │   │   ├── repositories/               # async, session-injected persistence
+│   │   │   ├── users.py                # Tenant, User, UserSession & RateLimit PostgreSQL repositories (TASK 15)
 │   │   │   ├── ad_search.py            # PostgreSQL FTS/pg_trgm/duplicate/scoring/estimation search
 │   │   │   ├── ad_analytics.py         # persisted analytics cache & dependency/benchmark guards
 │   │   │   ├── discovery_scores.py     # verified snapshot/scope guards for discovery tabs
@@ -80,6 +82,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   ├── schemas/
 │   │   │   ├── ads.py                  # provider-neutral normalized ADS
 │   │   │   ├── analytics.py            # shared nullable source/cost/performance/budget response
+│   │   │   ├── auth.py                 # shared AuthenticatedActor & RBAC context (TASK 15)
 │   │   │   ├── campaign.py             # shared campaign ownership, entitlement & draft persistence contracts
 │   │   │   ├── history_favorites.py    # shared search history & favorites ownership, entitlement & repository protocols (TASK 14)
 │   │   │   ├── media_download.py       # shared ultra-lightweight CDN/302 download entitlement & usage stats contracts
@@ -106,6 +109,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   │   │   ├── schemas.py          # library & statistics contracts
 │   │   │   │   ├── statistics.py       # on-demand authorized repository metrics
 │   │   │   │   └── winning.py          # verified, page-bounded Winning Product Discovery
+│   │   │   ├── auth/                   # Argon2id passwords, JWT, session rotation, rate limiting, user export/erasure (TASK 15)
 │   │   │   ├── history_favorites/      # SearchHistoryService & FavoritesService (TASK 14)
 │   │   │   ├── matching/
 │   │   │   ├── media/                  # processing, authorized URL adapters, URL pipeline & ultra-lightweight CDN/302 downloads (TASK 04.4)
@@ -156,6 +160,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
     │   ├── test_social_video_search_pipeline.py
     │   ├── test_task06_4_postgres.py
     │   ├── test_task12_discovery_postgres.py
+    │   ├── test_users_and_persistence_postgres.py
     │   └── test_video_source_integration.py
     └── unit/                            # domain/provider/config/startup tests
 ```
@@ -195,9 +200,8 @@ backend/app/
 │   │   └── estimation/                 # existing (TASK 11 — Neon verified 3488a1c99641)
 │   ├── campaign/                       # existing (TASK 13 offline — schema 9e61a1f84c20 reused)
 │   ├── history_favorites/              # existing (TASK 14 offline — schema 9e61a1f84c20 reused)
-│   ├── auth/                           # planned
-│   ├── users/                          # planned
-│   ├── subscriptions/                  # planned
+│   ├── auth/                           # existing (TASK 15 offline — local PG17 schema 4f799bf2c318)
+│   ├── subscriptions/                  # planned (TASK 16)
 │   └── payments/                      # planned
 ├── workers/                            # existing bounded runners (TASK 06.4; no daemons)
 ├── middleware/                         # planned HTTP concerns
@@ -309,6 +313,7 @@ Existing fields are grouped by Application, Database, ADS Gateway, Vision, Media
 - TASK 04.3 Facebook/Instagram integration offline: 23 `providers.media` exports and 9 `services.media.sources` exports verified; static dependency graph covered 203 backend modules with zero cycles excluding `TYPE_CHECKING`; offline imports & `create_app()` passed with 0 `/api/` product routes. Ruff passed on `backend tests migrations`; scoped Mypy passed on 27 source/test files. Full local PostgreSQL 17.12 pytest: **982 passed, 0 skipped** (120.73s, 1 existing Starlette deprecation warning). Report: `docs/TASK_04_3_VIDEO_URL_ADAPTER.md`.
 - TASK 04.4 Ultra-Lightweight ADS Media Downloader offline: 13 `services.media.downloads` exports verified; static dependency graph covered 210 backend modules with zero cycles excluding `TYPE_CHECKING`; offline imports & `create_app()` passed with 0 `/api/` product routes. Ruff passed on `backend tests migrations`; scoped Mypy passed on 8 files. Full local PostgreSQL 17.12 pytest: **1003 passed, 0 skipped** (121.73s, 1 existing Starlette deprecation warning). Report: `docs/TASK_04_4_ADS_MEDIA_DOWNLOADER.md`.
 - TASK 14 Search History & Favorites offline: 27 `services.history_favorites` exports verified; static dependency graph covered 218 backend modules with zero cycles excluding `TYPE_CHECKING`; 217 `backend.app.*` offline imports & `create_app()` passed with 0 `/api/` product routes and 0 schema-layer boundary violations. Ruff passed on `backend tests migrations`; scoped Mypy passed on 12 source/test files; Alembic head `9e61a1f84c20` reused unchanged. Full local PostgreSQL 17.12 pytest: **1010 passed, 0 skipped** (127.70s, 1 existing Starlette deprecation warning). Report: `docs/TASK_14_SEARCH_HISTORY_FAVORITES.md`.
+- TASK 15 User Management & Persistent Customer Data offline: 33 `services.auth` exports verified; 229 `backend.app.*` offline imports & static DAG across 238 modules (`0` cycles excluding `TYPE_CHECKING`); `create_app()` exposes 54 `/api/v1` OpenAPI paths with zero startup DB/network I/O. Alembic roundtrip `9e61a1f84c20 ↔ 4f799bf2c318` clean on local PG17 (Neon sync scheduled with TASK 16). Ruff passed (`backend tests migrations`); Mypy passed (`28 source files`); targeted TASK 14/15 unit & PG17 suite passed (**30 passed in 12.27s**). Report: `docs/TASK_15_USER_MANAGEMENT_AND_API.md`.
 
 ## Deployment strategy
 

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, cast
 from uuid import UUID
 
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
+from sqlalchemy.engine import CursorResult, Result
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.base import Base
@@ -12,6 +13,12 @@ from backend.app.db.base import Base
 ModelType = TypeVar("ModelType", bound=Base)
 MAX_PAGE_SIZE = 100
 MAX_PAGE_OFFSET = 100_000
+
+
+def affected_row_count(result: Result[Any]) -> int:
+    """Extract affected row count safely across SQLAlchemy async DML results."""
+
+    return int(cast(CursorResult[Any], result).rowcount or 0)
 
 
 def page_bounds(page: int, page_size: int) -> tuple[int, int]:
