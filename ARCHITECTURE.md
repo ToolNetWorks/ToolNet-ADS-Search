@@ -1,7 +1,7 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith; TASK 06.1, TASK 06.A, TASK 06.2 (offline), TASK 06.3 (offline; Neon migration `dc37bcce0f99` pending), and TASK 06.4 (offline; Neon migration `baf8c366387c` pending) are complete within their documented scope. TASK 06 overall remains IN PROGRESS pending Neon schema sync and live verified source policies; TASK 07 is next after TASK 06 completion. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 is next. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
 ## Overall architecture
 
