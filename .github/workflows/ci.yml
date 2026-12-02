@@ -1,0 +1,141 @@
+name: CI — Offline Verification (Backend, Frontend, Admin)
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (Ruff, Mypy, DAG, PG17 Alembic & Pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: toolnet_search_test
+          POSTGRES_PASSWORD: ci_local_test_password
+          POSTGRES_DB: toolnet_ads_search_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U toolnet_search_test -d toolnet_ads_search_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      APP_ENV: testing
+      TASK_06_1_TEST_DATABASE_URL: postgresql+asyncpg://toolnet_search_test:ci_local_test_password@127.0.0.1:5432/toolnet_ads_search_test
+      ADS_LIVE_REQUESTS_ENABLED: "false"
+      VISION_LIVE_REQUESTS_ENABLED: "false"
+      COLLECTOR_ENABLED: "false"
+      COLLECTOR_LIVE_REQUESTS_ENABLED: "false"
+      VIDEO_SOURCE_LIVE_REQUESTS_ENABLED: "false"
+      ADS_RETENTION_CLEANUP_ENABLED: "false"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install FFmpeg and backend dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-dev.txt
+
+      - name: Run Ruff lint check
+        run: ruff check backend tests migrations
+
+      - name: Run scoped Mypy check
+        run: >-
+          mypy --follow-imports=silent
+          backend/app/main.py
+          backend/app/core/config.py
+          backend/app/middleware
+          backend/app/api/v1
+          backend/app/models/user.py
+          backend/app/models/user_activity.py
+          backend/app/models/subscription.py
+          backend/app/models/admin.py
+          backend/app/repositories/users.py
+          backend/app/repositories/subscriptions.py
+          backend/app/repositories/admin.py
+          backend/app/services/auth
+          backend/app/services/subscriptions
+          backend/app/services/admin
+
+      - name: Run offline startup, AST DAG & secret scan
+        run: bash scripts/dev/verify_offline.sh --backend-only
+
+      - name: Run Alembic upgrade & drift check on ephemeral PG17
+        run: |
+          alembic upgrade head
+          alembic check
+
+      - name: Run full offline pytest suite
+        run: pytest -q
+
+  frontend:
+    name: Customer Frontend (Typecheck, Lint, Vitest, Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, lint, test, and build
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run test
+          npm run build
+
+  admin:
+    name: Admin Console (Typecheck, Lint, Vitest, Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: admin/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, lint, test, and build
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run test
+          npm run build

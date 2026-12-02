@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
+    cors_allowed_origins: str = "http://localhost:3000,http://localhost:3001"
 
     # Legacy ToolzerHub configuration retained for environment compatibility.
     # Provider traffic must use the ADS Gateway; the direct client is disabled.
@@ -281,6 +282,17 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+    @property
+    def parsed_cors_origins(self) -> list[str]:
+        origins: list[str] = []
+        for raw in self.cors_allowed_origins.split(","):
+            origin = raw.strip().rstrip("/")
+            if not origin or origin == "*":
+                continue
+            if origin.startswith(("http://", "https://")) and origin not in origins:
+                origins.append(origin)
+        return origins
 
     @staticmethod
     def _has_secret(value: SecretStr | None) -> bool:
