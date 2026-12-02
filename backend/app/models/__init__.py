@@ -6,10 +6,18 @@ from backend.app.models.creative import Creative
 from backend.app.models.domain import Domain
 from backend.app.models.duplicate import CreativeGroup, CreativeGroupMember
 from backend.app.models.fanpage import Fanpage
+from backend.app.models.history import (
+    AdTrackingSnapshot,
+    CreativeGroupSnapshotMember,
+    CreativeGroupSnapshotRecord,
+    FanpageTrackingSnapshot,
+    ad_snapshot_domains,
+)
 from backend.app.models.ingestion import CollectorJob, IngestionBatch
 from backend.app.models.observation import AdvertisementObservation
 
 __all__ = [
+    "AdTrackingSnapshot",
     "Advertisement",
     "AdvertisementObservation",
     "AdvertisementSource",
@@ -17,7 +25,11 @@ __all__ = [
     "Creative",
     "CreativeGroup",
     "CreativeGroupMember",
+    "CreativeGroupSnapshotMember",
+    "CreativeGroupSnapshotRecord",
     "Domain",
     "Fanpage",
+    "FanpageTrackingSnapshot",
     "IngestionBatch",
+    "ad_snapshot_domains",
 ]

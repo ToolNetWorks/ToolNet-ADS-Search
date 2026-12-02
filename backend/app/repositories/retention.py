@@ -12,12 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from backend.app.models import (
+    AdTrackingSnapshot,
     Advertisement,
     AdvertisementObservation,
     AdvertisementSource,
     Creative,
     CreativeGroupMember,
+    CreativeGroupSnapshotMember,
+    CreativeGroupSnapshotRecord,
     Fanpage,
+    FanpageTrackingSnapshot,
 )
 from backend.app.repositories.duplicates import DuplicateRepository
 from backend.app.repositories.ingestion import CollectorJobRepository
@@ -35,6 +39,7 @@ class RetentionExecutionCounts:
     creatives_deleted: int = 0
     creative_urls_cleared: int = 0
     observations_deleted: int = 0
+    snapshots_deleted: int = 0
     fanpages_deleted: int = 0
     jobs_deleted: int = 0
     has_more_work: bool = False
@@ -137,6 +142,11 @@ class RetentionRepository:
                 == AdvertisementSource.advertisement_id,
                 AdvertisementObservation.provider == AdvertisementSource.provider,
             ),
+            exists().where(
+                AdTrackingSnapshot.advertisement_id
+                == AdvertisementSource.advertisement_id,
+                AdTrackingSnapshot.provider == AdvertisementSource.provider,
+            ),
         )
         mixed_rows_all = (
             await self.session.execute(
@@ -177,12 +187,16 @@ class RetentionRepository:
 
         creatives_deleted = 0
         observations_deleted = 0
+        snapshots_deleted = 0
         sources_quarantined = len(source_ids_to_quarantine)
         if provider_pairs:
             creatives_deleted = await self._clean_mixed_creatives(
                 provider_pairs, dry_run=dry_run
             )
             observations_deleted = await self._clean_mixed_observations(
+                provider_pairs, dry_run=dry_run
+            )
+            snapshots_deleted += await self._clean_mixed_ad_snapshots(
                 provider_pairs, dry_run=dry_run
             )
             if not dry_run and source_ids_to_quarantine:
@@ -246,7 +260,16 @@ class RetentionRepository:
             ).all()
             fanpages_deleted = len(deleted_pages)
 
-        # 5. Terminal collector job logs older than retention window.
+        # 5. Revoked/expired provider fanpage snapshots and pruned creative group snapshots.
+        fp_snaps_cleaned, has_more_fp_snaps = await self._clean_revoked_fanpage_snapshots(
+            evaluated_at=evaluated_at,
+            revoked_providers=revoked_providers,
+            batch_size=batch_size,
+            dry_run=dry_run,
+        )
+        snapshots_deleted += fp_snaps_cleaned
+
+        # 6. Terminal collector job logs older than retention window.
         jobs_deleted = await CollectorJobRepository(
             self.session
         ).delete_expired_completed_jobs(
@@ -255,13 +278,30 @@ class RetentionRepository:
             dry_run=dry_run,
         )
 
+        cg_snaps_pruned = 0
         if not dry_run:
             dup_repo = DuplicateRepository(self.session)
             if mixed_ad_ids:
                 await dup_repo.purge_ads_from_groups(sorted(mixed_ad_ids))
+                await self.session.execute(
+                    delete(CreativeGroupSnapshotMember).where(
+                        CreativeGroupSnapshotMember.advertisement_id.in_(
+                            sorted(mixed_ad_ids)
+                        )
+                    )
+                )
             if purge_affected_groups:
                 await dup_repo.refresh_or_prune_groups(purge_affected_groups)
+            cg_snaps_pruned = await self._prune_small_creative_group_snapshots(
+                batch_size=batch_size, dry_run=False
+            )
+            snapshots_deleted += cg_snaps_pruned
             await self.session.flush()
+        else:
+            cg_snaps_pruned = await self._prune_small_creative_group_snapshots(
+                batch_size=batch_size, dry_run=True
+            )
+            snapshots_deleted += cg_snaps_pruned
 
         return RetentionExecutionCounts(
             ads_deleted=ads_deleted,
@@ -270,6 +310,7 @@ class RetentionRepository:
             creatives_deleted=creatives_deleted,
             creative_urls_cleared=creative_urls_cleared,
             observations_deleted=observations_deleted,
+            snapshots_deleted=snapshots_deleted,
             fanpages_deleted=fanpages_deleted,
             jobs_deleted=jobs_deleted,
             has_more_work=(
@@ -277,6 +318,8 @@ class RetentionRepository:
                 or has_more_mixed
                 or has_more_urls
                 or has_more_pages
+                or has_more_fp_snaps
+                or cg_snaps_pruned >= batch_size
                 or jobs_deleted == batch_size
             ),
         )
@@ -329,6 +372,111 @@ class RetentionRepository:
                     ).in_(pairs)
                 )
                 .returning(AdvertisementObservation.id)
+            )
+        ).all()
+        return len(deleted)
+
+    async def _clean_mixed_ad_snapshots(
+        self, pairs: list[tuple[UUID, str]], *, dry_run: bool
+    ) -> int:
+        if dry_run:
+            count = await self.session.scalar(
+                select(func.count(AdTrackingSnapshot.id)).where(
+                    tuple_(
+                        AdTrackingSnapshot.advertisement_id,
+                        AdTrackingSnapshot.provider,
+                    ).in_(pairs)
+                )
+            )
+            return int(count or 0)
+        deleted = (
+            await self.session.execute(
+                delete(AdTrackingSnapshot)
+                .where(
+                    tuple_(
+                        AdTrackingSnapshot.advertisement_id,
+                        AdTrackingSnapshot.provider,
+                    ).in_(pairs)
+                )
+                .returning(AdTrackingSnapshot.id)
+            )
+        ).all()
+        return len(deleted)
+
+    async def _clean_revoked_fanpage_snapshots(
+        self,
+        *,
+        evaluated_at: datetime,
+        revoked_providers: frozenset[str],
+        batch_size: int,
+        dry_run: bool,
+    ) -> tuple[int, bool]:
+        valid_source_exists = exists().where(
+            Advertisement.platform == FanpageTrackingSnapshot.platform,
+            Advertisement.page_id == FanpageTrackingSnapshot.page_id,
+            AdvertisementSource.advertisement_id == Advertisement.id,
+            AdvertisementSource.provider == FanpageTrackingSnapshot.provider,
+            ~_bad_source_predicate(
+                AdvertisementSource,
+                evaluated_at=evaluated_at,
+                revoked_providers=revoked_providers,
+            ),
+        )
+        candidate_ids = list(
+            (
+                await self.session.scalars(
+                    select(FanpageTrackingSnapshot.id)
+                    .where(~valid_source_exists)
+                    .order_by(FanpageTrackingSnapshot.id.asc())
+                    .limit(batch_size + 1)
+                )
+            ).all()
+        )
+        has_more = len(candidate_ids) > batch_size
+        target_ids = candidate_ids[:batch_size]
+        if dry_run or not target_ids:
+            return len(target_ids), has_more
+        deleted = (
+            await self.session.execute(
+                delete(FanpageTrackingSnapshot)
+                .where(FanpageTrackingSnapshot.id.in_(target_ids))
+                .returning(FanpageTrackingSnapshot.id)
+            )
+        ).all()
+        return len(deleted), has_more
+
+    async def _prune_small_creative_group_snapshots(
+        self, *, batch_size: int, dry_run: bool
+    ) -> int:
+        member_counts = (
+            select(
+                CreativeGroupSnapshotMember.snapshot_id.label("snapshot_id"),
+                func.count(CreativeGroupSnapshotMember.id).label("cnt"),
+            )
+            .group_by(CreativeGroupSnapshotMember.snapshot_id)
+            .cte("cg_snap_member_counts")
+        )
+        stale_snap_ids = list(
+            (
+                await self.session.scalars(
+                    select(CreativeGroupSnapshotRecord.id)
+                    .outerjoin(
+                        member_counts,
+                        member_counts.c.snapshot_id == CreativeGroupSnapshotRecord.id,
+                    )
+                    .where(func.coalesce(member_counts.c.cnt, 0) < 2)
+                    .order_by(CreativeGroupSnapshotRecord.id.asc())
+                    .limit(batch_size)
+                )
+            ).all()
+        )
+        if dry_run or not stale_snap_ids:
+            return len(stale_snap_ids)
+        deleted = (
+            await self.session.execute(
+                delete(CreativeGroupSnapshotRecord)
+                .where(CreativeGroupSnapshotRecord.id.in_(stale_snap_ids))
+                .returning(CreativeGroupSnapshotRecord.id)
             )
         ).all()
         return len(deleted)

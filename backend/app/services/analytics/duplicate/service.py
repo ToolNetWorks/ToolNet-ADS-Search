@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
@@ -21,6 +23,11 @@ from backend.app.repositories.duplicates import (
     MemberPersistenceSpec,
     PersistedGroupDetail,
     StoredAdvertisementSubject,
+)
+from backend.app.repositories.history import (
+    CreativeGroupSnapshotMemberInput,
+    CreativeGroupSnapshotUpsert,
+    HistoryRepository,
 )
 from backend.app.services.analytics.duplicate.clustering import (
     ClusteringOutcome,
@@ -190,6 +197,16 @@ class DuplicateDetectionService:
                         evaluated_at=now_utc,
                         algorithm_version=cfg.algorithm_version,
                     )
+                    group_snapshots = _to_group_history_snapshots(
+                        groups=outcome.groups,
+                        group_ids_by_key=recon.group_ids_by_key,
+                        neighborhood_rows=neighborhood_rows,
+                        evaluated_at=now_utc,
+                    )
+                    if group_snapshots:
+                        await HistoryRepository(session).record_creative_group_snapshots_batch(
+                            group_snapshots
+                        )
         except (TimeoutError, SQLAlchemyError):
             raise DatabaseError() from None
 
@@ -434,3 +451,68 @@ def _persisted_detail_to_snapshot(
         members=members_out,
         statistics=stats,
     )
+
+
+def _to_group_history_snapshots(
+    *,
+    groups: Sequence[CreativeGroupSnapshot],
+    group_ids_by_key: dict[str, UUID],
+    neighborhood_rows: Sequence[StoredAdvertisementSubject],
+    evaluated_at: datetime,
+) -> list[CreativeGroupSnapshotUpsert]:
+    subject_by_id = {row.id: row for row in neighborhood_rows}
+    snap_date = evaluated_at.astimezone(UTC).date()
+    snapshots: list[CreativeGroupSnapshotUpsert] = []
+    for grp in groups:
+        gid = group_ids_by_key.get(grp.group_key)
+        if gid is None or len(grp.members) < 2:
+            continue
+        members: list[CreativeGroupSnapshotMemberInput] = []
+        sig_members: list[tuple[str, str, str, str]] = []
+        for m in sorted(grp.members, key=lambda item: item.advertisement_id):
+            subj = subject_by_id.get(m.advertisement_id)
+            ad_status = subj.status if subj is not None else "unknown"
+            ad_platform = subj.platform if subj is not None else m.platform
+            ad_page_id = subj.page_id if subj is not None else None
+            members.append(
+                CreativeGroupSnapshotMemberInput(
+                    advertisement_id=m.advertisement_id,
+                    classification=m.classification,
+                    match_method=m.match_method,
+                    ad_status=ad_status,
+                    platform=ad_platform,
+                    page_id=ad_page_id,
+                    is_representative=m.is_representative,
+                )
+            )
+            sig_members.append(
+                (str(m.advertisement_id), m.classification, m.match_method, ad_status)
+            )
+
+        fp_payload = {
+            "observed_group_id": str(gid),
+            "group_key": grp.group_key,
+            "algorithm_version": grp.algorithm_version,
+            "classification": grp.classification,
+            "media_type": grp.media_type,
+            "members": sig_members,
+        }
+        state_fp = hashlib.sha256(
+            json.dumps(fp_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        snapshots.append(
+            CreativeGroupSnapshotUpsert(
+                observed_group_id=gid,
+                group_key=grp.group_key,
+                algorithm_version=grp.algorithm_version,
+                classification=grp.classification,
+                media_type=grp.media_type,
+                representative_advertisement_id=grp.representative_advertisement_id,
+                snapshot_date=snap_date,
+                observed_at=evaluated_at,
+                matching_evidence=grp.matching_evidence,
+                state_fingerprint=state_fp,
+                members=tuple(members),
+            )
+        )
+    return snapshots

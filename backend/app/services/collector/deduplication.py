@@ -15,6 +15,7 @@ from backend.app.providers.gateway.schemas import CacheState
 from backend.app.schemas.ads import AdMedia, NormalizedAd
 from backend.app.services.collector.policy import SourceStoragePolicy
 from backend.app.services.collector.provenance import (
+    build_creative_signature,
     build_observation_fingerprint,
     build_observation_metadata,
     resolve_observation_timing,
@@ -109,6 +110,11 @@ class PreparedObservation:
     impressions_max: int | None
     source_metadata: dict[str, Any]
     observation_fingerprint: str
+    is_verified_observation: bool = True
+    creative_count: int = 0
+    creative_signature: str | None = None
+    observed_scope: str = "caller_provided"
+    data_quality: str = "verified"
 
 
 @dataclass(frozen=True)
@@ -449,6 +455,20 @@ def _validate_and_normalize_ad(
         policy_reference=policy.policy_reference,
     )
 
+    is_verified_obs = allow_last_seen_advance and cache_state not in {"hit", "stale"}
+    creative_sig = build_creative_signature(
+        [
+            (
+                cr.media_type,
+                cr.provider_creative_id,
+                cr.sha256,
+                cr.perceptual_hash,
+            )
+            for cr in prepared_creatives
+        ]
+    )
+    data_quality = "partial_metadata" if start_date is None else "verified"
+
     prepared_observation = PreparedObservation(
         platform=platform,
         library_id=ad.library_id,
@@ -462,6 +482,11 @@ def _validate_and_normalize_ad(
         impressions_max=impressions_max,
         source_metadata=obs_metadata,
         observation_fingerprint=obs_fp,
+        is_verified_observation=is_verified_obs,
+        creative_count=len(prepared_creatives),
+        creative_signature=creative_sig,
+        observed_scope=observed_scope,
+        data_quality=data_quality,
     )
 
     prepared_ad = PreparedAdRecord(

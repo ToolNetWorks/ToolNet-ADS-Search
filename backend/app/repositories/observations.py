@@ -33,6 +33,8 @@ class ObservationInsert:
     impressions_max: int | None
     source_metadata: dict[str, Any] | None
     observation_fingerprint: str
+    is_verified_observation: bool = True
+    creative_count: int | None = None
 
 
 class AdvertisementObservationRepository(BaseRepository[AdvertisementObservation]):
@@ -81,6 +83,10 @@ class AdvertisementObservationRepository(BaseRepository[AdvertisementObservation
                 "advertisement_id": item.advertisement_id,
                 "provider": require_provider(item.provider),
                 "observed_at": item.observed_at,
+                "last_confirmed_at": item.observed_at,
+                "confirmation_count": 1,
+                "is_verified_observation": item.is_verified_observation,
+                "creative_count": item.creative_count,
                 "source_updated_at": item.source_updated_at,
                 "status": item.status,
                 "start_date": item.start_date,

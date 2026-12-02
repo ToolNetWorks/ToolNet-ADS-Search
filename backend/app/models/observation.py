@@ -6,12 +6,15 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     ForeignKey,
     Index,
+    Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
@@ -56,6 +59,18 @@ class AdvertisementObservation(UUIDPrimaryKey, Base):
             "AND observation_fingerprint = lower(observation_fingerprint)",
             name="fingerprint_sha256_format",
         ),
+        CheckConstraint(
+            "confirmation_count >= 1",
+            name="confirmation_count_positive",
+        ),
+        CheckConstraint(
+            "creative_count IS NULL OR creative_count >= 0",
+            name="creative_count_nonnegative",
+        ),
+        CheckConstraint(
+            "last_confirmed_at IS NULL OR last_confirmed_at >= observed_at",
+            name="confirmed_after_observed",
+        ),
         UniqueConstraint(
             "advertisement_id",
             "provider",
@@ -63,6 +78,17 @@ class AdvertisementObservation(UUIDPrimaryKey, Base):
             name="advertisement_provider_fingerprint",
         ),
         Index("ix_advertisement_observations_advertisement_id", "advertisement_id"),
+        Index(
+            "ix_advertisement_observations_ad_observed_at",
+            "advertisement_id",
+            text("observed_at DESC"),
+        ),
+        Index(
+            "ix_advertisement_observations_verified_observed",
+            "advertisement_id",
+            "observed_at",
+            postgresql_where=text("is_verified_observation IS TRUE"),
+        ),
         Index(
             "ix_advertisement_observations_provider_observed_at",
             "provider",
@@ -81,6 +107,14 @@ class AdvertisementObservation(UUIDPrimaryKey, Base):
     )
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
     observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    last_confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    confirmation_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    is_verified_observation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    creative_count: Mapped[int | None] = mapped_column(Integer)
     source_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     status: Mapped[str | None] = mapped_column(String(16))
     start_date: Mapped[date | None] = mapped_column(Date)

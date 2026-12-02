@@ -55,6 +55,7 @@ class RetentionReport(BaseModel):
     creatives_deleted: int = Field(ge=0)
     creative_urls_cleared: int = Field(ge=0)
     observations_deleted: int = Field(ge=0)
+    snapshots_deleted: int = Field(default=0, ge=0)
     fanpages_deleted: int = Field(ge=0)
     jobs_deleted: int = Field(ge=0)
     has_more_work: bool = False
@@ -131,6 +132,7 @@ class RetentionService:
             creatives_deleted=counts.creatives_deleted,
             creative_urls_cleared=counts.creative_urls_cleared,
             observations_deleted=counts.observations_deleted,
+            snapshots_deleted=counts.snapshots_deleted,
             fanpages_deleted=counts.fanpages_deleted,
             jobs_deleted=counts.jobs_deleted,
             has_more_work=counts.has_more_work,

@@ -1,7 +1,7 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE — Neon schema verified** at Alembic head `6b3b8659c3af`; **TASK 08 (Domain & Fanpage Analyzer) is DONE OFFLINE** (reusing existing schema `6b3b8659c3af` with no new migration needed; TASK 09 is next). This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE — Neon schema verified** at Alembic head `6b3b8659c3af`; **TASK 08 (Domain & Fanpage Analyzer) is DONE OFFLINE** (reused schema `6b3b8659c3af`); **TASK 09 (ADS Tracking & Growth History) is DONE OFFLINE — NEON MIGRATION PENDING** (`de0a6b6edd30` verified on local PG 17 only; TASK 10 is next). This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
 ## Overall architecture
 
@@ -33,7 +33,8 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   └── url_safety.py           # deprecated compatibility re-export
 │   │   ├── models/                     # advertisements, fanpages, creatives,
 │   │   │                                # domains, observations, provenance, jobs,
-│   │   │                                # creative_groups, creative_group_members
+│   │   │                                # creative_groups, creative_group_members,
+│   │   │                                # history
 │   │   ├── providers/
 │   │   │   ├── gateway/                # ADS API client and wire contracts
 │   │   │   ├── vision/                 # OpenAI-compatible HTTP boundary
@@ -47,6 +48,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   ├── domains.py
 │   │   │   ├── duplicates.py           # creative group reconciliation & band queries
 │   │   │   ├── fanpages.py
+│   │   │   ├── history.py              # tracking & immutable snapshot repository
 │   │   │   ├── ingestion.py            # atomic claim, lease, batch & stale detection
 │   │   │   ├── observations.py
 │   │   │   ├── retention.py            # batched expiry, revocation & quarantine
@@ -62,7 +64,8 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   │   ├── related.py          # RelatedAdsService (fanpage / domain / creative group)
 │   │   │   │   ├── domain/             # DomainAnalyzerService & registrable domain analytics
 │   │   │   │   ├── duplicate/          # identity, SHA/dHash/text clustering & stats
-│   │   │   │   └── fanpage/            # FanpageAnalyzerService & offline URL/ID/name parser
+│   │   │   │   ├── fanpage/            # FanpageAnalyzerService & offline URL/ID/name parser
+│   │   │   │   └── history/            # AdGrowthHistoryService, running duration & timeline
 │   │   │   ├── collector/              # ingestion, policy, provenance, sync, lifecycle, retention
 │   │   │   │   ├── lifecycle.py        # atomic queued claim, lease & crash recovery
 │   │   │   │   ├── retention.py        # batched dry-run/cleanup & fail-closed quarantine
@@ -109,6 +112,7 @@ Current implementation is primarily offline-capable domain services, repositorie
     │   ├── test_database_foundation_postgres.py
     │   ├── test_domain_fanpage_postgres.py
     │   ├── test_duplicate_postgres.py
+    │   ├── test_growth_history_postgres.py
     │   ├── test_local_search_postgres.py
     │   ├── test_matching_integration.py
     │   ├── test_task06_4_postgres.py
@@ -146,8 +150,9 @@ backend/app/
 │   │   ├── duplicate/                  # existing (TASK 07 — Neon verified)
 │   │   ├── domain/                     # existing (TASK 08 offline — schema 6b3b8659c3af reused)
 │   │   ├── fanpage/                    # existing (TASK 08 offline — schema 6b3b8659c3af reused)
-│   │   ├── growth/                     # planned
-│   │   └── estimation/                 # planned
+│   │   ├── history/                    # existing (TASK 09 offline — migration de0a6b6edd30, Neon pending)
+│   │   ├── growth/                     # planned (TASK 10)
+│   │   └── estimation/                 # planned (TASK 10)
 │   ├── campaign/                       # planned
 │   ├── auth/                           # planned
 │   ├── users/                          # planned

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import datetime
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -15,6 +15,11 @@ from backend.app.repositories.advertisements import (
 from backend.app.repositories.creatives import CreativeRepository, CreativeUpsert
 from backend.app.repositories.domains import DomainRepository, DomainUpsert
 from backend.app.repositories.fanpages import FanpageRepository, FanpageUpsert
+from backend.app.repositories.history import (
+    AdSnapshotUpsert,
+    FanpageSnapshotUpsert,
+    HistoryRepository,
+)
 from backend.app.repositories.ingestion import IngestionBatchRepository
 from backend.app.repositories.observations import (
     AdvertisementObservationRepository,
@@ -38,7 +43,9 @@ from backend.app.services.collector.policy import (
     SourceStoragePolicy,
 )
 from backend.app.services.collector.provenance import (
+    build_ad_snapshot_state_fingerprint,
     build_batch_idempotency_key,
+    build_fanpage_metadata_fingerprint,
     utc_now,
 )
 from backend.app.services.collector.schemas import (
@@ -315,6 +322,11 @@ class BatchIngestionCoordinator:
         )
 
         observations_inserted = 0
+        verified_domain_id_by_host = {
+            host: row.id
+            for host, row in domains.items()
+            if row.verification_status == "verified"
+        }
         if policy.allow_observations:
             observations_inserted = await observation_repo.insert_many_ignore_conflicts(
                 [
@@ -330,9 +342,19 @@ class BatchIngestionCoordinator:
                         impressions_max=ad.observation.impressions_max,
                         source_metadata=ad.observation.source_metadata,
                         observation_fingerprint=ad.observation.observation_fingerprint,
+                        is_verified_observation=ad.observation.is_verified_observation,
+                        creative_count=ad.observation.creative_count,
                     )
                     for ad in prepared.ads
                 ]
+            )
+            await self._record_tracking_snapshots(
+                session=session,
+                prepared=prepared,
+                provider=provider,
+                ad_id_by_key=ad_id_by_key,
+                fanpages=fanpages,
+                verified_domain_id_by_host=verified_domain_id_by_host,
             )
 
         total_skipped = (
@@ -351,3 +373,109 @@ class BatchIngestionCoordinator:
             verified_domain_links=verified_domain_links,
         )
         return counts, unchanged_skipped
+
+    async def _record_tracking_snapshots(
+        self,
+        *,
+        session: AsyncSession,
+        prepared: PreparedBatch,
+        provider: str,
+        ad_id_by_key: Mapping[tuple[str, str], UUID],
+        fanpages: Mapping[tuple[str, str], Any],
+        verified_domain_id_by_host: Mapping[str, UUID],
+    ) -> None:
+        ad_snapshots: list[AdSnapshotUpsert] = []
+        verified_fp_keys: set[tuple[str, str]] = set()
+        for ad in prepared.ads:
+            obs = ad.observation
+            if not obs.is_verified_observation:
+                continue
+            ad_id = ad_id_by_key[(ad.platform, ad.library_id)]
+            verified_dom_ids: tuple[UUID, ...] = ()
+            verified_dom_hosts: tuple[str, ...] = ()
+            if ad.domain_hostname is not None and ad.domain_hostname in verified_domain_id_by_host:
+                verified_dom_ids = (verified_domain_id_by_host[ad.domain_hostname],)
+                verified_dom_hosts = (ad.domain_hostname,)
+            obs_utc = obs.observed_at.astimezone(UTC)
+            state_fp = build_ad_snapshot_state_fingerprint(
+                platform=ad.platform,
+                library_id=ad.library_id,
+                provider=provider,
+                page_id=ad.page_id,
+                status=ad.status,
+                start_date=ad.start_date,
+                end_date=ad.end_date,
+                impressions_min=ad.impressions_min,
+                impressions_max=ad.impressions_max,
+                creative_count=obs.creative_count,
+                creative_signature=obs.creative_signature,
+                verified_domain_hosts=verified_dom_hosts,
+                observed_scope=obs.observed_scope,
+            )
+            ad_snapshots.append(
+                AdSnapshotUpsert(
+                    advertisement_id=ad_id,
+                    platform=ad.platform,
+                    library_id=ad.library_id,
+                    provider=provider,
+                    page_id=ad.page_id,
+                    snapshot_date=obs_utc.date(),
+                    observed_at=obs_utc,
+                    source_updated_at=obs.source_updated_at,
+                    status=ad.status,
+                    start_date=ad.start_date,
+                    end_date=ad.end_date,
+                    impressions_min=ad.impressions_min,
+                    impressions_max=ad.impressions_max,
+                    creative_count=obs.creative_count,
+                    creative_signature=obs.creative_signature,
+                    observed_scope=obs.observed_scope,
+                    data_quality=obs.data_quality,
+                    evidence=obs.source_metadata,
+                    state_fingerprint=state_fp,
+                    verified_domain_ids=verified_dom_ids,
+                )
+            )
+            if ad.page_id is not None:
+                verified_fp_keys.add((ad.platform, ad.page_id))
+
+        if not ad_snapshots:
+            return
+
+        history_repo = HistoryRepository(session)
+        await history_repo.record_ad_snapshots_batch(ad_snapshots)
+
+        fp_snapshots: list[FanpageSnapshotUpsert] = []
+        for fp in prepared.fanpages:
+            fp_key = (fp.platform, fp.page_id)
+            if fp_key not in verified_fp_keys or not fp.allow_last_seen_advance:
+                continue
+            fp_row = fanpages.get(fp_key)
+            if fp_row is None:
+                continue
+            obs_utc = fp.observed_at.astimezone(UTC)
+            resolved_name = fp.page_name if fp.has_source_page_name else fp_row.page_name
+            meta_fp = build_fanpage_metadata_fingerprint(
+                platform=fp.platform,
+                page_id=fp.page_id,
+                provider=provider,
+                page_name=resolved_name,
+                followers=fp.followers,
+                likes=fp.likes,
+            )
+            fp_snapshots.append(
+                FanpageSnapshotUpsert(
+                    fanpage_id=fp_row.id,
+                    platform=fp.platform,
+                    page_id=fp.page_id,
+                    provider=provider,
+                    snapshot_date=obs_utc.date(),
+                    observed_at=obs_utc,
+                    page_name=resolved_name,
+                    followers=fp.followers,
+                    likes=fp.likes,
+                    metadata_fingerprint=meta_fp,
+                )
+            )
+        if fp_snapshots:
+            await history_repo.record_fanpage_snapshots_batch(fp_snapshots)

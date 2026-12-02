@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -170,3 +171,78 @@ def build_observation_metadata(
     if policy_reference is not None:
         metadata["retention_policy_reference"] = policy_reference
     return metadata
+
+
+def build_creative_signature(
+    creatives: Sequence[tuple[str, str, str | None, str | None]],
+) -> str | None:
+    """Compute a deterministic SHA-256 signature for an ad's creatives at observation time."""
+
+    if not creatives:
+        return None
+    normalized = sorted(
+        (media_type, creative_id, sha256 or "", phash or "")
+        for media_type, creative_id, sha256, phash in creatives
+    )
+    encoded = json.dumps(normalized, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_ad_snapshot_state_fingerprint(
+    *,
+    platform: str,
+    library_id: str,
+    provider: str,
+    page_id: str | None,
+    status: str,
+    start_date: date | None,
+    end_date: date | None,
+    impressions_min: int | None,
+    impressions_max: int | None,
+    creative_count: int,
+    creative_signature: str | None,
+    verified_domain_hosts: Sequence[str],
+    observed_scope: str,
+) -> str:
+    """Hash tracked ad state fields excluding timestamp so intra-day reconfirmations merge."""
+
+    payload = {
+        "platform": platform,
+        "library_id": library_id,
+        "provider": provider,
+        "page_id": page_id,
+        "status": status,
+        "start_date": start_date.isoformat() if start_date else None,
+        "end_date": end_date.isoformat() if end_date else None,
+        "impressions_min": impressions_min,
+        "impressions_max": impressions_max,
+        "creative_count": creative_count,
+        "creative_signature": creative_signature,
+        "verified_domain_hosts": sorted(set(verified_domain_hosts)),
+        "observed_scope": observed_scope,
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_fanpage_metadata_fingerprint(
+    *,
+    platform: str,
+    page_id: str,
+    provider: str,
+    page_name: str,
+    followers: int | None,
+    likes: int | None,
+) -> str:
+    """Hash Fanpage metadata per provider and snapshot day."""
+
+    payload = {
+        "platform": platform,
+        "page_id": page_id,
+        "provider": provider,
+        "page_name": page_name,
+        "followers": followers,
+        "likes": likes,
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
