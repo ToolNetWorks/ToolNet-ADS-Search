@@ -301,3 +301,34 @@ async def test_orchestrator_refresh_enforces_budget_and_live_flag_fail_closed():
             )
         )
     assert gateway_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upstream_title,expected_status", [
+    ("Tinh dầu", "succeeded"),
+    ("Dép nam", "partial_source_restricted"),
+])
+async def test_restricted_source_preserves_local_and_empty_results(upstream_title, expected_status):
+    from tests.fixtures.collector import make_denied_policy
+
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    query = make_local_query("Dép nam")
+    local = make_local_first_response(
+        [make_local_search_ad("100001", last_seen_at=now - timedelta(days=3))],
+        query=query, evaluated_at=now,
+    )
+    settings = make_local_search_settings(ads_live_requests_enabled=True, collector_enabled=True)
+    local_service = AsyncMock()
+    local_service.settings = settings
+    local_service.policy_registry = make_policy_registry(make_denied_policy())
+    local_service.search = AsyncMock(return_value=local)
+    ad = make_normalized_ad("100002", title=upstream_title).model_dump()
+    search_service = SearchService(GatewayClient(settings, httpx.MockTransport(lambda _: gateway_response([ad], cache="hit"))))
+    collector = AsyncMock(spec=CollectorService)
+    orchestrator = LocalFirstSearchOrchestrator(local_service=local_service, search_service=search_service, collector_service=collector, settings=settings)
+    result = await orchestrator.search(LocalFirstSearchRequest(query=query, execution_mode="auto", upstream_access=make_granted_upstream_access()))
+    assert result.upstream_status == expected_status
+    assert result.returned_count == 1
+    assert result.items[0].library_id == "100001"
+    assert result.gateway_cache_state == "hit"
+    collector.ingest_search_response.assert_not_awaited()

@@ -124,14 +124,23 @@ class LocalFirstSearchOrchestrator:
                 "data": response.data.model_copy(update={"items": relevant, "count": len(relevant)})
             })
 
+        if not any(response.data.items for response in responses):
+            return local_result.model_copy(update={
+                "upstream_attempted": True,
+                "upstream_status": "succeeded",
+                "partial_result": False,
+                "gateway_requests_made": gateway_requests_made,
+                "gateway_cache_state": responses[0].cache,
+            })
+
         # Display-only permission never grants durable storage.
         source = responses[0].data.provider
         policy = self.local_service.policy_registry.get(source)
         country = request.query.filters.country or self.settings.default_country
         if policy.allowed_countries is not None and country != "ALL" and country not in policy.allowed_countries:
-            return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "failed_source_scope", "partial_result": True, "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
+            return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "partial_source_restricted", "partial_result": True, "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
         if policy.storage_right != "storable" and not policy.allow_display:
-            return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "failed_source_permission", "partial_result": True, "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
+            return local_result.model_copy(update={"upstream_attempted": True, "upstream_status": "partial_source_restricted", "partial_result": True, "gateway_requests_made": gateway_requests_made, "gateway_cache_state": responses[0].cache})
         if policy.storage_right != "storable":
             now = datetime.now(UTC)
             existing = {ad.library_id for ad in local_result.items}

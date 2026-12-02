@@ -202,8 +202,10 @@ export function SearchWorkspace() {
             discovery_tab: activeTab,
           });
           const upstreamStatus = "upstream_status" in res ? String(res.upstream_status) : "";
-          if (upstreamStatus === "failed_source_permission" || upstreamStatus === "failed_source_scope") {
-            setErrorMsg("Nguồn dữ liệu chưa được cấp quyền hiển thị cho tìm kiếm này.");
+          if (upstreamStatus === "partial_source_restricted" || upstreamStatus === "failed_source_permission" || upstreamStatus === "failed_source_scope") {
+            setErrorMsg(res.returned_count > 0
+              ? "Một số quảng cáo không thể hiển thị; các kết quả phù hợp trong kho vẫn được giữ lại."
+              : "Chưa có quảng cáo phù hợp được phép hiển thị cho tìm kiếm này.");
           } else if (upstreamStatus.includes("quota_exceeded")) {
             setErrorMsg("Nguồn tìm kiếm đã hết hạn mức. Vui lòng thử lại sau.");
           } else if (upstreamStatus.includes("timeout")) {
@@ -219,8 +221,8 @@ export function SearchWorkspace() {
           setHasMore(res.has_more);
           setDataSourceKind(res.data_source);
           setScopeNote(
-            upstreamStatus.startsWith("failed_")
-              ? "Không thể hoàn tất tìm kiếm từ nguồn dữ liệu."
+            upstreamStatus.startsWith("failed_") || upstreamStatus === "partial_source_restricted"
+              ? "Một phần dữ liệu từ nguồn tìm kiếm không thể hiển thị."
               : res.returned_count === 0
               ? "Chưa tìm thấy quảng cáo phù hợp với từ khóa của bạn."
               : res.data_source === "gateway"

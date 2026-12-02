@@ -397,3 +397,5 @@ Keyword
 - 2026-12-03: Deployed all-status search and customer status filters. Live website search for dép nam sent active_status=all once; Gateway results remain blocked because source display or storage permission is not configured.
 
 - 2026-12-03: Deployed independent verified display-only source permission, without durable storage. Existing ToolzerHub grant is unchanged; RapidAPI, SerpApi and Meta Official remain unverified. Gateway source eligibility contract and real Meta display permission remain open. No live advertising calls.
+
+- 2026-12-03: Deployed graceful handling of empty Gateway results and source-restricted results while preserving local ads. Live website search for dép nam returned HTTP 200, one Gateway cache hit and no ads permitted for display under current source policy.
