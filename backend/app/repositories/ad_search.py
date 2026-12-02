@@ -183,6 +183,7 @@ class LocalAdObservationSummary:
     source_updated_at: datetime | None
     observed_scope: str | None
     message_destination_app: str | None = None
+    messaging_destinations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -639,6 +640,7 @@ class AdSearchRepository:
         for row in (await self.session.execute(statement)).all():
             observed_scope: str | None = None
             dest_app: str | None = None
+            messaging_destinations: tuple[str, ...] = ()
             if isinstance(row.source_metadata, dict):
                 raw_scope = row.source_metadata.get("observed_scope")
                 if isinstance(raw_scope, str):
@@ -646,11 +648,22 @@ class AdSearchRepository:
                 raw_dest = row.source_metadata.get("message_destination_app")
                 if isinstance(raw_dest, str) and raw_dest in MESSAGE_DESTINATION_APPS:
                     dest_app = raw_dest
+                # New: extract messaging_destinations from source_metadata
+                raw_messaging = row.source_metadata.get("messaging_destinations")
+                if isinstance(raw_messaging, list):
+                    valid_destinations = [
+                        d.strip().casefold()
+                        for d in raw_messaging
+                        if isinstance(d, str) and d.strip().casefold() in MESSAGE_DESTINATION_APPS
+                    ]
+                    if valid_destinations:
+                        messaging_destinations = tuple(sorted(set(valid_destinations)))
             result[row.advertisement_id] = LocalAdObservationSummary(
                 observed_at=row.observed_at,
                 source_updated_at=row.source_updated_at,
                 observed_scope=observed_scope,
                 message_destination_app=dest_app,
+                messaging_destinations=messaging_destinations,
             )
         return result
 

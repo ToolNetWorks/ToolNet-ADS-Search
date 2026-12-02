@@ -9,7 +9,12 @@ from pydantic import (
     model_validator,
 )
 
-from backend.app.schemas.ads import AdMedia, MetricRange, NormalizedAd
+from backend.app.schemas.ads import (
+    AdMedia,
+    MetricRange,
+    NormalizedAd,
+    VALID_PUBLISHER_PLATFORMS,
+)
 from backend.app.schemas.search import Cursor
 
 __all__ = [
@@ -31,6 +36,34 @@ __all__ = [
 
 CacheState = Literal["hit", "miss", "stale", "bypass"]
 AdIdentifier = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,64}$")]
+
+
+def _normalize_publisher_platforms(value: str | list[str] | None) -> list[str] | None:
+    """Normalize publisher_platforms: lowercase, deduplicate, validate against known platforms."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        parts = [p.strip().lower() for p in value.split(",") if p.strip()]
+    elif isinstance(value, list):
+        parts = [str(p).strip().lower() for p in value if str(p).strip()]
+    else:
+        return None
+    # Deduplicate while preserving order
+    seen = set()
+    result = []
+    for p in parts:
+        if p not in seen:
+            seen.add(p)
+            result.append(p)
+    if not result:
+        return None
+    # Validate against known platforms
+    invalid = [p for p in result if p not in VALID_PUBLISHER_PLATFORMS]
+    if invalid:
+        raise ValueError(
+            f"Invalid publisher_platforms: {invalid}. Valid: {sorted(VALID_PUBLISHER_PLATFORMS)}"
+        )
+    return result
 
 
 class GatewayRequest(BaseModel):
@@ -63,6 +96,20 @@ class SearchRequest(GatewayRequest):
     exact_match: bool = False
     page_size: int = Field(default=10, ge=1, le=100)
     cursor: Cursor | None = None
+    # New: publisher_platforms as list[str] (backward compatible with comma-separated string)
+    publisher_platforms: str | list[str] | None = Field(default=None, max_length=120)
+
+    @field_validator("publisher_platforms", mode="before")
+    @classmethod
+    def normalize_publisher_platforms(cls, value):
+        return _normalize_publisher_platforms(value)
+
+    def get_publisher_platforms_param(self) -> str | None:
+        """Get publisher_platforms as comma-separated string for upstream APIs."""
+        platforms = self.publisher_platforms
+        if platforms:
+            return ",".join(platforms)
+        return None
 
 
 class DetailsRequest(GatewayRequest):
@@ -76,6 +123,20 @@ class PageRequest(GatewayRequest):
     media_type: Literal["all", "image", "video", "meme"] = "all"
     page_size: int = Field(default=10, ge=1, le=100)
     cursor: Cursor | None = None
+    # New: publisher_platforms as list[str] (backward compatible with comma-separated string)
+    publisher_platforms: str | list[str] | None = Field(default=None, max_length=120)
+
+    @field_validator("publisher_platforms", mode="before")
+    @classmethod
+    def normalize_publisher_platforms(cls, value):
+        return _normalize_publisher_platforms(value)
+
+    def get_publisher_platforms_param(self) -> str | None:
+        """Get publisher_platforms as comma-separated string for upstream APIs."""
+        platforms = self.publisher_platforms
+        if platforms:
+            return ",".join(platforms)
+        return None
 
 
 class GatewayResponse(BaseModel):

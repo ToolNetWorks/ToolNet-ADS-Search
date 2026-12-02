@@ -396,11 +396,19 @@ def row_to_local_search_ad(
             and row.latest_observation.message_destination_app is not None
             else None
         ),
+        # New: messaging_destinations from observation metadata
+        messaging_destinations=(
+            [cast(MessageDestinationApp, d) for d in row.latest_observation.messaging_destinations]
+            if row.latest_observation is not None
+            and row.latest_observation.messaging_destinations
+            else []
+        ),
         landing_url=row.landing_url,
         start_date=row.start_date.isoformat() if row.start_date else None,
         end_date=row.end_date.isoformat() if row.end_date else None,
         is_active=is_active,
-        platforms=list(row.publisher_platforms),
+        # Use publisher_platforms (new field name matching ADS API contract)
+        publisher_platforms=list(row.publisher_platforms),
         media=permitted_media,
         impressions=impressions,
         relevance=relevance,

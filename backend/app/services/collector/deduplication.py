@@ -435,8 +435,13 @@ def _validate_and_normalize_ad(
         allow_last_seen_advance=allow_last_seen_advance,
     )
 
-    platforms = sorted(
-        {p.strip().casefold() for p in ad.platforms if isinstance(p, str) and p.strip()}
+    # Use publisher_platforms from ADS API contract (renamed from platforms)
+    publisher_platforms = sorted(
+        {p.strip().casefold() for p in ad.publisher_platforms if isinstance(p, str) and p.strip()}
+    )
+    # New: messaging_destinations from ADS API contract
+    messaging_destinations = sorted(
+        {p.strip().casefold() for p in ad.messaging_destinations if isinstance(p, str) and p.strip()}
     )
     language = _clean_short_str(extras.get("language"), max_len=35)
     category = _clean_short_str(extras.get("category"), max_len=255)
@@ -460,12 +465,13 @@ def _validate_and_normalize_ad(
         source_status=source_status,
         observed_scope=observed_scope,
         result_scope=operation,
-        publisher_platforms=platforms,
+        publisher_platforms=publisher_platforms,
         country_code=country_code,
         language=language,
         contract_reference=policy.permission_reference,
         policy_reference=policy.policy_reference,
         message_destination_app=ad.message_destination_app,
+        messaging_destinations=messaging_destinations,
     )
 
     is_verified_obs = allow_last_seen_advance and cache_state not in {"hit", "stale"}
@@ -515,7 +521,7 @@ def _validate_and_normalize_ad(
         status=status,
         start_date=start_date,
         end_date=end_date,
-        publisher_platforms=platforms,
+        publisher_platforms=publisher_platforms,
         country_code=country_code,
         language=language,
         category=category,

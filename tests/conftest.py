@@ -79,9 +79,18 @@ def normalized_ads(raw_ads):
                     else None
                 ),
                 "is_active": raw.get("is_active"),
-                "platforms": [
+                # New field names matching ADS API contract
+                "publisher_platforms": [
                     platform.lower() for platform in raw.get("publisher_platform", [])
                 ],
+                "messaging_destinations": [
+                    dest.lower() for dest in raw.get("messaging_destination", [])
+                ],
+                "message_destination_app": (
+                    raw.get("messaging_destination", [None])[0].lower()
+                    if raw.get("messaging_destination")
+                    else None
+                ),
                 "media": media,
                 "landing_url": snapshot.get("link_url"),
                 "impressions": None,

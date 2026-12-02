@@ -158,7 +158,7 @@ def _rich_local_ad(
     estimated_spend_min: Decimal | None = Decimal(150),
     running_days: int | None = 12,
     creative_media_types: list[str] | None = None,
-    platforms: list[str] | None = None,
+    publisher_platforms: list[str] | None = None,
     start_date: date | None = date(2026, 11, 20),
     media_assets: list[AdMedia] | None = None,
 ) -> LocalSearchAd:
@@ -167,7 +167,7 @@ def _rich_local_ad(
         provider=provider,
         platform=platform,
         title=title,
-        platforms=platforms or ["facebook", "instagram"],
+        publisher_platforms=publisher_platforms or ["facebook", "instagram"],
         start_date=start_date,
         running_days=running_days,
         verified_domains=["shopgiadung.com.vn"],
@@ -649,7 +649,7 @@ async def test_favorites_sort_nulls_last_keyset_pagination_and_filtering() -> No
         title="Balo laptop chống nước",
         burst_index=72.0,
         creative_media_types=["image"],
-        platforms=["facebook"],
+        publisher_platforms=["facebook"],
         media_assets=[
             AdMedia.model_validate({"type": "image", "url": "https://img.cdn.test/balo.png"})
         ],

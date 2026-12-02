@@ -18,6 +18,7 @@ OBSERVATION_METADATA_KEYS = frozenset(
         "result_scope",
         "publisher_platforms",
         "message_destination_app",
+        "messaging_destinations",
         "country_code",
         "language",
         "retention_policy_reference",
@@ -93,6 +94,16 @@ def safe_source_metadata(
             )
         ):
             sanitized[key] = [platform.casefold() for platform in item]
+            continue
+        if (
+            key == "messaging_destinations"
+            and isinstance(item, list)
+            and len(item) <= 20
+            and all(
+                isinstance(dest, str) and len(dest) <= 32 for dest in item
+            )
+        ):
+            sanitized[key] = [dest.casefold() for dest in item]
             continue
         raise ValueError("Provenance metadata must contain small scalar values only.")
 

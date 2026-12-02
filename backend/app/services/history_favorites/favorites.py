@@ -199,7 +199,7 @@ def _matches_query(item: HydratedFavoriteItem, query: FavoritesQuery) -> bool:
     ad = item.ad
     if query.publisher_platforms:
         target_plats = {p.strip().casefold() for p in query.publisher_platforms if p.strip()}
-        if not (target_plats & {p.casefold() for p in ad.platforms}):
+        if not (target_plats & {p.casefold() for p in ad.publisher_platforms}):
             return False
     if query.media_type in {"image", "video"} and query.media_type not in ad.creative_media_types:
         return False

@@ -182,6 +182,7 @@ class GatewayClient:
         page_size: int = 10,
         cursor: str | None = None,
         provider: str = "toolzerhub",
+        publisher_platforms: list[str] | str | None = None,
     ) -> dict[str, Any]:
         request = self._validate_request(
             SearchRequest,
@@ -193,6 +194,7 @@ class GatewayClient:
             page_size=page_size,
             cursor=cursor,
             provider=provider,
+            publisher_platforms=publisher_platforms,
         )
         return await self._request("POST", "/ads/search", request)
 
@@ -221,6 +223,7 @@ class GatewayClient:
         page_size: int = 10,
         cursor: str | None = None,
         provider: str = "toolzerhub",
+        publisher_platforms: list[str] | str | None = None,
     ) -> dict[str, Any]:
         request = self._validate_request(
             PageRequest,
@@ -231,6 +234,7 @@ class GatewayClient:
             page_size=page_size,
             cursor=cursor,
             provider=provider,
+            publisher_platforms=publisher_platforms,
         )
         return await self._request("POST", "/ads/page", request)
 

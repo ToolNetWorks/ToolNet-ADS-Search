@@ -2,14 +2,28 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-META_PUBLISHER_PLATFORMS: tuple[str, ...] = (
-    "facebook",
-    "instagram",
-    "whatsapp",
-    "messenger",
-    "threads",
-    "audience_network",
+# Official Meta publisher platforms (lowercase) - matches ADS API contract
+VALID_PUBLISHER_PLATFORMS = frozenset(
+    {
+        "facebook",
+        "instagram",
+        "whatsapp",
+        "messenger",
+        "threads",
+        "audience_network",
+    }
 )
+
+# Official Meta messaging destinations (lowercase) - matches ADS API contract
+VALID_MESSAGING_DESTINATIONS = frozenset(
+    {
+        "whatsapp",
+        "messenger",
+        "instagram_direct",
+    }
+)
+
+META_PUBLISHER_PLATFORMS: tuple[str, ...] = tuple(sorted(VALID_PUBLISHER_PLATFORMS))
 MetaPublisherPlatform = Literal[
     "facebook",
     "instagram",
@@ -18,17 +32,11 @@ MetaPublisherPlatform = Literal[
     "threads",
     "audience_network",
 ]
-MESSAGE_DESTINATION_APPS: tuple[str, ...] = (
-    "whatsapp",
-    "messenger",
-    "instagram_direct",
-    "other",
-)
+MESSAGE_DESTINATION_APPS: tuple[str, ...] = tuple(sorted(VALID_MESSAGING_DESTINATIONS))
 MessageDestinationApp = Literal[
     "whatsapp",
     "messenger",
     "instagram_direct",
-    "other",
 ]
 
 
@@ -52,7 +60,12 @@ class MetricRange(BaseModel):
 
 
 class NormalizedAd(BaseModel):
-    """Provider-neutral ad record used across search and analytics domains."""
+    """Provider-neutral ad record used across search and analytics domains.
+
+    Matches ADS API NormalizedAd contract with:
+    - publisher_platforms: ad distribution platforms (where ad runs)
+    - messaging_destinations: click-to-message destinations (where messages go)
+    """
 
     model_config = ConfigDict(extra="allow", strict=True)
 
@@ -65,11 +78,20 @@ class NormalizedAd(BaseModel):
     body: str | None = None
     description: str | None = None
     cta_text: str | None = None
+    # Legacy single-value field (deprecated, kept for backward compatibility)
     message_destination_app: MessageDestinationApp | None = None
+    # New multi-value field matching ADS API contract
+    messaging_destinations: list[MessageDestinationApp] = Field(default_factory=list)
     landing_url: str | None = None
     start_date: str | None = None
     end_date: str | None = None
     is_active: bool | None = None
-    platforms: list[str] = Field(default_factory=list)
+    # Renamed from 'platforms' to match ADS API contract
+    publisher_platforms: list[str] = Field(default_factory=list)
     media: list[AdMedia] = Field(default_factory=list)
     impressions: MetricRange | None = None
+
+    @property
+    def platforms(self) -> list[str]:
+        """Deprecated: use publisher_platforms instead. Kept for backward compatibility."""
+        return self.publisher_platforms

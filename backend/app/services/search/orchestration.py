@@ -192,6 +192,11 @@ class LocalFirstSearchOrchestrator:
         else:
             active_status = "all"
 
+        # Include publisher_platforms if supported by the provider
+        publisher_platforms = None
+        if "publisher_platforms" in capabilities.filters and query.filters.publisher_platforms:
+            publisher_platforms = query.filters.publisher_platforms
+
         return SearchQuery(
             provider=query.provider,
             country=country,
@@ -202,6 +207,7 @@ class LocalFirstSearchOrchestrator:
             page_size=min(query.page_size, capabilities.max_page_size),
             cursor=None,  # Local cursors must never be sent to the Gateway.
             mode=query.mode,
+            publisher_platforms=publisher_platforms,
         )
 
 

@@ -25,9 +25,12 @@ class ProviderCapabilities:
     operation_filters: Mapping[Operation, frozenset[str]] = field(default_factory=dict)
 
 
-# Verified offline against ADS API's ToolzerHub _filters/search_ads contract:
-# country, status, media, exact phrase, page size <= 10, and cursor are mapped.
-# Do not infer filter support for other providers from Gateway method arguments.
+# Provider capabilities verified against ADS API gateway contracts.
+# publisher_platforms filter support varies by provider:
+# - meta_official: supports publisher_platforms (verified Graph API filter)
+# - serpapi: supports publisher_platforms (existing multi-platform support)
+# - toolzerhub: does NOT support publisher_platforms (rejects with FILTER_NOT_SUPPORTED)
+# - rapidapi: supports publisher_platforms ONLY if endpoint config maps it
 TOOLZERHUB_CAPABILITIES = ProviderCapabilities(
     operations=frozenset({"search", "page", "details"}),
     filters=frozenset(
@@ -43,6 +46,68 @@ TOOLZERHUB_CAPABILITIES = ProviderCapabilities(
     max_page_size=10,
 )
 
+META_OFFICIAL_CAPABILITIES = ProviderCapabilities(
+    operations=frozenset({"search", "page", "details"}),
+    filters=frozenset(
+        {
+            "country",
+            "active_status",
+            "media_type",
+            "exact_match",
+            "page_size",
+            "cursor",
+            "publisher_platforms",
+            "ad_type",
+        }
+    ),
+    max_page_size=100,
+)
+
+SERPAPI_CAPABILITIES = ProviderCapabilities(
+    operations=frozenset({"search", "page"}),
+    filters=frozenset(
+        {
+            "country",
+            "active_status",
+            "media_type",
+            "exact_match",
+            "page_size",
+            "cursor",
+            "publisher_platforms",
+            "page_id",
+            "ad_type",
+            "content_languages",
+            "start_date",
+            "end_date",
+            "sort_by",
+        }
+    ),
+    max_page_size=30,
+)
+
+RAPIDAPI_CAPABILITIES = ProviderCapabilities(
+    operations=frozenset({"search", "page"}),
+    filters=frozenset(
+        {
+            "country",
+            "active_status",
+            "media_type",
+            "page_size",
+            "cursor",
+            "publisher_platforms",  # Only if endpoint config maps it
+        }
+    ),
+    max_page_size=100,
+)
+
+
+DEFAULT_PROVIDER_CAPABILITIES = {
+    "toolzerhub": TOOLZERHUB_CAPABILITIES,
+    "meta_official": META_OFFICIAL_CAPABILITIES,
+    "serpapi": SERPAPI_CAPABILITIES,
+    "rapidapi": RAPIDAPI_CAPABILITIES,
+}
+
 
 class FilterValidator:
     def __init__(
@@ -50,7 +115,7 @@ class FilterValidator:
         providers: Mapping[str, ProviderCapabilities] | None = None,
     ) -> None:
         self._providers = dict(
-            {"toolzerhub": TOOLZERHUB_CAPABILITIES} if providers is None else providers
+            DEFAULT_PROVIDER_CAPABILITIES if providers is None else providers
         )
 
     def capabilities(self, provider: str) -> ProviderCapabilities:

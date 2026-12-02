@@ -123,13 +123,22 @@ class LocalSearchFilters(BaseModel):
             return stripped or None
         return value
 
-    @field_validator("publisher_platforms")
+    @field_validator("publisher_platforms", mode="before")
     @classmethod
-    def normalize_publisher_platforms(cls, values: list[str]) -> list[str]:
-        if any(not item.strip() for item in values):
+    def normalize_publisher_platforms(cls, values: str | list[str] | None) -> list[str]:
+        """Normalize publisher_platforms: accept list[str] or comma-separated string."""
+        if values is None:
+            return []
+        if isinstance(values, str):
+            parts = [p.strip().lower() for p in values.split(",") if p.strip()]
+        elif isinstance(values, list):
+            parts = [str(p).strip().lower() for p in values if str(p).strip()]
+        else:
+            return []
+        if any(not item for item in parts):
             raise ValueError("Publisher platforms cannot contain blank values.")
         allowed = frozenset(META_PUBLISHER_PLATFORMS)
-        normalized = sorted({item.strip().casefold() for item in values})
+        normalized = sorted({item for item in parts})
         unsupported = [item for item in normalized if item not in allowed]
         if unsupported:
             raise ValueError(

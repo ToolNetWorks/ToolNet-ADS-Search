@@ -54,6 +54,7 @@ class SearchService:
     ) -> SearchResponse:
         self.filters.validate(query, "search")
         seen = validate_pagination(query, pagination)
+        # Pass all query fields including publisher_platforms to gateway
         response = await self.gateway.search_ads(**query.model_dump(exclude={"mode"}))
         return self._search_response(response, query, seen)
 
@@ -65,6 +66,7 @@ class SearchService:
     ) -> SearchResponse:
         self.filters.validate(query, "page")
         seen = validate_pagination(query, pagination)
+        # Pass all query fields including publisher_platforms to gateway
         response = await self.gateway.get_page_ads(**query.model_dump())
         return self._search_response(response, query, seen)
 

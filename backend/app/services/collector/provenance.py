@@ -138,6 +138,8 @@ def build_observation_fingerprint(
     return hashlib.sha256(encoded).hexdigest()
 
 
+from backend.app.schemas.ads import VALID_MESSAGING_DESTINATIONS
+
 def build_observation_metadata(
     *,
     provider: str,
@@ -150,6 +152,7 @@ def build_observation_metadata(
     contract_reference: str | None,
     policy_reference: str | None,
     message_destination_app: str | None = None,
+    messaging_destinations: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build allowlisted observation provenance metadata."""
 
@@ -169,6 +172,11 @@ def build_observation_metadata(
         and message_destination_app.strip().casefold() in MESSAGE_DESTINATION_APPS
     ):
         metadata["message_destination_app"] = message_destination_app.strip().casefold()
+    # New: messaging_destinations from ADS API contract
+    if messaging_destinations:
+        metadata["messaging_destinations"] = sorted(
+            {item.strip().casefold() for item in messaging_destinations if item.strip() and item.strip().casefold() in VALID_MESSAGING_DESTINATIONS}
+        )[:20]
     if country_code is not None:
         metadata["country_code"] = country_code
     if language is not None:
