@@ -42,9 +42,10 @@ function makeAd(overrides: Partial<LocalSearchAd> = {}): LocalSearchAd {
     body: "Mẫu mới thu đông, miễn phí giao hàng",
     cta_text: "Gửi tin nhắn",
     message_destination_app: "whatsapp",
+    messaging_destinations: ["whatsapp", "instagram_direct"],
     landing_url: "https://shop.test.vn/ao-khoac",
     status: "active",
-    platforms: [
+    publisher_platforms: [
       "facebook",
       "instagram",
       "whatsapp",
@@ -137,9 +138,10 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
     expect(screen.getByText("Threads")).toBeInTheDocument();
     expect(screen.getByText("Audience Network")).toBeInTheDocument();
     expect(screen.getByText("CTA → WhatsApp")).toBeInTheDocument();
+    expect(screen.getByText("CTA → Instagram Direct")).toBeInTheDocument();
 
     // Missing spend/reach shows explicit insufficient-data label, never fabricated zeros
-    expect(screen.getAllByText("Chưa đủ dữ liệu").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Chưa có dữ liệu").length).toBeGreaterThanOrEqual(2);
 
     // No autoplay <video> on initial render; requires explicit click
     expect(document.querySelector("video")).toBeNull();
@@ -209,7 +211,7 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
       disclaimer: "Local warehouse disclaimer",
     });
 
-    const searchSpy = vi.spyOn(customerApi, "searchLocal").mockResolvedValue({
+    const searchSpy = vi.spyOn(customerApi, "searchAds").mockResolvedValue({
       items: [makeAd()],
       returned_count: 1,
       has_more: false,
@@ -229,12 +231,12 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
     await waitFor(() => expect(libSpy).toHaveBeenCalledTimes(1));
     expect(searchSpy).not.toHaveBeenCalled();
 
-    // Typing keystrokes MUST NOT invoke searchLocal
+    // Typing keystrokes MUST NOT invoke searchAds
     const input = screen.getByPlaceholderText(/Nhập từ khóa sản phẩm/i);
     fireEvent.change(input, { target: { value: "Dép nam" } });
     expect(searchSpy).not.toHaveBeenCalled();
 
-    // Explicit submit fires searchLocal with default empty publisher_platforms (All platforms)
+    // Explicit submit fires searchAds with default empty publisher_platforms (All platforms)
     fireEvent.click(screen.getByRole("button", { name: /^Tìm kiếm$/i }));
     await waitFor(() => {
       expect(searchSpy).toHaveBeenCalledTimes(1);

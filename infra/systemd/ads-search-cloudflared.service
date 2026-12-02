@@ -1,0 +1,25 @@
+[Unit]
+Description=ADS Search customer and admin Quick Tunnels (application authentication)
+Requires=docker.service
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/root/ToolNet-ADS-Search
+ExecStart=/usr/bin/flock --nonblock --no-fork /var/lib/ads-search/quick-tunnels.lock /root/ToolNet-ADS-Search/.venv/bin/python scripts/deploy/quick_tunnels.py
+Restart=always
+RestartSec=15
+TimeoutStopSec=30
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+CPUQuota=20%
+MemoryMax=256M
+TasksMax=96
+
+[Install]
+WantedBy=multi-user.target

@@ -7,6 +7,16 @@ import { useAdminAuth } from "@/context/AdminAuthContext";
 import { adminApi, AdminApiError } from "@/lib/api";
 import type { AdminCollectorJobSummary, AdminOverviewStats } from "@/types/admin";
 
+function collectorStatusClass(status: string): string {
+  if (["completed", "succeeded", "success"].includes(status.toLowerCase())) {
+    return "border-green-200 bg-green-50 text-green-700";
+  }
+  if (["failed", "error", "cancelled"].includes(status.toLowerCase())) {
+    return "border-red-200 bg-red-50 text-red-700";
+  }
+  return "border-amber-200 bg-amber-50 text-amber-700";
+}
+
 export function AdminOverviewPanel() {
   const { admin, loading: authLoading } = useAdminAuth();
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
@@ -79,7 +89,7 @@ export function AdminOverviewPanel() {
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
                 <div className="flex items-center gap-1.5 text-xs text-zinc-500">
-                  <Users className="h-4 w-4" /> Users / Tenants
+                  <Users className="h-4 w-4 text-blue-600" /> Users / Tenants
                 </div>
                 <div className="mt-2 text-2xl font-bold tabular-nums">
                   {stats.total_users} / {stats.total_tenants}
@@ -87,13 +97,13 @@ export function AdminOverviewPanel() {
               </div>
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
                 <div className="flex items-center gap-1.5 text-xs text-zinc-500">
-                  <Activity className="h-4 w-4" /> Gói đang hoạt động
+                  <Activity className="h-4 w-4 text-green-600" /> Gói đang hoạt động
                 </div>
                 <div className="mt-2 text-2xl font-bold tabular-nums">{stats.active_subscriptions}</div>
               </div>
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
                 <div className="flex items-center gap-1.5 text-xs text-zinc-500">
-                  <Wallet className="h-4 w-4" /> Tổng doanh thu đã khớp
+                  <Wallet className="h-4 w-4 text-orange-600" /> Tổng doanh thu đã khớp
                 </div>
                 <div className="mt-2 text-2xl font-bold tabular-nums">
                   {new Intl.NumberFormat("vi-VN").format(Number(stats.paid_revenue_total))}
@@ -101,7 +111,7 @@ export function AdminOverviewPanel() {
               </div>
               <div className="rounded-xl border border-zinc-200 bg-white p-4">
                 <div className="flex items-center gap-1.5 text-xs text-zinc-500">
-                  <Server className="h-4 w-4" /> Upstream / AI thực hôm nay
+                  <Server className="h-4 w-4 text-purple-600" /> Upstream / AI thực hôm nay
                 </div>
                 <div className="mt-2 text-2xl font-bold tabular-nums">
                   {stats.upstream_requests_today} / {stats.ai_requests_today}
@@ -176,7 +186,11 @@ export function AdminOverviewPanel() {
                         <tr key={j.job_id} className="border-b border-zinc-100">
                           <td className="py-2 pr-4 font-mono">{j.provider}</td>
                           <td className="py-2 pr-4">{j.operation}</td>
-                          <td className="py-2 pr-4 font-medium">{j.status}</td>
+                          <td className="py-2 pr-4">
+                            <span className={`inline-flex rounded-full border px-2 py-0.5 font-medium ${collectorStatusClass(j.status)}`}>
+                              {j.status}
+                            </span>
+                          </td>
                           <td className="py-2 pr-4 tabular-nums">
                             {j.records_received} / {j.records_inserted} / {j.records_updated}
                           </td>

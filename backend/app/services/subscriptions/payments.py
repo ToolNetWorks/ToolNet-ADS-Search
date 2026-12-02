@@ -21,6 +21,7 @@ from backend.app.repositories.subscriptions import (
 )
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.services.subscriptions.exceptions import (
+    PaymentDisabledError,
     PaymentOrderInvalidError,
     PaymentWebhookVerificationError,
     SubscriptionPlanNotFoundError,
@@ -88,9 +89,13 @@ class PaymentService:
     async def create_checkout_intent(
         self, actor: AuthenticatedActor, payload: CheckoutIntentRequest
     ) -> CheckoutOrderResponse:
+        if not self.settings.payment_enabled and not self._explicit_webhook_secret:
+            raise PaymentDisabledError()
         now = self._clock().astimezone(UTC)
         async with self._session_factory() as session:
-            plan = await SubscriptionRepository(session).get_plan_by_code(payload.plan_code)
+            plan = await SubscriptionRepository(session).get_plan_by_code(
+                payload.plan_code
+            )
             if plan is None or not plan.is_active or not plan.is_public:
                 raise SubscriptionPlanNotFoundError()
             if Decimal(plan.price_amount) <= 0:
@@ -124,6 +129,8 @@ class PaymentService:
         authorization_header: str | None,
         payload: SePayWebhookPayload,
     ) -> WebhookProcessResult:
+        if not self.settings.payment_enabled and not self._explicit_webhook_secret:
+            raise PaymentDisabledError()
         self._verify_webhook_secret(authorization_header)
         now = self._clock().astimezone(UTC)
         ext_id = str(payload.id).strip()
@@ -221,8 +228,10 @@ class PaymentService:
             current_pair = await sub_repo.get_active_subscription(tx.tenant_id)
             if current_pair is not None and current_pair[0].plan_id == plan.id:
                 existing_sub = current_pair[0]
-                _, new_expiry = SubscriptionService.activate_or_extend_subscription_in_session(
-                    existing=existing_sub, plan=plan, now=now
+                _, new_expiry = (
+                    SubscriptionService.activate_or_extend_subscription_in_session(
+                        existing=existing_sub, plan=plan, now=now
+                    )
                 )
                 await sub_repo.extend_subscription_expiry(
                     subscription_id=existing_sub.id, new_expires_at=new_expiry, now=now
@@ -231,8 +240,10 @@ class PaymentService:
                 await sub_repo.expire_or_cancel_previous(
                     tenant_id=tx.tenant_id, new_status="canceled", now=now
                 )
-                _, new_expiry = SubscriptionService.activate_or_extend_subscription_in_session(
-                    existing=None, plan=plan, now=now
+                _, new_expiry = (
+                    SubscriptionService.activate_or_extend_subscription_in_session(
+                        existing=None, plan=plan, now=now
+                    )
                 )
                 await sub_repo.create_subscription(
                     tenant_id=tx.tenant_id,

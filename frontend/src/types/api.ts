@@ -130,12 +130,13 @@ export interface LocalSearchAd {
   description?: string | null;
   cta_text?: string | null;
   message_destination_app?: MessageDestinationApp | null;
+  messaging_destinations?: MessageDestinationApp[];
   landing_url?: string | null;
   start_date?: string | null;
   end_date?: string | null;
   is_active?: boolean | null;
   status: LocalAdStatus;
-  platforms: string[];
+  publisher_platforms: string[];
   media: AdMedia[];
   impressions?: MetricRange | null;
   analytics: AdAnalytics;

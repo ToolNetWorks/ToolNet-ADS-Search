@@ -62,9 +62,9 @@ export function AdCard({
 
   const statusBadge =
     ad.status === "active"
-      ? { label: "Active", cls: "border-zinc-900 bg-zinc-900 text-white" }
+      ? { label: "Active", cls: "border-green-200 bg-green-50 text-green-700" }
       : ad.status === "paused" || ad.status === "inactive"
-        ? { label: "Paused / Inactive", cls: "border-zinc-300 bg-zinc-100 text-zinc-700" }
+        ? { label: "Paused / Inactive", cls: "border-amber-200 bg-amber-50 text-amber-700" }
         : { label: "Unknown", cls: "border-zinc-200 bg-white text-zinc-500" };
 
   const handleCopyLibraryId = async () => {
@@ -170,7 +170,8 @@ export function AdCard({
 
         {/* Distribution Platforms vs CTA destination */}
         <PlatformBadgeList
-          platforms={ad.platforms}
+          platforms={ad.publisher_platforms}
+          messagingDestinations={ad.messaging_destinations}
           messageDestinationApp={ad.message_destination_app}
         />
 
@@ -246,7 +247,7 @@ export function AdCard({
         <div className="grid grid-cols-2 gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 text-xs">
           <div>
             <div className="text-[11px] text-zinc-500">Chi tiêu ước tính</div>
-            <div className="font-semibold text-zinc-900 tabular-nums truncate">
+            <div className="font-semibold text-orange-700 tabular-nums truncate">
               {formatRangeDisplay(
                 ad.estimated_spend_min,
                 ad.estimated_spend_max,
@@ -256,7 +257,7 @@ export function AdCard({
           </div>
           <div>
             <div className="text-[11px] text-zinc-500">Tiếp cận ước tính</div>
-            <div className="font-semibold text-zinc-900 tabular-nums truncate">
+            <div className="font-semibold text-green-700 tabular-nums truncate">
               {formatRangeDisplay(ad.estimated_reach_min, ad.estimated_reach_max)}
             </div>
           </div>
@@ -283,7 +284,7 @@ export function AdCard({
         {/* Growth Signals */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 tabular-nums">
           <span className="inline-flex items-center gap-1">
-            <Activity className="h-3.5 w-3.5 text-zinc-500" />
+            <Activity className="h-3.5 w-3.5 text-purple-600" />
             Burst:{" "}
             <strong className="text-zinc-900">
               {ad.burst_index !== null && ad.burst_index !== undefined
@@ -292,7 +293,7 @@ export function AdCard({
             </strong>
           </span>
           <span className="inline-flex items-center gap-1">
-            <Sparkles className="h-3.5 w-3.5 text-zinc-500" />
+            <Sparkles className="h-3.5 w-3.5 text-blue-600" />
             Scaling:{" "}
             <strong className="text-zinc-900">
               {ad.scaling_score !== null && ad.scaling_score !== undefined

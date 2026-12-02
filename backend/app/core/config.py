@@ -146,13 +146,14 @@ class Settings(BaseSettings):
     collector_batch_size: int = Field(default=100, ge=1, le=500)
     collector_max_pages_per_job: int = Field(default=1, ge=1, le=3)
     collector_max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
-    collector_job_timeout: float = Field(
-        default=180, gt=0, le=300, allow_inf_nan=False
-    )
+    collector_job_timeout: float = Field(default=180, gt=0, le=300, allow_inf_nan=False)
     worker_concurrency: int = Field(default=1, ge=1)
     worker_max_retries: int = Field(default=2, ge=0)
     job_timeout: int = Field(default=300, ge=1)
     job_retention_hours: int = Field(default=24, ge=1)
+    worker_poll_seconds: int = Field(default=30, ge=5, le=300)
+    collector_queue_dir: Path = Path("/var/lib/ads-search/collector")
+    collector_source_policies_json: str = "[]"
 
     # Synchronization & retention (TASK 06.4)
     ads_sync_enabled: bool = False
@@ -176,6 +177,25 @@ class Settings(BaseSettings):
     # Payment
     sepay_api_key: SecretStr | None = None
     sepay_webhook_secret: SecretStr | None = None
+
+    @property
+    def payment_enabled(self) -> bool:
+        return self._has_secret(self.sepay_webhook_secret)
+
+    @field_validator("collector_source_policies_json")
+    @classmethod
+    def validate_collector_source_policies_json(cls, value: str) -> str:
+        import json
+
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            raise ValueError(
+                "COLLECTOR_SOURCE_POLICIES_JSON must be valid JSON"
+            ) from None
+        if not isinstance(parsed, list):
+            raise TypeError("COLLECTOR_SOURCE_POLICIES_JSON must be a JSON list")
+        return value
 
     # Logging
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"

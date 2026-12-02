@@ -1,6 +1,13 @@
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 # Official Meta publisher platforms (lowercase) - matches ADS API contract
 VALID_PUBLISHER_PLATFORMS = frozenset(
@@ -32,11 +39,16 @@ MetaPublisherPlatform = Literal[
     "threads",
     "audience_network",
 ]
-MESSAGE_DESTINATION_APPS: tuple[str, ...] = tuple(sorted(VALID_MESSAGING_DESTINATIONS))
+MESSAGE_DESTINATION_APPS: tuple[str, ...] = (
+    *sorted(VALID_MESSAGING_DESTINATIONS),
+    "other",
+)
+MessagingDestination = Literal["whatsapp", "messenger", "instagram_direct"]
 MessageDestinationApp = Literal[
     "whatsapp",
     "messenger",
     "instagram_direct",
+    "other",
 ]
 
 
@@ -81,15 +93,44 @@ class NormalizedAd(BaseModel):
     # Legacy single-value field (deprecated, kept for backward compatibility)
     message_destination_app: MessageDestinationApp | None = None
     # New multi-value field matching ADS API contract
-    messaging_destinations: list[MessageDestinationApp] = Field(default_factory=list)
+    messaging_destinations: list[MessagingDestination] = Field(default_factory=list)
     landing_url: str | None = None
     start_date: str | None = None
     end_date: str | None = None
     is_active: bool | None = None
     # Renamed from 'platforms' to match ADS API contract
-    publisher_platforms: list[str] = Field(default_factory=list)
+    publisher_platforms: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("publisher_platforms", "platforms"),
+    )
     media: list[AdMedia] = Field(default_factory=list)
     impressions: MetricRange | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def prefer_canonical_platform_field(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        if "publisher_platforms" not in value or "platforms" not in value:
+            return value
+        payload = dict(value)
+        payload.pop("platforms", None)
+        return payload
+
+    @field_validator("publisher_platforms", mode="before")
+    @classmethod
+    def normalize_publisher_platforms(cls, value: object) -> object:
+        if not isinstance(value, list):
+            return value
+        platforms = {
+            item.strip().casefold()
+            for item in value
+            if isinstance(item, str) and item.strip()
+        }
+        unsupported = platforms - VALID_PUBLISHER_PLATFORMS
+        if unsupported:
+            raise ValueError("Unsupported publisher platform value.")
+        return sorted(platforms)
 
     @property
     def platforms(self) -> list[str]:

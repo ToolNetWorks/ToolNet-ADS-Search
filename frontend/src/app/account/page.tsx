@@ -22,6 +22,7 @@ const OPERATION_LABELS: Record<string, string> = {
 export default function AccountPage() {
   const { authenticated, user, tenant, subscription, usage, refreshWorkspace } = useAuth();
   const [plans, setPlans] = useState<SubscriptionPlanSummary[]>([]);
+  const [paymentEnabled, setPaymentEnabled] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [checkout, setCheckout] = useState<CheckoutOrderResponse | null>(null);
   const [fullName, setFullName] = useState("");
@@ -30,6 +31,7 @@ export default function AccountPage() {
 
   useEffect(() => {
     void customerApi.listPublicPlans().then(setPlans).catch(() => setPlans([]));
+    void customerApi.getPaymentStatus().then((s) => setPaymentEnabled(s.enabled)).catch(() => setPaymentEnabled(false));
     if (authenticated) {
       setFullName(user?.full_name ?? "");
       void customerApi.listSessions().then(setSessions).catch(() => setSessions([]));
@@ -83,9 +85,9 @@ export default function AccountPage() {
   return (
     <div className="space-y-6">
       <div className="rounded-xl border border-zinc-200 bg-white p-5">
-        <h1 className="text-lg font-semibold text-zinc-950">Tài khoản, Hạn mức & Gói thuê tháng (TASK 15–16)</h1>
+        <h1 className="text-lg font-semibold text-zinc-950">Tài khoản, hạn mức & gói sử dụng</h1>
         <p className="text-xs text-zinc-500">
-          Mức sử dụng được theo dõi tách biệt theo Workspace và ngày UTC; thanh toán qua đơn hàng SePay xác minh phía backend.
+          Mức sử dụng được theo dõi theo Workspace và ngày UTC. {!paymentEnabled && "Thanh toán tạm hoãn; liên hệ quản trị viên để được cấp gói và hạn mức."}
         </p>
       </div>
 
@@ -247,7 +249,7 @@ export default function AccountPage() {
                     </ul>
                   </div>
 
-                  {authenticated && Number(p.price_amount) > 0 && (
+                  {paymentEnabled && authenticated && Number(p.price_amount) > 0 && (
                     <button
                       type="button"
                       disabled={busy}

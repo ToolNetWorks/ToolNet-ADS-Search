@@ -1,4 +1,4 @@
-name: CI — Offline Verification (Backend, Frontend, Admin)
+name: CI — Offline Regression and Production Image Builds
 
 on:
   push:
@@ -139,3 +139,26 @@ jobs:
           npm run lint
           npm run test
           npm run build
+
+  container-images:
+    name: Build production container images (no push/deploy)
+    runs-on: ubuntu-latest
+    needs: [backend, frontend, admin]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: docker build --tag toolnet/ads-search-backend:ci -f infra/docker/backend.Dockerfile .
+
+      - name: Build customer dashboard image
+        run: >-
+          docker build --tag toolnet/ads-search-frontend:ci
+          --build-arg NEXT_PUBLIC_API_BASE_URL=/api/v1
+          -f infra/docker/frontend.Dockerfile .
+
+      - name: Build admin dashboard image
+        run: >-
+          docker build --tag toolnet/ads-search-admin:ci
+          --build-arg NEXT_PUBLIC_API_BASE_URL=/api/v1
+          -f infra/docker/admin.Dockerfile .

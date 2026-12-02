@@ -76,3 +76,9 @@ class PaymentOrderInvalidError(ValidationError):
     code = "PAYMENT_ORDER_INVALID"
     status_code = 422
     message = "Payment checkout order request is invalid for this plan"
+
+
+class PaymentDisabledError(ToolNetError):
+    code = "PAYMENT_DEFERRED"
+    status_code = 503
+    message = "Payments are deferred. Contact an administrator to activate a plan."

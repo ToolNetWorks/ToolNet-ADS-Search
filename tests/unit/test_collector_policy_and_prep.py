@@ -14,6 +14,7 @@ from backend.app.services.collector.exceptions import SourceStorageDeniedError
 from backend.app.services.collector.policy import (
     SourcePolicyRegistry,
     SourceStoragePolicy,
+    configured_source_policies,
 )
 from tests.fixtures.collector import (
     make_denied_policy,
@@ -59,14 +60,26 @@ def test_source_policy_fails_closed_by_default_and_distinguishes_rights():
     with pytest.raises(SourceStorageDeniedError):
         explicit_denied.require_storable("toolzerhub")
 
-    storable = make_storable_policy(
-        "toolzerhub", allowed_countries=frozenset({"VN"})
-    )
+    storable = make_storable_policy("toolzerhub", allowed_countries=frozenset({"VN"}))
     storable_registry = SourcePolicyRegistry({"toolzerhub": storable})
-    assert storable_registry.require_storable("toolzerhub", country_code="VN") == storable
+    assert (
+        storable_registry.require_storable("toolzerhub", country_code="VN") == storable
+    )
     with pytest.raises(SourceStorageDeniedError) as scope_err:
         storable_registry.require_storable("toolzerhub", country_code="US")
     assert scope_err.value.reason == "country_out_of_scope"
+
+
+def test_runtime_source_grants_load_only_operator_verified_records():
+    assert not configured_source_policies(Settings(_env_file=None)).storable_providers()
+    policy = make_storable_policy("toolzerhub")
+    settings = Settings(
+        _env_file=None,
+        collector_source_policies_json=f"[{policy.model_dump_json()}]",
+    )
+    assert configured_source_policies(settings).storable_providers() == {"toolzerhub"}
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, collector_source_policies_json="not-json")
 
 
 def test_source_policy_prepares_retention_metadata_without_unverified_claims():
@@ -179,7 +192,10 @@ def test_prepare_batch_deduplicates_sanitizes_media_and_marks_invalid_records():
     assert by_type[("video", "temporary")].media_url is None
     assert by_type[("video", "temporary")].thumbnail_url is None
     assert by_type[("image", "unknown")].media_url is None
-    assert by_type[("image", "public")].media_url == "https://assets.brand.example/hero.jpg"
+    assert (
+        by_type[("image", "public")].media_url
+        == "https://assets.brand.example/hero.jpg"
+    )
     assert by_type[("image", "public")].perceptual_hash is None
     assert batch.fanpages[0].followers is None
     assert batch.fanpages[0].likes is None

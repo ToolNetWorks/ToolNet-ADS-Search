@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
@@ -262,6 +263,12 @@ class UsageMeteringRepository:
 
         Returns ``(allowed, duplicate_replayed, new_used_count)``.
         """
+        # Serialize the idempotency check and write across API/worker processes.
+        lock_key = int.from_bytes(
+            hashlib.sha256(f"{tenant_id}:{operation_kind}:{idempotency_key}".encode()).digest()[:8],
+            signed=True,
+        )
+        await self.session.execute(select(func.pg_advisory_xact_lock(lock_key)))
         existing = await self.session.scalar(
             select(UsageLedgerEntryRow).where(
                 UsageLedgerEntryRow.tenant_id == tenant_id,

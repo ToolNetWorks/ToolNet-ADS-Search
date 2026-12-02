@@ -35,6 +35,8 @@ COPY backend ./backend
 COPY migrations ./migrations
 
 RUN chown -R appuser:appuser /app
+RUN mkdir -p /var/lib/ads-search/collector \
+    && chown -R appuser:appuser /var/lib/ads-search
 USER appuser
 
 EXPOSE 8000

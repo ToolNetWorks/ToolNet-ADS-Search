@@ -217,6 +217,9 @@ export const customerApi = {
 
   getMyUsage: () => apiRequest<WorkspaceUsageSummary>("/subscriptions/usage"),
 
+  getPaymentStatus: () =>
+    apiRequest<{ enabled: boolean; status: string }>("/subscriptions/payment-status", { auth: false }),
+
   createCheckout: (plan_code: string) =>
     apiRequest<CheckoutOrderResponse>("/subscriptions/checkout", {
       method: "POST",
@@ -227,6 +230,13 @@ export const customerApi = {
     apiRequest<LocalFirstSearchResponse>("/search/local", {
       method: "POST",
       headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+      body: JSON.stringify(query),
+    }),
+
+  searchAds: (query: LocalSearchQueryInput) =>
+    apiRequest<LocalFirstSearchResponse>("/search/ads", {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify(query),
     }),
 

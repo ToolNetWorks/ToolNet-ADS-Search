@@ -30,7 +30,9 @@ from backend.app.services.subscriptions import (
     VideoRecognitionQuotaExceededError,
     WebhookProcessResult,
 )
+from backend.app.services.subscriptions.exceptions import PaymentDisabledError
 from backend.app.services.subscriptions.payments import _extract_order_code
+from backend.app.services.subscriptions.schemas import CheckoutIntentRequest
 from backend.app.services.subscriptions.service import (
     _fail_closed_entitlements,
     _plan_to_entitlements,
@@ -39,7 +41,9 @@ from backend.app.services.subscriptions.service import (
 FIXED_NOW = datetime(2026, 12, 2, 18, 0, 0, tzinfo=UTC)
 
 
-def test_configurable_plan_schema_allows_unlimited_none_and_rejects_invalid_values() -> None:
+def test_configurable_plan_schema_allows_unlimited_none_and_rejects_invalid_values() -> (
+    None
+):
     unlimited = SubscriptionPlanCreate(
         plan_code="unlimited_pro",
         display_name="Unlimited Pro",
@@ -135,8 +139,12 @@ def test_entitlement_projection_gates_expired_and_fail_closed_workspaces() -> No
 
 def test_quota_and_provider_error_codes_remain_distinct() -> None:
     assert SearchQuotaExceededError().code == "SEARCH_QUOTA_EXCEEDED"
-    assert ImageRecognitionQuotaExceededError().code == "IMAGE_RECOGNITION_QUOTA_EXCEEDED"
-    assert VideoRecognitionQuotaExceededError().code == "VIDEO_RECOGNITION_QUOTA_EXCEEDED"
+    assert (
+        ImageRecognitionQuotaExceededError().code == "IMAGE_RECOGNITION_QUOTA_EXCEEDED"
+    )
+    assert (
+        VideoRecognitionQuotaExceededError().code == "VIDEO_RECOGNITION_QUOTA_EXCEEDED"
+    )
     assert UpstreamRefreshQuotaExceededError().code == "UPSTREAM_REFRESH_QUOTA_EXCEEDED"
     assert UpstreamProviderQuotaExhaustedError().code == "PROVIDER_QUOTA_EXHAUSTED"
     assert SubscriptionExpiredError().code == "SUBSCRIPTION_EXPIRED"
@@ -181,6 +189,31 @@ def test_sepay_order_code_extraction_and_secret_verification() -> None:
     configured._verify_webhook_secret("Bearer my-sepay-secret-key")
 
 
+@pytest.mark.asyncio
+async def test_checkout_and_webhook_are_disabled_without_payment_secret() -> None:
+    service = PaymentService(settings=Settings(_env_file=None))
+    actor = AuthenticatedActor(
+        tenant_id=uuid4(),
+        user_id=uuid4(),
+        session_id=uuid4(),
+        role="customer",
+        email="customer@example.com",
+        full_name="Customer",
+    )
+    checkout = CheckoutIntentRequest(plan_code="pro")
+    webhook = SePayWebhookPayload(
+        id="evt", transferType="in", transferAmount=Decimal(100)
+    )
+    assert service.settings.payment_enabled is False
+    with pytest.raises(PaymentDisabledError):
+        await service.create_checkout_intent(actor, checkout)
+    with pytest.raises(PaymentDisabledError):
+        await service.process_sepay_webhook(authorization_header=None, payload=webhook)
+
+    configured = Settings(_env_file=None, sepay_webhook_secret="configured")
+    assert configured.payment_enabled is True
+
+
 def test_subscription_and_webhook_api_v1_routes_offline() -> None:
     app = create_app()
     with TestClient(app) as client:
@@ -197,11 +230,15 @@ def test_subscription_and_webhook_api_v1_routes_offline() -> None:
         # or 401 when mocked secret fails.
         mock_sub = AsyncMock()
         mock_sub.list_plans = AsyncMock(return_value=())
-        mock_sub.consume_customer_quota = AsyncMock(side_effect=SearchQuotaExceededError())
+        mock_sub.consume_customer_quota = AsyncMock(
+            side_effect=SearchQuotaExceededError()
+        )
 
         mock_pay = AsyncMock()
         mock_pay.process_sepay_webhook = AsyncMock(
-            return_value=WebhookProcessResult(status="processed", order_code="TN1234567890AB")
+            return_value=WebhookProcessResult(
+                status="processed", order_code="TN1234567890AB"
+            )
         )
 
         actor = AuthenticatedActor(
@@ -215,8 +252,10 @@ def test_subscription_and_webhook_api_v1_routes_offline() -> None:
         app.dependency_overrides[deps.get_subscription_service] = lambda: mock_sub
         app.dependency_overrides[deps.get_payment_service] = lambda: mock_pay
         app.dependency_overrides[deps.get_current_actor] = lambda: actor
-        app.dependency_overrides[deps.get_actor_entitlements] = lambda: deps.ActorEntitlementBundle(
-            plan_code="free", can_use_advanced_filters=False
+        app.dependency_overrides[deps.get_actor_entitlements] = lambda: (
+            deps.ActorEntitlementBundle(
+                plan_code="free", can_use_advanced_filters=False
+            )
         )
         app.dependency_overrides[deps.get_local_search_service] = lambda: AsyncMock()
         try:

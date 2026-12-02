@@ -7,6 +7,17 @@ import { useAdminAuth } from "@/context/AdminAuthContext";
 import { adminApi, AdminApiError } from "@/lib/api";
 import type { AdminPaymentSummary, AdminWebhookSummary } from "@/types/admin";
 
+function eventStatusClass(status: string): string {
+  const normalized = status.toLowerCase();
+  if (["paid", "succeeded", "completed", "processed"].includes(normalized)) {
+    return "border-green-200 bg-green-50 text-green-700";
+  }
+  if (["failed", "rejected", "error"].includes(normalized)) {
+    return "border-red-200 bg-red-50 text-red-700";
+  }
+  return "border-amber-200 bg-amber-50 text-amber-700";
+}
+
 export default function AdminPaymentsPage() {
   const { admin, loading: authLoading } = useAdminAuth();
   const [payments, setPayments] = useState<AdminPaymentSummary[]>([]);
@@ -114,7 +125,11 @@ export default function AdminPaymentsPage() {
                         : "—"}{" "}
                       {p.currency}
                     </td>
-                    <td className="py-2 pr-4 font-medium">{p.status}</td>
+                    <td className="py-2 pr-4">
+                      <span className={`inline-flex rounded-full border px-2 py-0.5 font-medium ${eventStatusClass(p.status)}`}>
+                        {p.status}
+                      </span>
+                    </td>
                     <td className="py-2 text-zinc-500">
                       {new Date(p.created_at).toLocaleString("vi-VN")}
                     </td>
@@ -152,7 +167,11 @@ export default function AdminPaymentsPage() {
                     <td className="py-2 pr-4 font-mono">{w.external_event_id}</td>
                     <td className="py-2 pr-4">{w.provider}</td>
                     <td className="py-2 pr-4 font-mono">{w.order_code ?? "—"}</td>
-                    <td className="py-2 pr-4 font-medium">{w.processing_status}</td>
+                    <td className="py-2 pr-4">
+                      <span className={`inline-flex rounded-full border px-2 py-0.5 font-medium ${eventStatusClass(w.processing_status)}`}>
+                        {w.processing_status}
+                      </span>
+                    </td>
                     <td className="py-2 pr-4 tabular-nums">
                       {w.amount_received != null
                         ? new Intl.NumberFormat("vi-VN").format(Number(w.amount_received))

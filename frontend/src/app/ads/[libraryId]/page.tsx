@@ -119,18 +119,31 @@ function SnapshotTrendChart({
           const y = height - padY - ratio * (height - padY * 2);
           return (
             <g key={ratio}>
-              <line x1={padX} y1={y} x2={width - padX} y2={y} stroke="#e4e4e7" strokeDasharray="2 3" />
+              <line x1={padX} y1={y} x2={width - padX} y2={y} stroke="#e3e8ef" strokeDasharray="2 3" />
               <text x={padX - 6} y={y + 3} textAnchor="end" fontSize="9" fill="#71717a">
                 {formatNumeric(Math.round(maxVal * ratio))}
               </text>
             </g>
           );
         })}
-        <path d={areaD} fill="#f4f4f5" />
-        <path d={pathD} fill="none" stroke="#18181b" strokeWidth="2" strokeLinejoin="round" />
+        <path d={areaD} fill={metricMode === "impressions" ? "#dbeafe" : "#dcfce7"} />
+        <path
+          d={pathD}
+          fill="none"
+          stroke={metricMode === "impressions" ? "#0866ff" : "#16a34a"}
+          strokeWidth="2.5"
+          strokeLinejoin="round"
+        />
         {coords.map((pt, idx) => (
           <g key={`${pt.date}-${idx}`}>
-            <circle cx={pt.x} cy={pt.y} r="3.5" fill="#ffffff" stroke="#09090b" strokeWidth="1.75" />
+            <circle
+              cx={pt.x}
+              cy={pt.y}
+              r="3.5"
+              fill="#ffffff"
+              stroke={metricMode === "impressions" ? "#0866ff" : "#16a34a"}
+              strokeWidth="1.75"
+            />
             {(idx === 0 || idx === coords.length - 1 || idx % Math.ceil(coords.length / 5) === 0) && (
               <text x={pt.x} y={height - 4} textAnchor="middle" fontSize="9" fill="#71717a">
                 {pt.date}
@@ -410,7 +423,7 @@ function AdDetailContent() {
               <span className="absolute left-2.5 top-2.5 rounded-md bg-zinc-950/80 px-2 py-0.5 text-[10px] font-medium uppercase text-white">
                 {activeMedia?.type ?? "text"}
               </span>
-              <span className="absolute right-2.5 top-2.5 rounded-full border border-zinc-200 bg-white/95 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-900">
+              <span className={`absolute right-2.5 top-2.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${ad.status === "active" ? "border-green-200 bg-green-50 text-green-700" : ad.status === "paused" || ad.status === "inactive" ? "border-amber-200 bg-amber-50 text-amber-700" : "border-zinc-200 bg-white/95 text-zinc-600"}`}>
                 {ad.status === "active" ? "Đang chạy (Active)" : ad.status}
               </span>
             </div>
@@ -511,7 +524,8 @@ function AdDetailContent() {
                 <dt className="shrink-0 text-zinc-500">Vị trí hiển thị</dt>
                 <dd className="text-right">
                   <PlatformBadgeList
-                    platforms={ad.platforms}
+                    platforms={ad.publisher_platforms}
+                    messagingDestinations={ad.messaging_destinations}
                     messageDestinationApp={ad.message_destination_app}
                   />
                 </dd>
@@ -640,9 +654,9 @@ function AdDetailContent() {
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-                    <TrendingUp className="h-3.5 w-3.5 text-zinc-700" /> Scaling Score
+                    <TrendingUp className="h-3.5 w-3.5 text-blue-600" /> Scaling Score
                   </div>
-                  <div className="mt-1 text-lg font-bold text-zinc-950 tabular-nums">
+                  <div className="mt-1 text-lg font-bold text-blue-700 tabular-nums">
                     {ad.scaling_score !== null && ad.scaling_score !== undefined
                       ? `${ad.scaling_score.toFixed(0)} / 100`
                       : "N/A"}
@@ -650,9 +664,9 @@ function AdDetailContent() {
                 </div>
                 <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-                    <Zap className="h-3.5 w-3.5 text-zinc-700" /> Burst Index
+                    <Zap className="h-3.5 w-3.5 text-purple-600" /> Burst Index
                   </div>
-                  <div className="mt-1 text-lg font-bold text-zinc-950 tabular-nums">
+                  <div className="mt-1 text-lg font-bold text-purple-700 tabular-nums">
                     {ad.burst_index !== null && ad.burst_index !== undefined
                       ? `${ad.burst_index.toFixed(0)} / 100`
                       : "N/A"}
@@ -660,7 +674,7 @@ function AdDetailContent() {
                 </div>
                 <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-                    <Activity className="h-3.5 w-3.5 text-zinc-700" /> Quality
+                    <Activity className="h-3.5 w-3.5 text-green-600" /> Quality
                   </div>
                   <div className="mt-1 text-xs font-semibold text-zinc-950">
                     {ad.analytics.data_quality}
@@ -673,7 +687,7 @@ function AdDetailContent() {
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
                     <Wallet className="h-3.5 w-3.5" /> Chi tiêu ước tính (Spend)
                   </div>
-                  <div className="mt-1 text-sm font-bold text-zinc-950 tabular-nums">
+                  <div className="mt-1 text-sm font-bold text-orange-700 tabular-nums">
                     {formatAnalyticsMetric(ad.analytics.estimated_metrics.estimated_total_spend)}
                   </div>
                 </div>
@@ -681,7 +695,7 @@ function AdDetailContent() {
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
                     <Users className="h-3.5 w-3.5" /> Lượt tiếp cận (Reach)
                   </div>
-                  <div className="mt-1 text-sm font-bold text-zinc-950 tabular-nums">
+                  <div className="mt-1 text-sm font-bold text-green-700 tabular-nums">
                     {formatAnalyticsMetric(ad.analytics.estimated_metrics.estimated_reach)}
                   </div>
                 </div>
@@ -690,7 +704,7 @@ function AdDetailContent() {
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-                    <MousePointerClick className="h-3 w-3" /> CTR
+                    <MousePointerClick className="h-3 w-3 text-violet-600" /> CTR
                   </div>
                   <div className="mt-0.5 text-xs font-semibold text-zinc-950 tabular-nums">
                     {formatAnalyticsMetric(ad.analytics.performance_metrics.estimated_ctr)}
@@ -698,7 +712,7 @@ function AdDetailContent() {
                 </div>
                 <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-                    <MessageCircle className="h-3 w-3" /> Cost / Conv.
+                    <MessageCircle className="h-3 w-3 text-orange-600" /> Cost / Conv.
                   </div>
                   <div className="mt-0.5 text-xs font-semibold text-zinc-950 tabular-nums">
                     {formatAnalyticsMetric(ad.analytics.cost_metrics.estimated_cost_per_conversation)}

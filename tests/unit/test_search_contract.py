@@ -11,7 +11,11 @@ from backend.app.services.search.exceptions import (
     PageContextRequiredError,
     UnsupportedFilterError,
 )
-from backend.app.services.search.filters import TOOLZERHUB_CAPABILITIES, FilterValidator
+from backend.app.services.search.filters import (
+    RAPIDAPI_CAPABILITIES,
+    TOOLZERHUB_CAPABILITIES,
+    FilterValidator,
+)
 from tests.fixtures.gateway import gateway_response, make_service
 
 
@@ -108,6 +112,23 @@ async def test_filters_are_validated_per_operation():
         await service.get_page_ads(PageAdsQuery(page_id="123", media_type="video"))
     assert error.value.field == "media_type"
     assert calls == []
+
+
+def test_rapidapi_platform_filter_requires_an_explicit_capability_mapping():
+    query = SearchQuery(
+        keyword="shoes",
+        provider="rapidapi",
+        publisher_platforms=["facebook", "instagram"],
+    )
+    with pytest.raises(UnsupportedFilterError) as error:
+        FilterValidator().validate(query, "search")
+    assert error.value.field == "publisher_platforms"
+
+    configured_capabilities = replace(
+        RAPIDAPI_CAPABILITIES,
+        filters=RAPIDAPI_CAPABILITIES.filters | {"publisher_platforms"},
+    )
+    FilterValidator({"rapidapi": configured_capabilities}).validate(query, "search")
 
 
 @pytest.mark.asyncio

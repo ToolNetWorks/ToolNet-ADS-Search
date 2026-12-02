@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from backend.app.core.config import Settings, get_settings
 from backend.app.services.collector.exceptions import SourceStorageDeniedError
 from backend.app.services.collector.schemas import RetentionPolicyName, StorageRight
 from backend.app.utils.url_safety import public_url_for_storage
@@ -47,7 +49,10 @@ class SourceStoragePolicy(BaseModel):
 
     @model_validator(mode="after")
     def validate_policy_invariants(self) -> SourceStoragePolicy:
-        if self.retention_policy == "until_expiry" and self.retention_period_days is None:
+        if (
+            self.retention_policy == "until_expiry"
+            and self.retention_period_days is None
+        ):
             raise ValueError(
                 "retention_period_days is required when retention_policy is until_expiry."
             )
@@ -176,3 +181,17 @@ class SourcePolicyRegistry:
             expires_at,
             metadata,
         )
+
+
+def configured_source_policies(
+    settings: Settings | None = None,
+) -> SourcePolicyRegistry:
+    """Load operator-supplied source grants; never invent verified permissions."""
+    config = settings or get_settings()
+    raw = json.loads(config.collector_source_policies_json)
+    if not isinstance(raw, list):
+        raise TypeError("COLLECTOR_SOURCE_POLICIES_JSON must be a JSON list")
+    policies = [SourceStoragePolicy.model_validate(item) for item in raw]
+    if len({item.provider for item in policies}) != len(policies):
+        raise ValueError("Source policy providers must be unique")
+    return SourcePolicyRegistry({item.provider: item for item in policies})

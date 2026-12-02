@@ -120,7 +120,10 @@ export default function AdminUsersPage() {
                   </td>
                   <td className="px-4 py-3">{u.tenant_name}</td>
                   <td className="px-4 py-3 font-mono">
-                    {u.role} • {u.status}
+                    {u.role} •{" "}
+                    <span className={`rounded-full border px-2 py-0.5 font-sans font-medium ${u.status === "active" ? "border-green-200 bg-green-50 text-green-700" : "border-red-200 bg-red-50 text-red-700"}`}>
+                      {u.status}
+                    </span>
                   </td>
                   <td className="px-4 py-3 font-mono">{u.active_plan_code ?? "unsubscribed"}</td>
                   <td className="px-4 py-3 text-right">

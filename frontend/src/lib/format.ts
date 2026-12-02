@@ -49,7 +49,7 @@ export function formatShortDate(iso: string | null | undefined): string {
 }
 
 export function formatNumeric(value: string | number | null | undefined): string {
-  if (value === null || value === undefined || value === "") return "Chưa đủ dữ liệu";
+  if (value === null || value === undefined || value === "") return "Chưa có dữ liệu";
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num)) return String(value);
   return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(num);
@@ -64,7 +64,7 @@ export function formatRangeDisplay(
     (minVal === null || minVal === undefined || minVal === "") &&
     (maxVal === null || maxVal === undefined || maxVal === "")
   ) {
-    return "Chưa đủ dữ liệu";
+    return "Chưa có dữ liệu";
   }
   const low = formatNumeric(minVal);
   const high = formatNumeric(maxVal);
@@ -76,7 +76,7 @@ export function formatRangeDisplay(
 
 export function formatAnalyticsMetric(metric: AnalyticsMetric | null | undefined): string {
   if (!metric || metric.status !== "AVAILABLE" || metric.value === null) {
-    return "Chưa đủ dữ liệu";
+    return "Chưa có dữ liệu";
   }
   const currency = metric.currency ? ` ${metric.currency}` : "";
   if (metric.lower_bound !== null && metric.upper_bound !== null && metric.lower_bound !== metric.upper_bound) {

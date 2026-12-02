@@ -12,6 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import AuthenticationError, NotFoundError
 from backend.app.db.session import session_transaction
+from backend.app.providers.gateway import GatewayClient
 from backend.app.repositories.campaign import PostgresCampaignDraftStore
 from backend.app.repositories.history_favorites import (
     FavoriteAdHydrationRepository,
@@ -37,7 +38,11 @@ from backend.app.services.auth import (
     UserManagementService,
 )
 from backend.app.services.campaign import CampaignBuilderService, CampaignDraftService
-from backend.app.services.collector.policy import SourcePolicyRegistry
+from backend.app.services.collector.policy import (
+    SourcePolicyRegistry,
+    configured_source_policies,
+)
+from backend.app.services.collector.service import CollectorService
 from backend.app.services.discovery import (
     AdsLibraryService,
     AdsLibraryStatisticsService,
@@ -51,8 +56,11 @@ from backend.app.services.matching import ProductMatchingService
 from backend.app.services.media.downloads import AdMediaDownloadService
 from backend.app.services.media.recognition import VideoProductRecognitionService
 from backend.app.services.media.sources import VideoSearchPipelineService
+from backend.app.services.search.customer import CustomerSearchService
 from backend.app.services.search.local import LocalSearchService, row_to_local_search_ad
 from backend.app.services.search.local_schemas import LocalSearchAd, LocalSearchQuery
+from backend.app.services.search.orchestration import LocalFirstSearchOrchestrator
+from backend.app.services.search.service import SearchService
 from backend.app.services.subscriptions import PaymentService, SubscriptionService
 from backend.app.services.vision import ProductRecognitionService
 
@@ -82,7 +90,7 @@ def get_app_settings() -> Settings:
 
 
 def get_source_policy_registry() -> SourcePolicyRegistry:
-    return SourcePolicyRegistry()
+    return configured_source_policies()
 
 
 def get_benchmark_registry() -> BenchmarkRegistry:
@@ -168,6 +176,25 @@ def get_growth_history_service(
         settings=settings,
         policy_registry=policies,
         session_factory=session_transaction,
+    )
+
+
+def get_customer_search_service(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
+    subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
+) -> CustomerSearchService:
+    search = SearchService(GatewayClient(settings))
+    return CustomerSearchService(
+        LocalFirstSearchOrchestrator(
+            settings=settings,
+            local_service=local_search,
+            search_service=search,
+            collector_service=CollectorService(settings=settings, policy_registry=policies),
+        ),
+        subscriptions,
+        PostgresRateLimiter(session_factory=session_transaction),
     )
 
 

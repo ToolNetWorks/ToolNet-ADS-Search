@@ -16,6 +16,7 @@ from backend.app.api.v1.deps import (
     get_app_settings,
     get_benchmark_registry,
     get_current_actor,
+    get_customer_search_service,
     get_library_service,
     get_local_search_service,
     get_product_matching_service,
@@ -64,6 +65,7 @@ from backend.app.services.media.sources import (
     VideoSearchPipelineResult,
     VideoSearchPipelineService,
 )
+from backend.app.services.search.customer import CustomerSearchService
 from backend.app.services.search.local import LocalSearchService
 from backend.app.services.search.local_schemas import (
     LocalFirstSearchResponse,
@@ -218,6 +220,19 @@ async def execute_local_search(
         ai_requests_made=0,
     )
     return await local_search.search(query, execution_mode="local_only")
+
+
+@search_router.post("/ads", response_model=LocalFirstSearchResponse)
+async def execute_customer_search(
+    query: LocalSearchQuery,
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    entitlements: Annotated[ActorEntitlementBundle, Depends(get_actor_entitlements)],
+    service: Annotated[CustomerSearchService, Depends(get_customer_search_service)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> LocalFirstSearchResponse:
+    """Submit local-first search; Gateway supplementation and ingestion are quota gated."""
+    _enforce_advanced_filter_entitlement(query, entitlements)
+    return await service.search(actor, query, idempotency_key=idempotency_key or uuid4().hex)
 
 
 @search_router.post("/image", response_model=ImageSearchResponse)

@@ -7,10 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, status
 
 from backend.app.api.v1.deps import (
+    get_app_settings,
     get_current_actor,
     get_payment_service,
     get_subscription_service,
 )
+from backend.app.core.config import Settings
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.services.subscriptions import (
     CheckoutIntentRequest,
@@ -26,6 +28,16 @@ from backend.app.services.subscriptions import (
 
 subscriptions_router = APIRouter(prefix="/subscriptions", tags=["subscriptions"])
 webhooks_router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+
+@subscriptions_router.get("/payment-status")
+async def get_payment_status(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> dict[str, bool | str]:
+    return {
+        "enabled": settings.payment_enabled,
+        "status": "ENABLED" if settings.payment_enabled else "DEFERRED",
+    }
 
 
 @subscriptions_router.get("/plans", response_model=tuple[SubscriptionPlanSummary, ...])

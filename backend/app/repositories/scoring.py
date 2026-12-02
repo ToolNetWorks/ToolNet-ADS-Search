@@ -92,7 +92,9 @@ class ScoringCandidateRow:
     ad_verified_active_dates: tuple[date, ...] = ()
     ad_latest_confirmed_at: datetime | None = None
     ad_earliest_verified_observed_at: datetime | None = None
-    context_scope_kind: Literal["fanpage", "verified_domain", "advertisement"] = "advertisement"
+    context_scope_kind: Literal["fanpage", "verified_domain", "advertisement"] = (
+        "advertisement"
+    )
     context_scope_key: str = ""
     context_baseline_observed_dates: tuple[date, ...] = ()
     context_current_observed_dates: tuple[date, ...] = ()
@@ -220,6 +222,44 @@ class ScoringRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
+    async def list_due_tracking_ids(
+        self,
+        *,
+        permitted_providers: frozenset[str],
+        provider_allowed_countries: Mapping[str, frozenset[str] | None],
+        evaluated_at: datetime,
+        limit: int,
+    ) -> list[UUID]:
+        """Select a bounded batch whose real observations outdate their stored score."""
+        if not permitted_providers:
+            return []
+        authorization = advertisement_source_policy_predicate(
+            permitted_providers=permitted_providers,
+            provider_allowed_countries=provider_allowed_countries,
+            evaluated_at=evaluated_at,
+        )
+        fresh_score = exists(
+            select(AdvertisementScore.id).where(
+                AdvertisementScore.advertisement_id == Advertisement.id,
+                AdvertisementScore.algorithm_version == SCORING_ALGORITHM_VERSION,
+                AdvertisementScore.config_version == SCORING_CONFIG_VERSION,
+                AdvertisementScore.is_valid.is_(True),
+                AdvertisementScore.calculated_at >= Advertisement.last_seen_at,
+                AdvertisementScore.calculated_at >= evaluated_at - timedelta(hours=24),
+                or_(
+                    AdvertisementScore.score_expires_at.is_(None),
+                    AdvertisementScore.score_expires_at > evaluated_at,
+                ),
+            )
+        )
+        rows = await self.session.scalars(
+            select(Advertisement.id)
+            .where(authorization, ~fresh_score)
+            .order_by(Advertisement.last_seen_at, Advertisement.id)
+            .limit(limit)
+        )
+        return list(rows)
+
     async def resolve_authorized_ad_id(
         self,
         *,
@@ -343,10 +383,14 @@ class ScoringRepository:
             await self.session.scalars(
                 select(Advertisement.id)
                 .select_from(CreativeGroupMember)
-                .join(Advertisement, Advertisement.id == CreativeGroupMember.advertisement_id)
+                .join(
+                    Advertisement,
+                    Advertisement.id == CreativeGroupMember.advertisement_id,
+                )
                 .where(
                     CreativeGroupMember.group_id == group_id,
-                    CreativeGroupMember.algorithm_version == DUPLICATE_ALGORITHM_VERSION,
+                    CreativeGroupMember.algorithm_version
+                    == DUPLICATE_ALGORITHM_VERSION,
                     policy_pred,
                 )
                 .order_by(Advertisement.last_seen_at.desc(), Advertisement.id.desc())
@@ -563,9 +607,7 @@ class ScoringRepository:
                     latest_by_curr_day[s.snapshot_date] = s
             ad_curr_active_dates = tuple(
                 sorted(
-                    d
-                    for d, row in latest_by_curr_day.items()
-                    if row.status == "active"
+                    d for d, row in latest_by_curr_day.items() if row.status == "active"
                 )
             )
             latest_by_all_day: dict[date, Any] = {}
@@ -583,7 +625,9 @@ class ScoringRepository:
             latest_snap_creative_count = t.creative_row_count
             platform_ok = all(s.platform == t.platform for s in snaps)
             if snaps:
-                ad_latest_confirmed = max(_ensure_utc(s.last_confirmed_at) for s in snaps)
+                ad_latest_confirmed = max(
+                    _ensure_utc(s.last_confirmed_at) for s in snaps
+                )
                 ad_earliest_observed = min(_ensure_utc(s.observed_at) for s in snaps)
                 latest_row = max(
                     snaps,
@@ -707,15 +751,15 @@ class ScoringRepository:
                 "baseline_snapshot_ids": [str(s.id) for s in baseline_snaps[-5:]],
                 "creative_group_snapshot_ids": cluster_snap_refs[:5],
                 "current_creative_group_id": (
-                    str(t.current_group_id)
-                    if t.current_group_id
-                    else None
+                    str(t.current_group_id) if t.current_group_id else None
                 ),
                 "context_scope_kind": scope_kind,
                 "context_scope_key": scope_key,
             }
 
-            context_latest_confirmed = curr_win.latest_confirmed_at or base_win.latest_confirmed_at
+            context_latest_confirmed = (
+                curr_win.latest_confirmed_at or base_win.latest_confirmed_at
+            )
             effective_min_expiry = min(all_expiries) if all_expiries else None
 
             candidates.append(
@@ -902,7 +946,10 @@ class ScoringRepository:
         row = (
             await self.session.scalars(
                 select(AdvertisementScore)
-                .join(Advertisement, Advertisement.id == AdvertisementScore.advertisement_id)
+                .join(
+                    Advertisement,
+                    Advertisement.id == AdvertisementScore.advertisement_id,
+                )
                 .where(
                     AdvertisementScore.advertisement_id == advertisement_id,
                     AdvertisementScore.algorithm_version == algorithm_version,
@@ -972,7 +1019,9 @@ class ScoringRepository:
             ),
         ]
         if affected_ad_ids:
-            triggers.append(AdvertisementScore.advertisement_id.in_(sorted(set(affected_ad_ids))))
+            triggers.append(
+                AdvertisementScore.advertisement_id.in_(sorted(set(affected_ad_ids)))
+            )
         for provider in sorted(revoked_providers):
             triggers.append(
                 AdvertisementScore.evaluated_providers.op("@>")(
@@ -1112,7 +1161,9 @@ class ScoringRepository:
                 AdTrackingSnapshot.last_confirmed_at.label("last_confirmed_at"),
             )
             .select_from(AdTrackingSnapshot)
-            .join(Advertisement, Advertisement.id == AdTrackingSnapshot.advertisement_id)
+            .join(
+                Advertisement, Advertisement.id == AdTrackingSnapshot.advertisement_id
+            )
             .where(*common_where)
             .ext(
                 distinct_on(
@@ -1141,7 +1192,9 @@ class ScoringRepository:
                     per_ad_win.c.platform,
                     per_ad_win.c.page_id,
                     func.count().label("observed_ads"),
-                    func.count().filter(per_ad_win.c.status == "active").label("active_ads"),
+                    func.count()
+                    .filter(per_ad_win.c.status == "active")
+                    .label("active_ads"),
                     func.count()
                     .filter(
                         and_(
@@ -1155,7 +1208,9 @@ class ScoringRepository:
                     func.count()
                     .filter(per_ad_win.c.start_date.is_not(None))
                     .label("ads_with_start_date_count"),
-                    func.max(per_ad_win.c.last_confirmed_at).label("latest_confirmed_at"),
+                    func.max(per_ad_win.c.last_confirmed_at).label(
+                        "latest_confirmed_at"
+                    ),
                 ).group_by(
                     per_ad_win.c.win,
                     per_ad_win.c.platform,
@@ -1176,7 +1231,10 @@ class ScoringRepository:
                     AdTrackingSnapshot.observed_scope,
                 )
                 .select_from(AdTrackingSnapshot)
-                .join(Advertisement, Advertisement.id == AdTrackingSnapshot.advertisement_id)
+                .join(
+                    Advertisement,
+                    Advertisement.id == AdTrackingSnapshot.advertisement_id,
+                )
                 .where(*common_where)
                 .distinct()
             )
@@ -1192,7 +1250,9 @@ class ScoringRepository:
                 select(
                     Advertisement.platform,
                     Advertisement.page_id,
-                    func.min(AdvertisementSource.retention_expires_at).label("min_expiry"),
+                    func.min(AdvertisementSource.retention_expires_at).label(
+                        "min_expiry"
+                    ),
                 )
                 .select_from(Advertisement)
                 .join(
@@ -1294,7 +1354,9 @@ class ScoringRepository:
                 AdTrackingSnapshot.last_confirmed_at.label("last_confirmed_at"),
             )
             .select_from(AdTrackingSnapshot)
-            .join(Advertisement, Advertisement.id == AdTrackingSnapshot.advertisement_id)
+            .join(
+                Advertisement, Advertisement.id == AdTrackingSnapshot.advertisement_id
+            )
             .join(
                 ad_snapshot_domains,
                 ad_snapshot_domains.c.snapshot_id == AdTrackingSnapshot.id,
@@ -1325,7 +1387,9 @@ class ScoringRepository:
                     per_ad_win.c.win,
                     per_ad_win.c.reg_dom,
                     func.count().label("observed_ads"),
-                    func.count().filter(per_ad_win.c.status == "active").label("active_ads"),
+                    func.count()
+                    .filter(per_ad_win.c.status == "active")
+                    .label("active_ads"),
                     func.count()
                     .filter(
                         and_(
@@ -1339,7 +1403,9 @@ class ScoringRepository:
                     func.count()
                     .filter(per_ad_win.c.start_date.is_not(None))
                     .label("ads_with_start_date_count"),
-                    func.max(per_ad_win.c.last_confirmed_at).label("latest_confirmed_at"),
+                    func.max(per_ad_win.c.last_confirmed_at).label(
+                        "latest_confirmed_at"
+                    ),
                 ).group_by(per_ad_win.c.win, per_ad_win.c.reg_dom)
             )
         ).all()
@@ -1354,7 +1420,10 @@ class ScoringRepository:
                     AdTrackingSnapshot.observed_scope,
                 )
                 .select_from(AdTrackingSnapshot)
-                .join(Advertisement, Advertisement.id == AdTrackingSnapshot.advertisement_id)
+                .join(
+                    Advertisement,
+                    Advertisement.id == AdTrackingSnapshot.advertisement_id,
+                )
                 .join(
                     ad_snapshot_domains,
                     ad_snapshot_domains.c.snapshot_id == AdTrackingSnapshot.id,
@@ -1444,7 +1513,9 @@ class ScoringRepository:
                         CreativeGroupSnapshotRecord.id.label("snapshot_id"),
                         CreativeGroupSnapshotRecord.snapshot_date,
                         CreativeGroupSnapshotRecord.observed_at,
-                        CreativeGroupSnapshotMember.advertisement_id.label("member_ad_id"),
+                        CreativeGroupSnapshotMember.advertisement_id.label(
+                            "member_ad_id"
+                        ),
                         CreativeGroupSnapshotMember.ad_status,
                         AdvertisementSource.provider.label("member_provider"),
                         AdvertisementSource.retention_expires_at.label("member_expiry"),
@@ -1458,7 +1529,8 @@ class ScoringRepository:
                     )
                     .join(
                         Advertisement,
-                        Advertisement.id == CreativeGroupSnapshotMember.advertisement_id,
+                        Advertisement.id
+                        == CreativeGroupSnapshotMember.advertisement_id,
                     )
                     .join(
                         AdvertisementSource,
@@ -1522,14 +1594,18 @@ class ScoringRepository:
                         member_seen_baseline.label("seen_in_baseline"),
                     )
                     .select_from(CreativeGroupMember)
-                    .join(Advertisement, Advertisement.id == CreativeGroupMember.advertisement_id)
+                    .join(
+                        Advertisement,
+                        Advertisement.id == CreativeGroupMember.advertisement_id,
+                    )
                     .join(
                         AdvertisementSource,
                         AdvertisementSource.advertisement_id == Advertisement.id,
                     )
                     .where(
                         CreativeGroupMember.group_id.in_(current_group_ids),
-                        CreativeGroupMember.algorithm_version == DUPLICATE_ALGORITHM_VERSION,
+                        CreativeGroupMember.algorithm_version
+                        == DUPLICATE_ALGORITHM_VERSION,
                         advertisement_source_policy_predicate(
                             permitted_providers=permitted_providers,
                             evaluated_at=cutoff_utc,
@@ -1541,7 +1617,9 @@ class ScoringRepository:
             for cg_row in cg_rows:
                 curr_members_by_group[cg_row.group_id].add(cg_row.advertisement_id)
                 if cg_row.seen_in_baseline:
-                    curr_base_seen_by_group[cg_row.group_id].add(cg_row.advertisement_id)
+                    curr_base_seen_by_group[cg_row.group_id].add(
+                        cg_row.advertisement_id
+                    )
                 if cg_row.status == "active":
                     curr_active_by_group[cg_row.group_id].add(cg_row.advertisement_id)
                 curr_provs_by_group[cg_row.group_id].add(cg_row.provider)
@@ -1649,7 +1727,9 @@ def _summarize_single_ad_windows(
     current_end: date,
     min_expiry: datetime | None,
 ) -> tuple[_ScopedWindowSummary, _ScopedWindowSummary]:
-    def _one(snaps: Sequence[Any], start: date, end: date, is_curr: bool) -> _ScopedWindowSummary:
+    def _one(
+        snaps: Sequence[Any], start: date, end: date, is_curr: bool
+    ) -> _ScopedWindowSummary:
         if not snaps:
             return _empty_scoped_summary()
         latest = max(
@@ -1662,7 +1742,11 @@ def _summarize_single_ad_windows(
         )
         launched = (
             1
-            if (is_curr and target.start_date is not None and start <= target.start_date <= end)
+            if (
+                is_curr
+                and target.start_date is not None
+                and start <= target.start_date <= end
+            )
             else 0
         )
         return _ScopedWindowSummary(

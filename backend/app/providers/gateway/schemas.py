@@ -10,10 +10,10 @@ from pydantic import (
 )
 
 from backend.app.schemas.ads import (
+    VALID_PUBLISHER_PLATFORMS,
     AdMedia,
     MetricRange,
     NormalizedAd,
-    VALID_PUBLISHER_PLATFORMS,
 )
 from backend.app.schemas.search import Cursor
 

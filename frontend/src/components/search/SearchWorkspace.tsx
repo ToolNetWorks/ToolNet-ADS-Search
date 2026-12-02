@@ -153,7 +153,7 @@ export function SearchWorkspace() {
         const filters = buildFiltersPayload();
 
         if (useSearchEndpoint && submittedKeyword) {
-          const res = await customerApi.searchLocal({
+          const res = await customerApi.searchAds({
             keyword: submittedKeyword,
             mode: exactMatch ? "exact" : "keyword",
             exact_match: exactMatch,

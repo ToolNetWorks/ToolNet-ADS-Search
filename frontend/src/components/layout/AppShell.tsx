@@ -39,6 +39,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const searchUsage = usage?.operations.find((op) => op.operation_kind === "search");
   const planName = subscription?.plan.display_name ?? (authenticated ? "Chưa kích hoạt gói" : "Chưa đăng nhập");
+  const usageRatio = searchUsage?.daily_limit
+    ? searchUsage.used_today / searchUsage.daily_limit
+    : 0;
+  const quotaColor = usageRatio >= 0.9 ? "#DC2626" : usageRatio >= 0.7 ? "#F59E0B" : "#16A34A";
 
   const navBody = (
     <div className="flex h-full flex-col justify-between">
@@ -101,9 +105,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {searchUsage.daily_limit !== null && searchUsage.daily_limit > 0 && (
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
                   <div
-                    className="h-full bg-zinc-950"
+                    className="h-full transition-[width]"
                     style={{
                       width: `${Math.min(100, Math.round((searchUsage.used_today / searchUsage.daily_limit) * 100))}%`,
+                      backgroundColor: quotaColor,
                     }}
                   />
                 </div>

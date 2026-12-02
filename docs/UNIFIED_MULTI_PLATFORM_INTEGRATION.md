@@ -5,7 +5,8 @@
 This document describes the integration of the Unified Multi-Platform ADS Gateway contract between ToolNet ADS API and ToolNet ADS Search. The contract standardizes six Meta platforms across all providers with proper `publisher_platforms` (ad distribution platforms) and `messaging_destinations` (click-to-message destinations) support.
 
 **ADS API Commit:** `19e3d5b` (feat: Unified Multi-Platform ADS Gateway)
-**ADS Search Integration:** Completed with all offline tests passing (946 passed, 81 skipped)
+**ADS Search Base Integration:** `6679eeb24d43c8aff21657aae737c2da49de7d28` (offline integration committed)
+**Final Preflight:** schema and client changes verified offline; PG17 integration acceptance pending because this host has no isolated PostgreSQL test URL.
 
 ---
 
@@ -71,7 +72,7 @@ messaging_destinations: list[str] = Field(default_factory=list)  # CTA destinati
 | **Meta Official** | ✅ Verified Graph API filter | `publisher_platforms`, `messaging_destination` | Always returns both fields |
 | **SerpApi** | ✅ Existing multi-platform support | `publisher_platforms`, `messaging_destination` | Accepts list[str] |
 | **ToolzerHub** | ❌ Rejects with `FILTER_NOT_SUPPORTED` | `publisher_platform`, `messaging_destination` | Documents limitation |
-| **RapidAPI** | ⚠️ Only if endpoint config maps it | Depends on upstream | Validates against `parameter_map` |
+| **RapidAPI** | ❌ Default fail-closed; enable only via explicit endpoint capability mapping | Depends on upstream | Do not assume a mapping or send a filter without one |
 
 ---
 
@@ -85,17 +86,21 @@ platforms: list[str] = Field(default_factory=list)
 message_destination_app: MessageDestinationApp | None = None
 ```
 
-**After:**
+**Canonical contract:**
 ```python
-# Renamed to match ADS API contract
+# Canonical API and database-facing field. Legacy `platforms` input remains accepted.
 publisher_platforms: list[str] = Field(default_factory=list)
 
 # New multi-value field
-messaging_destinations: list[MessageDestinationApp] = Field(default_factory=list)
+messaging_destinations: list[str] = Field(default_factory=list)
 
 # Legacy single-value field (deprecated, kept for backward compatibility)
 message_destination_app: MessageDestinationApp | None = None
 ```
+
+`NormalizedAd` uses `AliasChoices("publisher_platforms", "platforms")` for input validation, prefers the canonical key when both are supplied, normalizes/deduplicates platform names, and serializes only `publisher_platforms`. Its deprecated `.platforms` property supports existing Python callers. `messaging_destinations` is separate from placement and is never inferred from it or from `landing_url`.
+
+The capability table is an offline contract, not live provider verification. The Ads Search capability map permits the documented Meta Official and SerpApi filters, rejects ToolzerHub, and keeps RapidAPI unsupported unless an explicit mapping is supplied. Verify provider/operation capability before production traffic.
 
 ### 2. Gateway Schemas (`backend/app/providers/gateway/schemas.py`)
 
@@ -256,9 +261,9 @@ source_metadata JSONB  -- Contains:
   - Audience Network: `#1877F2` (Meta blue)
 
 ### ADS Card Display
-- Shows platform icons in badge row
+- Shows color-coded platform icons in badge row
 - Tooltip shows full platform names
-- Messaging destination shown separately (e.g., "Click-to-WhatsApp")
+- `messaging_destinations` shown separately from `publisher_platforms` (e.g. "CTA → WhatsApp"); legacy single `message_destination_app` remains readable
 
 ### Search Behavior
 - No requirement to select platform before searching
@@ -298,10 +303,13 @@ SearchRequest(keyword="test", publisher_platforms=["invalid"])  # ValueError
 FilterValidator().validate(query_with_platforms, "search")  # UnsupportedFilterError
 ```
 
-### Test Coverage
-- **946 tests passed**, 81 skipped
-- No live API calls, no credit consumption
-- All existing tests updated for new schema fields
+### Verification (2026-12-02 preflight)
+- Targeted offline backend suite: **55 passed** (multi-platform schema/search/Gateway, auth/API, subscriptions/SePay, security and startup).
+- Full host pytest: **953 passed, 81 skipped** (`55.67s`, one existing Starlette/httpx deprecation warning). `TASK_06_1_TEST_DATABASE_URL` was absent, so all PG integration cases, including the end-to-end six-platform/no-double-count case, were skipped. This is not PG17 acceptance.
+- Ruff: pass on `backend tests migrations scripts`; scoped Mypy: pass on 17 changed source files.
+- Frontend and Admin each: TypeScript, ESLint, Vitest (2/2), Next build (12/11 routes) pass.
+- Offline startup/DAG/secret scan: 79 OpenAPI paths, 255 modules, 0 cycles/boundary violations, 454 tracked files and 0 findings. No live API/AI requests or credits used.
+- GitHub Actions run `46919743816` on base SHA `6679eeb24d43c8aff21657aae737c2da49de7d28`: frontend/admin jobs passed; backend stopped at two Ruff I001 errors, now fixed locally. Backend Mypy, DAG, Alembic and pytest steps did not run in that workflow. No CI run exists for the uncommitted fix.
 
 ---
 
@@ -309,8 +317,8 @@ FilterValidator().validate(query_with_platforms, "search")  # UnsupportedFilterE
 
 ### Backward Compatibility
 1. **String input** still accepted for `publisher_platforms` (comma-separated)
-2. **Legacy `platforms` field** in old data mapped to `publisher_platforms` in normalizer
-3. **`message_destination_app`** still populated from first item of `messaging_destinations` if present
+2. **Legacy `platforms` input** is accepted by `NormalizedAd`; API serialization remains `publisher_platforms` only
+3. Legacy `message_destination_app` remains separate; it is not inferred from placement or URLs
 4. **No database migration required** — existing `publisher_platforms` JSONB column unchanged
 
 ### Data Flow
@@ -345,8 +353,10 @@ Database (Advertisement.publisher_platforms, Observation.source_metadata)
 - [x] FilterValidator enforces provider capabilities
 - [x] Collector stores messaging_destinations in metadata
 - [x] Database models allow messaging_destinations
-- [x] All 946 tests pass
-- [x] No live API calls in tests
+- [x] Targeted offline tests pass; full host pytest reports 953 passed / 81 skipped
+- [ ] PG17 six-platform end-to-end and full regression acceptance (skipped: no isolated local PG URL)
+- [x] No live API calls or credit consumption in this preflight
+- [ ] CI green on the fixed source (base run stopped on Ruff before backend tests)
 - [x] Documentation updated (MASTER_PLAN, ARCHITECTURE, this file)
 
 ---

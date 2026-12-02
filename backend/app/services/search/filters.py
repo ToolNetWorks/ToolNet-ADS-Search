@@ -94,7 +94,6 @@ RAPIDAPI_CAPABILITIES = ProviderCapabilities(
             "media_type",
             "page_size",
             "cursor",
-            "publisher_platforms",  # Only if endpoint config maps it
         }
     ),
     max_page_size=100,

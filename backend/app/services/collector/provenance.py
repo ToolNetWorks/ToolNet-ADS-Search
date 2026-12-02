@@ -7,7 +7,10 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from backend.app.providers.gateway.schemas import CacheState
-from backend.app.schemas.ads import MESSAGE_DESTINATION_APPS
+from backend.app.schemas.ads import (
+    MESSAGE_DESTINATION_APPS,
+    VALID_MESSAGING_DESTINATIONS,
+)
 from backend.app.schemas.search import SearchQuery
 from backend.app.services.search.pagination import query_fingerprint
 
@@ -137,8 +140,6 @@ def build_observation_fingerprint(
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
-
-from backend.app.schemas.ads import VALID_MESSAGING_DESTINATIONS
 
 def build_observation_metadata(
     *,
