@@ -4,6 +4,7 @@ from backend.app.repositories.ad_search import AdSearchRepository
 from backend.app.repositories.advertisements import AdvertisementRepository
 from backend.app.repositories.base import BaseRepository
 from backend.app.repositories.creatives import CreativeRepository
+from backend.app.repositories.discovery import DiscoveryRepository
 from backend.app.repositories.domains import DomainRepository
 from backend.app.repositories.fanpages import FanpageRepository
 from backend.app.repositories.ingestion import (
@@ -11,6 +12,7 @@ from backend.app.repositories.ingestion import (
     IngestionBatchRepository,
 )
 from backend.app.repositories.observations import AdvertisementObservationRepository
+from backend.app.repositories.retention import RetentionRepository
 from backend.app.repositories.sources import AdvertisementSourceRepository
 
 __all__ = [
@@ -21,7 +23,9 @@ __all__ = [
     "BaseRepository",
     "CollectorJobRepository",
     "CreativeRepository",
+    "DiscoveryRepository",
     "DomainRepository",
     "FanpageRepository",
     "IngestionBatchRepository",
+    "RetentionRepository",
 ]

@@ -1,13 +1,13 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith; TASK 06.1, TASK 06.A, TASK 06.2 (offline), and TASK 06.3 (offline; Neon migration `dc37bcce0f99` pending) are complete within their documented scope. TASK 06.4 is next. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+Status: modular monolith; TASK 06.1, TASK 06.A, TASK 06.2 (offline), TASK 06.3 (offline; Neon migration `dc37bcce0f99` pending), and TASK 06.4 (offline; Neon migration `baf8c366387c` pending) are complete within their documented scope. TASK 06 overall remains IN PROGRESS pending Neon schema sync and live verified source policies; TASK 07 is next after TASK 06 completion. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
 ## Overall architecture
 
 The backend is one Python modular monolith, not a set of services. Domain packages have explicit responsibilities, use injected collaborators, and are composed by `backend/app/main.py`. External ADS traffic goes through the ToolNet ADS API Gateway. The frontend and admin system are separate future clients; they do not own backend business rules or database access.
 
-Current implementation is primarily offline-capable domain services and persistence foundations. There are no customer API routes, authentication flows, collector workers, subscription/payment workflows, or deployment manifests yet. The ASGI app factory starts without connecting to PostgreSQL, AI, or an external API; its OpenAPI document currently has no product routes.
+Current implementation is primarily offline-capable domain services, repositories, and bounded worker runners. There are no customer API routes, authentication flows, background scheduler/daemon loops, subscription/payment workflows, or deployment manifests yet. The ASGI app factory starts without connecting to PostgreSQL, AI, or an external API and without launching any workers; its OpenAPI document currently has no product routes.
 
 ## Current committed directory tree
 
@@ -42,16 +42,26 @@ Current implementation is primarily offline-capable domain services and persiste
 │   │   │   ├── advertisements.py
 │   │   │   ├── base.py
 │   │   │   ├── creatives.py
+│   │   │   ├── discovery.py            # authorized library aggregate statistics
 │   │   │   ├── domains.py
 │   │   │   ├── fanpages.py
-│   │   │   ├── ingestion.py
+│   │   │   ├── ingestion.py            # atomic claim, lease, batch & stale detection
 │   │   │   ├── observations.py
+│   │   │   ├── retention.py            # batched expiry, revocation & quarantine
+│   │   │   ├── source_policy.py        # shared provenance policy SQL predicates
 │   │   │   └── sources.py
 │   │   ├── schemas/
 │   │   │   ├── ads.py                  # provider-neutral normalized ADS
 │   │   │   └── search.py               # shared submitted SearchQuery contract
 │   │   ├── services/
-│   │   │   ├── collector/              # demand-driven ingestion, policy, provenance
+│   │   │   ├── collector/              # ingestion, policy, provenance, sync, lifecycle, retention
+│   │   │   │   ├── lifecycle.py        # atomic queued claim, lease & crash recovery
+│   │   │   │   ├── retention.py        # batched dry-run/cleanup & fail-closed quarantine
+│   │   │   │   └── synchronization.py  # bounded keyword/fanpage/cursor/refresh sync
+│   │   │   ├── discovery/              # default local ADS Library & repository stats
+│   │   │   │   ├── library.py          # local-only tab browsing (all/new_5d/active/stopped)
+│   │   │   │   ├── schemas.py          # library & statistics contracts
+│   │   │   │   └── statistics.py       # on-demand authorized repository metrics
 │   │   │   ├── matching/
 │   │   │   ├── media/                  # processing and authorized URL adapters
 │   │   │   ├── search/                 # Gateway SearchService + local-first search
@@ -67,6 +77,10 @@ Current implementation is primarily offline-capable domain services and persiste
 │   │   │   │   ├── service.py
 │   │   │   │   └── strategy.py         # LOCAL_ONLY / AUTO / REFRESH gates
 │   │   │   └── vision/                 # use cases, prompts and validation
+│   │   ├── workers/                    # bounded async runners (Services-only, no daemons)
+│   │   │   ├── base.py                 # shared semaphore, timeout & graceful shutdown
+│   │   │   ├── collector.py            # CollectorSyncWorker
+│   │   │   └── maintenance.py          # MaintenanceWorker (stale leases + retention)
 │   │   ├── utils/
 │   │   │   ├── text_normalization.py   # shared Vietnamese/Unicode normalization
 │   │   │   └── url_safety.py           # shared public-link sanitization
@@ -83,6 +97,7 @@ Current implementation is primarily offline-capable domain services and persiste
     │   ├── test_database_foundation_postgres.py
     │   ├── test_local_search_postgres.py
     │   ├── test_matching_integration.py
+    │   ├── test_task06_4_postgres.py
     │   └── test_video_source_integration.py
     └── unit/                            # domain/provider/config/startup tests
 ```
@@ -110,8 +125,8 @@ backend/app/
 │   ├── vision/                         # existing
 │   ├── media/                          # existing
 │   ├── matching/                       # existing
-│   ├── collector/                      # existing (TASK 06.2)
-│   ├── discovery/                      # planned
+│   ├── collector/                      # existing (TASK 06.2 & TASK 06.4)
+│   ├── discovery/                      # existing (TASK 06.4)
 │   ├── tracking/                       # planned
 │   ├── analytics/
 │   │   ├── duplicate/                  # planned
@@ -124,7 +139,7 @@ backend/app/
 │   ├── users/                          # planned
 │   ├── subscriptions/                  # planned
 │   └── payments/                      # planned
-├── workers/                            # planned job entrypoints
+├── workers/                            # existing bounded runners (TASK 06.4; no daemons)
 ├── middleware/                         # planned HTTP concerns
 └── utils/                              # existing; only genuinely shared helpers
 
@@ -150,7 +165,7 @@ The planned domain names follow the roadmap. Do not create speculative services,
 | `schemas/` | Stable contracts genuinely shared across domains (`SearchQuery`, normalized ADS). Provider wire schemas stay with the provider. |
 | `providers/` | External protocol, credentials, transport, wire serialization and provider error translation. No customer policy, ranking, entitlement or orchestration. |
 | `services/<domain>/` | Domain use cases, validation and business rules. No SQLAlchemy session construction or raw external HTTP calls. Inject repositories/provider ports where needed. |
-| `workers/` | Future queue/scheduler entrypoints only; parse job input, invoke services, report outcome. No duplicated business rules. |
+| `workers/` | Bounded queue/maintenance runners (`CollectorSyncWorker`, `MaintenanceWorker`); validate input, invoke services only, enforce concurrency/timeout/shutdown. No SQL, HTTP clients, or business rules. |
 | `middleware/` | Future cross-cutting HTTP request processing only; not domain policy. |
 | `utils/` | Small deterministic helpers shared by multiple domains; do not use as a catch-all. |
 | `tests/unit/` | Focused tests of one module/use case with dependencies mocked or injected. |
@@ -192,7 +207,7 @@ Services depend on an injected provider adapter or a stable provider-neutral con
 
 ## Background worker architecture
 
-There are currently no committed worker entrypoints. When TASK 06.2 or a later task requires one, add only the real runner under `backend/app/workers/`. Validate a bounded job payload, claim/record idempotency in the database, invoke the same service used by API flows, use configured concurrency/timeouts, and persist outcome/counts. Keep provider quotas and customer entitlements separate. A worker must not duplicate service rules or trigger unrequested page scans. Do not add Celery/Redis/another queue until a real workload justifies it.
+`backend/app/workers/` provides explicit, bounded async worker entrypoints (`CollectorSyncWorker` and `MaintenanceWorker`) built on `BoundedAsyncWorker`. They never auto-start on module import or during `create_app()`, contain no infinite polling loops or cron daemons, hold no SQL or customer business rules, validate Pydantic job inputs, enforce concurrency (`asyncio.Semaphore`), deadlines/timeouts, and graceful shutdown (`request_shutdown()` / `shutdown()`), and delegate exclusively to `services/`. Do not add Celery, Redis, or RabbitMQ until real production workload justifies them.
 
 ## Configuration strategy
 

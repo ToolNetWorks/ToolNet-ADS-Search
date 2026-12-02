@@ -4,7 +4,14 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from backend.app.db.base import Base, UTCDateTime, UUIDPrimaryKey
@@ -36,6 +43,11 @@ class AdvertisementSource(UUIDPrimaryKey, Base):
         ),
         Index("ix_advertisement_sources_provider", "provider"),
         Index("ix_advertisement_sources_ingestion_batch_id", "ingestion_batch_id"),
+        Index(
+            "ix_advertisement_sources_retention_expires_at",
+            "retention_expires_at",
+            postgresql_where=text("retention_expires_at IS NOT NULL"),
+        ),
     )
 
     advertisement_id: Mapped[UUID] = mapped_column(

@@ -1,0 +1,337 @@
+"""Batched retention inspection and cleanup queries for expired/revoked data."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import and_, delete, exists, func, or_, select, tuple_, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from backend.app.models import (
+    Advertisement,
+    AdvertisementObservation,
+    AdvertisementSource,
+    Creative,
+    Fanpage,
+)
+from backend.app.repositories.ingestion import CollectorJobRepository
+from backend.app.repositories.source_policy import (
+    INVALID_PERMISSION_STATUSES,
+    VALID_RETENTION_POLICIES,
+)
+
+
+@dataclass(frozen=True)
+class RetentionExecutionCounts:
+    ads_deleted: int = 0
+    mixed_source_ads_quarantined: int = 0
+    sources_quarantined: int = 0
+    creatives_deleted: int = 0
+    creative_urls_cleared: int = 0
+    observations_deleted: int = 0
+    fanpages_deleted: int = 0
+    jobs_deleted: int = 0
+    has_more_work: bool = False
+
+
+class RetentionRepository:
+    """Bounded batch cleanup preserving valid ads and fail-closing mixed provenance."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def execute_batch(
+        self,
+        *,
+        evaluated_at: datetime,
+        job_completed_before: datetime,
+        batch_size: int,
+        revoked_providers: frozenset[str] = frozenset(),
+        dry_run: bool = True,
+    ) -> RetentionExecutionCounts:
+        """Inspect or delete one bounded batch of expired/revoked data."""
+
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1.")
+
+        bad_source_pred = _bad_source_predicate(
+            AdvertisementSource,
+            evaluated_at=evaluated_at,
+            revoked_providers=revoked_providers,
+        )
+        valid_source_pred = ~bad_source_pred
+
+        # 1. Ads with NO remaining valid source -> bounded cascade deletion.
+        purgeable_ad_ids = list(
+            (
+                await self.session.scalars(
+                    select(Advertisement.id)
+                    .where(
+                        exists().where(
+                            AdvertisementSource.advertisement_id == Advertisement.id,
+                            bad_source_pred,
+                        ),
+                        ~exists().where(
+                            AdvertisementSource.advertisement_id == Advertisement.id,
+                            valid_source_pred,
+                        ),
+                    )
+                    .order_by(Advertisement.id.asc())
+                    .limit(batch_size + 1)
+                )
+            ).all()
+        )
+        has_more_purge = len(purgeable_ad_ids) > batch_size
+        purge_ids = purgeable_ad_ids[:batch_size]
+
+        ads_deleted = len(purge_ids)
+        if not dry_run and purge_ids:
+            deleted_ads = (
+                await self.session.execute(
+                    delete(Advertisement)
+                    .where(Advertisement.id.in_(purge_ids))
+                    .returning(Advertisement.id)
+                )
+            ).all()
+            ads_deleted = len(deleted_ads)
+
+        # 2. Mixed-source ads (>= 1 valid source AND >= 1 uncleaned bad source):
+        # Delete bad provider's creatives/observations, scrub metadata, and keep
+        # the ad fail-closed quarantined without touching valid source rows.
+        sibling = aliased(AdvertisementSource)
+        sibling_valid = and_(
+            sibling.advertisement_id == AdvertisementSource.advertisement_id,
+            ~_bad_source_predicate(
+                sibling,
+                evaluated_at=evaluated_at,
+                revoked_providers=revoked_providers,
+            ),
+        )
+        needs_quarantine_work = or_(
+            AdvertisementSource.permission_metadata.is_not(None),
+            ~func.lower(AdvertisementSource.permission_status).in_(
+                ("expired", "revoked", "denied")
+            ),
+            exists().where(
+                Creative.advertisement_id == AdvertisementSource.advertisement_id,
+                Creative.source_provider == AdvertisementSource.provider,
+            ),
+            exists().where(
+                AdvertisementObservation.advertisement_id
+                == AdvertisementSource.advertisement_id,
+                AdvertisementObservation.provider == AdvertisementSource.provider,
+            ),
+        )
+        mixed_rows_all = (
+            await self.session.execute(
+                select(
+                    AdvertisementSource.id,
+                    AdvertisementSource.advertisement_id,
+                    AdvertisementSource.provider,
+                    AdvertisementSource.permission_metadata,
+                    AdvertisementSource.permission_status,
+                )
+                .where(
+                    bad_source_pred,
+                    exists().where(sibling_valid),
+                    needs_quarantine_work,
+                )
+                .order_by(
+                    AdvertisementSource.advertisement_id.asc(),
+                    AdvertisementSource.provider.asc(),
+                )
+                .limit(batch_size + 1)
+            )
+        ).all()
+        has_more_mixed = len(mixed_rows_all) > batch_size
+        mixed_rows = mixed_rows_all[:batch_size]
+
+        mixed_ad_ids: set[UUID] = set()
+        provider_pairs: list[tuple[UUID, str]] = []
+        source_ids_to_quarantine: list[UUID] = []
+        for row in mixed_rows:
+            mixed_ad_ids.add(row.advertisement_id)
+            provider_pairs.append((row.advertisement_id, row.provider))
+            if row.permission_metadata is not None or row.permission_status.casefold() not in {
+                "expired",
+                "revoked",
+                "denied",
+            }:
+                source_ids_to_quarantine.append(row.id)
+
+        creatives_deleted = 0
+        observations_deleted = 0
+        sources_quarantined = len(source_ids_to_quarantine)
+        if provider_pairs:
+            creatives_deleted = await self._clean_mixed_creatives(
+                provider_pairs, dry_run=dry_run
+            )
+            observations_deleted = await self._clean_mixed_observations(
+                provider_pairs, dry_run=dry_run
+            )
+            if not dry_run and source_ids_to_quarantine:
+                await self.session.execute(
+                    update(AdvertisementSource)
+                    .where(AdvertisementSource.id.in_(source_ids_to_quarantine))
+                    .values(
+                        permission_metadata=None,
+                        permission_status="expired",
+                    )
+                )
+
+        # 3. Any stray non-public creative URLs.
+        creative_url_ids = list(
+            (
+                await self.session.scalars(
+                    select(Creative.id)
+                    .where(
+                        Creative.media_url.is_not(None),
+                        Creative.media_url_kind != "public",
+                    )
+                    .order_by(Creative.id.asc())
+                    .limit(batch_size + 1)
+                )
+            ).all()
+        )
+        has_more_urls = len(creative_url_ids) > batch_size
+        url_ids = creative_url_ids[:batch_size]
+        creative_urls_cleared = len(url_ids)
+        if not dry_run and url_ids:
+            await self.session.execute(
+                update(Creative).where(Creative.id.in_(url_ids)).values(media_url=None)
+            )
+
+        # 4. Orphaned fanpages no longer referenced by any advertisement.
+        orphan_page_ids = list(
+            (
+                await self.session.scalars(
+                    select(Fanpage.id)
+                    .where(
+                        ~exists().where(
+                            Advertisement.platform == Fanpage.platform,
+                            Advertisement.page_id == Fanpage.page_id,
+                        )
+                    )
+                    .order_by(Fanpage.id.asc())
+                    .limit(batch_size + 1)
+                )
+            ).all()
+        )
+        has_more_pages = len(orphan_page_ids) > batch_size
+        page_ids = orphan_page_ids[:batch_size]
+        fanpages_deleted = len(page_ids)
+        if not dry_run and page_ids:
+            deleted_pages = (
+                await self.session.execute(
+                    delete(Fanpage)
+                    .where(Fanpage.id.in_(page_ids))
+                    .returning(Fanpage.id)
+                )
+            ).all()
+            fanpages_deleted = len(deleted_pages)
+
+        # 5. Terminal collector job logs older than retention window.
+        jobs_deleted = await CollectorJobRepository(
+            self.session
+        ).delete_expired_completed_jobs(
+            completed_before=job_completed_before,
+            limit=batch_size,
+            dry_run=dry_run,
+        )
+
+        if not dry_run:
+            await self.session.flush()
+
+        return RetentionExecutionCounts(
+            ads_deleted=ads_deleted,
+            mixed_source_ads_quarantined=len(mixed_ad_ids),
+            sources_quarantined=sources_quarantined,
+            creatives_deleted=creatives_deleted,
+            creative_urls_cleared=creative_urls_cleared,
+            observations_deleted=observations_deleted,
+            fanpages_deleted=fanpages_deleted,
+            jobs_deleted=jobs_deleted,
+            has_more_work=(
+                has_more_purge
+                or has_more_mixed
+                or has_more_urls
+                or has_more_pages
+                or jobs_deleted == batch_size
+            ),
+        )
+
+    async def _clean_mixed_creatives(
+        self, pairs: list[tuple[UUID, str]], *, dry_run: bool
+    ) -> int:
+        if dry_run:
+            count = await self.session.scalar(
+                select(func.count(Creative.id)).where(
+                    tuple_(Creative.advertisement_id, Creative.source_provider).in_(
+                        pairs
+                    )
+                )
+            )
+            return int(count or 0)
+        deleted = (
+            await self.session.execute(
+                delete(Creative)
+                .where(
+                    tuple_(Creative.advertisement_id, Creative.source_provider).in_(
+                        pairs
+                    )
+                )
+                .returning(Creative.id)
+            )
+        ).all()
+        return len(deleted)
+
+    async def _clean_mixed_observations(
+        self, pairs: list[tuple[UUID, str]], *, dry_run: bool
+    ) -> int:
+        if dry_run:
+            count = await self.session.scalar(
+                select(func.count(AdvertisementObservation.id)).where(
+                    tuple_(
+                        AdvertisementObservation.advertisement_id,
+                        AdvertisementObservation.provider,
+                    ).in_(pairs)
+                )
+            )
+            return int(count or 0)
+        deleted = (
+            await self.session.execute(
+                delete(AdvertisementObservation)
+                .where(
+                    tuple_(
+                        AdvertisementObservation.advertisement_id,
+                        AdvertisementObservation.provider,
+                    ).in_(pairs)
+                )
+                .returning(AdvertisementObservation.id)
+            )
+        ).all()
+        return len(deleted)
+
+
+def _bad_source_predicate(
+    model: Any, *, evaluated_at: datetime, revoked_providers: frozenset[str]
+) -> Any:
+    clauses: list[Any] = [
+        ~model.retention_policy.in_(VALID_RETENTION_POLICIES),
+        and_(
+            model.retention_policy == "until_expiry",
+            model.retention_expires_at.is_(None),
+        ),
+        and_(
+            model.retention_expires_at.is_not(None),
+            model.retention_expires_at <= evaluated_at,
+        ),
+        func.lower(model.permission_status).in_(INVALID_PERMISSION_STATUSES),
+    ]
+    if revoked_providers:
+        clauses.append(model.provider.in_(sorted(revoked_providers)))
+    return or_(*clauses)

@@ -10,8 +10,10 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
@@ -43,8 +45,25 @@ class CollectorJob(UUIDPrimaryKey, TimestampMixin, Base):
             "completed_at IS NULL OR completed_at >= started_at",
             name="completion_after_start",
         ),
+        CheckConstraint("page_budget >= 0", name="page_budget_nonnegative"),
+        CheckConstraint(
+            "lease_expires_at IS NULL OR heartbeat_at IS NULL "
+            "OR lease_expires_at >= heartbeat_at",
+            name="lease_after_heartbeat",
+        ),
         Index("ix_collector_jobs_status_started_at", "status", "started_at"),
         Index("ix_collector_jobs_provider", "provider"),
+        Index(
+            "ix_collector_jobs_running_lease",
+            "status",
+            "lease_expires_at",
+            postgresql_where=text("((status)::text = 'running'::text)"),
+        ),
+        Index(
+            "ix_collector_jobs_completed_at",
+            "completed_at",
+            postgresql_where=text("completed_at IS NOT NULL"),
+        ),
     )
 
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -61,6 +80,14 @@ class CollectorJob(UUIDPrimaryKey, TimestampMixin, Base):
     records_skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_code: Mapped[str | None] = mapped_column(String(64))
     idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    worker_id: Mapped[str | None] = mapped_column(String(128))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    lease_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    deadline_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    cursor_context: Mapped[str | None] = mapped_column(Text)
+    page_budget: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
 
     batches: Mapped[list[IngestionBatch]] = relationship(
         back_populates="job", lazy="raise", cascade="all, delete-orphan"

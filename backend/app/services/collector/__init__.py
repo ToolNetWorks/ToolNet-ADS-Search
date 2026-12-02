@@ -11,12 +11,26 @@ from backend.app.services.collector.exceptions import (
     CollectorTimeoutError,
     DuplicateCollectorJobError,
     InvalidAdvertisementError,
+    JobLeaseLostError,
+    RetentionDisabledError,
     SourceStorageDeniedError,
+    SyncDeadlineExceededError,
+    SyncDisabledError,
 )
 from backend.app.services.collector.ingestion import BatchIngestionCoordinator
+from backend.app.services.collector.lifecycle import (
+    InterruptedJobsReport,
+    JobDescriptor,
+    JobLifecycleService,
+)
 from backend.app.services.collector.policy import (
     SourcePolicyRegistry,
     SourceStoragePolicy,
+)
+from backend.app.services.collector.retention import (
+    RetentionCleanupRequest,
+    RetentionReport,
+    RetentionService,
 )
 from backend.app.services.collector.schemas import (
     BatchResult,
@@ -28,8 +42,15 @@ from backend.app.services.collector.schemas import (
     SkippedRecord,
 )
 from backend.app.services.collector.service import CollectorService
+from backend.app.services.collector.synchronization import (
+    AdsSynchronizationService,
+    SyncOperation,
+    SyncRequest,
+    SyncResult,
+)
 
 __all__ = [
+    "AdsSynchronizationService",
     "BatchIngestionCoordinator",
     "BatchResult",
     "CollectionRequest",
@@ -43,11 +64,24 @@ __all__ = [
     "IngestAdsRequest",
     "IngestSearchRequest",
     "IngestionCounts",
+    "InterruptedJobsReport",
     "InvalidAdvertisementError",
+    "JobDescriptor",
+    "JobLeaseLostError",
+    "JobLifecycleService",
+    "RetentionCleanupRequest",
+    "RetentionDisabledError",
+    "RetentionReport",
+    "RetentionService",
     "SkippedRecord",
     "SourcePolicyRegistry",
     "SourceStorageDeniedError",
     "SourceStoragePolicy",
+    "SyncDeadlineExceededError",
+    "SyncDisabledError",
+    "SyncOperation",
+    "SyncRequest",
+    "SyncResult",
     "normalize_product_domain",
     "prepare_batch",
 ]

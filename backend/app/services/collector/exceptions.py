@@ -54,3 +54,25 @@ class CollectorTimeoutError(ProviderTimeoutError):
     code = "COLLECTOR_TIMEOUT"
     message = "ADS collector job timed out"
     retryable = False
+
+
+class SyncDisabledError(ConfigurationError):
+    code = "ADS_SYNC_DISABLED"
+    message = "ADS synchronization is disabled"
+
+
+class SyncDeadlineExceededError(ProviderTimeoutError):
+    code = "ADS_SYNC_DEADLINE_EXCEEDED"
+    message = "ADS synchronization job exceeded its deadline"
+    retryable = False
+
+
+class RetentionDisabledError(ConfigurationError):
+    code = "ADS_RETENTION_CLEANUP_DISABLED"
+    message = "ADS retention cleanup deletion is disabled"
+
+
+class JobLeaseLostError(ToolNetError):
+    code = "COLLECTOR_JOB_LEASE_LOST"
+    status_code = 409
+    message = "Collector job lease expired or was claimed by another worker"

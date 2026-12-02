@@ -39,6 +39,7 @@ from backend.app.models import (
     Fanpage,
 )
 from backend.app.models.domain import advertisement_domains
+from backend.app.repositories.source_policy import advertisement_source_policy_predicate
 from backend.app.utils.text_normalization import normalize_search_text
 
 LocalSortField = Literal[
@@ -50,17 +51,6 @@ LocalSortField = Literal[
 ]
 LocalSortDirection = Literal["asc", "desc"]
 LocalSearchMode = Literal["keyword", "product", "exact"]
-
-_INVALID_PERMISSION_STATUSES: tuple[str, ...] = (
-    "unverified",
-    "unknown",
-    "denied",
-    "revoked",
-    "expired",
-    "cache_only",
-    "suspended",
-)
-_VALID_RETENTION_POLICIES: tuple[str, ...] = ("allowed", "until_expiry")
 
 
 @dataclass(frozen=True)
@@ -312,58 +302,10 @@ class AdSearchRepository:
 
     @staticmethod
     def _source_policy_predicate(criteria: LocalAdSearchCriteria) -> Any:
-        permitted = sorted(criteria.permitted_providers)
-        base_valid = and_(
-            AdvertisementSource.provider.in_(permitted),
-            AdvertisementSource.retention_policy.in_(_VALID_RETENTION_POLICIES),
-            or_(
-                AdvertisementSource.retention_policy != "until_expiry",
-                AdvertisementSource.retention_expires_at.is_not(None),
-            ),
-            or_(
-                AdvertisementSource.retention_expires_at.is_(None),
-                AdvertisementSource.retention_expires_at > criteria.evaluated_at,
-            ),
-            ~func.lower(AdvertisementSource.permission_status).in_(
-                _INVALID_PERMISSION_STATUSES
-            ),
-        )
-
-        country_clauses: list[Any] = []
-        for provider in permitted:
-            allowed_countries = criteria.provider_allowed_countries.get(provider)
-            if allowed_countries is None:
-                country_clauses.append(AdvertisementSource.provider == provider)
-                continue
-            if not allowed_countries:
-                continue
-            country_clauses.append(
-                and_(
-                    AdvertisementSource.provider == provider,
-                    or_(
-                        Advertisement.country_code.is_(None),
-                        Advertisement.country_code.in_(sorted(allowed_countries)),
-                    ),
-                )
-            )
-
-        valid_with_scope = (
-            and_(base_valid, or_(*country_clauses))
-            if country_clauses
-            else literal(False)
-        )
-        # Fail-closed: require at least one active permitted source AND reject
-        # ads carrying any expired, revoked, temporary, or unpermitted source
-        # because merged ad fields lack per-field provenance columns.
-        return and_(
-            exists().where(
-                AdvertisementSource.advertisement_id == Advertisement.id,
-                valid_with_scope,
-            ),
-            ~exists().where(
-                AdvertisementSource.advertisement_id == Advertisement.id,
-                ~valid_with_scope,
-            ),
+        return advertisement_source_policy_predicate(
+            permitted_providers=criteria.permitted_providers,
+            evaluated_at=criteria.evaluated_at,
+            provider_allowed_countries=criteria.provider_allowed_countries,
         )
 
     async def _load_creatives(

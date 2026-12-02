@@ -142,6 +142,12 @@ class Settings(BaseSettings):
     job_timeout: int = Field(default=300, ge=1)
     job_retention_hours: int = Field(default=24, ge=1)
 
+    # Synchronization & retention (TASK 06.4)
+    ads_sync_enabled: bool = False
+    ads_sync_auto_enabled: bool = False
+    ads_retention_cleanup_enabled: bool = False
+    ads_retention_batch_size: int = Field(default=100, ge=1, le=500)
+
     # Authentication
     jwt_secret: SecretStr | None = None
     jwt_algorithm: str = "HS256"
