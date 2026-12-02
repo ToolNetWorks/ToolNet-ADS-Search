@@ -225,6 +225,8 @@ class LocalSearchService:
         statuses: frozenset[str] | None = None
         if f.statuses is not None:
             statuses = frozenset(f.statuses)
+        elif f.active_status == "inactive":
+            statuses = frozenset({"inactive", "paused"})
         elif f.active_status != "all":
             statuses = frozenset({f.active_status})
 

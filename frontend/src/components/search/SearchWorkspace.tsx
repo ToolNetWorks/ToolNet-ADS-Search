@@ -202,7 +202,9 @@ export function SearchWorkspace() {
             discovery_tab: activeTab,
           });
           const upstreamStatus = "upstream_status" in res ? String(res.upstream_status) : "";
-          if (upstreamStatus.includes("quota_exceeded")) {
+          if (upstreamStatus === "failed_source_permission" || upstreamStatus === "failed_source_scope") {
+            setErrorMsg("Nguồn dữ liệu chưa được cấp quyền hiển thị cho tìm kiếm này.");
+          } else if (upstreamStatus.includes("quota_exceeded")) {
             setErrorMsg("Nguồn tìm kiếm đã hết hạn mức. Vui lòng thử lại sau.");
           } else if (upstreamStatus.includes("timeout")) {
             setErrorMsg("Nguồn tìm kiếm phản hồi quá chậm. Vui lòng thử lại.");
@@ -217,7 +219,9 @@ export function SearchWorkspace() {
           setHasMore(res.has_more);
           setDataSourceKind(res.data_source);
           setScopeNote(
-            res.returned_count === 0
+            upstreamStatus.startsWith("failed_")
+              ? "Không thể hoàn tất tìm kiếm từ nguồn dữ liệu."
+              : res.returned_count === 0
               ? "Chưa tìm thấy quảng cáo phù hợp với từ khóa của bạn."
               : res.data_source === "gateway"
               ? "Kết quả tìm kiếm mới từ nguồn dữ liệu công khai và đã cập nhật vào kho dùng chung."
@@ -810,10 +814,8 @@ export function SearchWorkspace() {
                   className="w-full rounded border border-zinc-300 bg-white px-2.5 py-1.5 text-xs"
                 >
                   <option value="all">Tất cả trạng thái</option>
-                  <option value="active">Active</option>
-                  <option value="paused">Paused</option>
-                  <option value="inactive">Inactive</option>
-                  <option value="unknown">Unknown</option>
+                  <option value="active">Đang chạy</option>
+                  <option value="inactive">Đã dừng</option>
                 </select>
               </div>
               <div>
@@ -1117,7 +1119,7 @@ export function SearchWorkspace() {
               ))}
             </div>
           ) : (
-            !busy && (
+            !busy && !errorMsg && (
               <div className="rounded-xl border border-zinc-200 bg-white p-10 text-center">
                 <Database className="mx-auto h-8 w-8 text-zinc-300" />
                 <div className="mt-2 text-sm font-medium text-zinc-900">
