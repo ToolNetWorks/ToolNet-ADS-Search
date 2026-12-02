@@ -7,12 +7,14 @@ from backend.app.repositories.creatives import CreativeRepository
 from backend.app.repositories.discovery import DiscoveryRepository
 from backend.app.repositories.domains import DomainRepository
 from backend.app.repositories.duplicates import DuplicateRepository
+from backend.app.repositories.estimation import EstimationRepository
 from backend.app.repositories.fanpages import FanpageRepository
 from backend.app.repositories.history import HistoryRepository
 from backend.app.repositories.ingestion import (
     CollectorJobRepository,
     IngestionBatchRepository,
 )
+from backend.app.repositories.metric_evidence import MetricEvidenceRepository
 from backend.app.repositories.observations import AdvertisementObservationRepository
 from backend.app.repositories.retention import RetentionRepository
 from backend.app.repositories.scoring import ScoringRepository
@@ -29,9 +31,11 @@ __all__ = [
     "DiscoveryRepository",
     "DomainRepository",
     "DuplicateRepository",
+    "EstimationRepository",
     "FanpageRepository",
     "HistoryRepository",
     "IngestionBatchRepository",
+    "MetricEvidenceRepository",
     "RetentionRepository",
     "ScoringRepository",
 ]

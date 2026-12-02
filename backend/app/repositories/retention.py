@@ -24,6 +24,7 @@ from backend.app.models import (
     FanpageTrackingSnapshot,
 )
 from backend.app.repositories.duplicates import DuplicateRepository
+from backend.app.repositories.estimation import EstimationRepository
 from backend.app.repositories.ingestion import CollectorJobRepository
 from backend.app.repositories.scoring import ScoringRepository
 from backend.app.repositories.source_policy import (
@@ -42,6 +43,8 @@ class RetentionExecutionCounts:
     observations_deleted: int = 0
     snapshots_deleted: int = 0
     scores_invalidated: int = 0
+    metric_evidence_deleted: int = 0
+    estimates_invalidated: int = 0
     fanpages_deleted: int = 0
     jobs_deleted: int = 0
     has_more_work: bool = False
@@ -355,6 +358,10 @@ class RetentionRepository:
                 dry_run=True,
             )
 
+        metric_counts = await EstimationRepository(self.session).cleanup(
+            evaluated_at=evaluated_at, revoked_providers=revoked_providers,
+            limit=batch_size, dry_run=dry_run,
+        )
         return RetentionExecutionCounts(
             ads_deleted=ads_deleted,
             mixed_source_ads_quarantined=len(mixed_ad_ids),
@@ -364,10 +371,13 @@ class RetentionRepository:
             observations_deleted=observations_deleted,
             snapshots_deleted=snapshots_deleted,
             scores_invalidated=scores_invalidated,
+            metric_evidence_deleted=metric_counts.evidence_deleted,
+            estimates_invalidated=metric_counts.estimates_invalidated,
             fanpages_deleted=fanpages_deleted,
             jobs_deleted=jobs_deleted,
             has_more_work=(
                 has_more_purge
+                or metric_counts.has_more
                 or has_more_mixed
                 or has_more_urls
                 or has_more_pages

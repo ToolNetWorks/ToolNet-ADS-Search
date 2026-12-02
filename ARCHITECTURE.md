@@ -1,7 +1,7 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE — Neon schema verified** at Alembic head `6b3b8659c3af`; **TASK 08 (Domain & Fanpage Analyzer) is DONE OFFLINE** (reused schema `6b3b8659c3af`); **TASK 09 (ADS Tracking & Growth History) is DONE — Neon schema verified** at Alembic head `de0a6b6edd30`; **TASK 10 (Burst Index & Scaling Score) is DONE — Neon schema verified** at Alembic head `f8b5ec856d8c` (report: `docs/TASK_10_BURST_SCALING_SCORE.md`). **TASK 11 NEXT; TASK 04 remains IN PROGRESS; progress 9/19.** This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+Status: modular monolith; TASK 06.1 (DONE), TASK 06.A (DONE), TASK 06.2 (DONE offline), TASK 06.3 (DONE — Neon schema verified), and TASK 06.4 (DONE — Neon schema verified at Alembic head `baf8c366387c`) are complete within database and offline development scope. TASK 06 overall is DONE for database/storage acceptance (live collection and source storage policies remain unverified); TASK 07 (ADS Duplicate Detection & Creative Clustering) is **DONE — Neon schema verified** at Alembic head `6b3b8659c3af`; **TASK 08 (Domain & Fanpage Analyzer) is DONE OFFLINE** (reused schema `6b3b8659c3af`); **TASK 09 (ADS Tracking & Growth History) is DONE — Neon schema verified** at Alembic head `de0a6b6edd30`; **TASK 10 (Burst Index & Scaling Score) is DONE — Neon schema verified** at Alembic head `f8b5ec856d8c` (report: `docs/TASK_10_BURST_SCALING_SCORE.md`); **TASK 11 (Spend & Reach Estimation) is DONE — Neon schema verified** at Alembic head `3488a1c99641` (report: `docs/TASK_11_SPEND_REACH_ESTIMATION.md`). **TASK 12 NEXT; TASK 04 remains IN PROGRESS; progress 10/19.** This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
 ## Overall architecture
 
@@ -34,22 +34,25 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   ├── models/                     # advertisements, fanpages, creatives,
 │   │   │                                # domains, observations, provenance, jobs,
 │   │   │                                # creative_groups, creative_group_members,
-│   │   │                                # history, scoring
+│   │   │                                # history, scoring, metric evidence/estimates
 │   │   ├── providers/
 │   │   │   ├── gateway/                # ADS API client and wire contracts
 │   │   │   ├── vision/                 # OpenAI-compatible HTTP boundary
 │   │   │   └── toolzerhub/             # legacy fail-closed compatibility shim
 │   │   ├── repositories/               # async, session-injected persistence
-│   │   │   ├── ad_search.py            # PostgreSQL FTS/pg_trgm/duplicate/scoring local search
+│   │   │   ├── ad_search.py            # PostgreSQL FTS/pg_trgm/duplicate/scoring/estimation search
 │   │   │   ├── advertisements.py
 │   │   │   ├── base.py
 │   │   │   ├── creatives.py
 │   │   │   ├── discovery.py            # authorized library aggregate statistics
 │   │   │   ├── domains.py
 │   │   │   ├── duplicates.py           # creative group reconciliation & band queries
+│   │   │   ├── estimation.py           # scoped estimate persistence, validity & retention
+│   │   │   ├── estimation_search.py    # optional estimate joins for local filters/sorts
 │   │   │   ├── fanpages.py
 │   │   │   ├── history.py              # tracking & immutable snapshot repository
 │   │   │   ├── ingestion.py            # atomic claim, lease, batch & stale detection
+│   │   │   ├── metric_evidence.py      # provider/scope-specific metric evidence & policy
 │   │   │   ├── observations.py
 │   │   │   ├── retention.py            # batched expiry, revocation, quarantine & score invalidation
 │   │   │   ├── scoring.py              # batched O(1) scoring inputs, persistence & invalidation
@@ -57,6 +60,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   └── sources.py
 │   │   ├── schemas/
 │   │   │   ├── ads.py                  # provider-neutral normalized ADS
+│   │   │   ├── metrics.py              # shared evidence, measurement scope & comparison context
 │   │   │   └── search.py               # shared submitted SearchQuery contract
 │   │   ├── services/
 │   │   │   ├── analytics/
@@ -65,6 +69,7 @@ Current implementation is primarily offline-capable domain services, repositorie
 │   │   │   │   ├── related.py          # RelatedAdsService (fanpage / domain / creative group)
 │   │   │   │   ├── domain/             # DomainAnalyzerService & registrable domain analytics
 │   │   │   │   ├── duplicate/          # identity, SHA/dHash/text clustering & stats
+│   │   │   │   ├── estimation/         # AdEstimationService, Decimal ranges & injected benchmarks
 │   │   │   │   ├── fanpage/            # FanpageAnalyzerService & offline URL/ID/name parser
 │   │   │   │   ├── history/            # AdGrowthHistoryService, running duration & timeline
 │   │   │   │   └── scoring/            # AdScoringService, Burst Index & Scaling Score (TASK 10)
@@ -114,6 +119,7 @@ Current implementation is primarily offline-capable domain services, repositorie
     │   ├── test_database_foundation_postgres.py
     │   ├── test_domain_fanpage_postgres.py
     │   ├── test_duplicate_postgres.py
+    │   ├── test_estimation_postgres.py
     │   ├── test_growth_history_postgres.py
     │   ├── test_local_search_postgres.py
     │   ├── test_matching_integration.py
@@ -155,7 +161,7 @@ backend/app/
 │   │   ├── fanpage/                    # existing (TASK 08 offline — schema 6b3b8659c3af reused)
 │   │   ├── history/                    # existing (TASK 09 — Neon verified de0a6b6edd30)
 │   │   ├── scoring/                    # existing (TASK 10 — Neon verified f8b5ec856d8c)
-│   │   └── estimation/                 # planned (TASK 11)
+│   │   └── estimation/                 # existing (TASK 11 — Neon verified 3488a1c99641)
 │   ├── campaign/                       # planned
 │   ├── auth/                           # planned
 │   ├── users/                          # planned
@@ -184,7 +190,7 @@ The planned domain names follow the roadmap. Do not create speculative services,
 | `db/` | Async engine/session, base metadata, and transaction/health lifecycle. URL sanitization implementation is in `utils/`; the old db path is compatibility-only. |
 | `models/` | SQLAlchemy persistence mappings and storage invariants. No API or service imports. |
 | `repositories/` | Bounded database queries and persistence on an injected `AsyncSession`; do not commit independently and do not import routes or HTTP clients. |
-| `schemas/` | Stable contracts genuinely shared across domains (`SearchQuery`, normalized ADS). Provider wire schemas stay with the provider. |
+| `schemas/` | Stable contracts genuinely shared across domains (`SearchQuery`, normalized ADS, source metric evidence and comparison scope). Provider wire schemas stay with the provider. |
 | `providers/` | External protocol, credentials, transport, wire serialization and provider error translation. No customer policy, ranking, entitlement or orchestration. |
 | `services/<domain>/` | Domain use cases, validation and business rules. No SQLAlchemy session construction or raw external HTTP calls. Inject repositories/provider ports where needed. |
 | `workers/` | Bounded queue/maintenance runners (`CollectorSyncWorker`, `MaintenanceWorker`); validate input, invoke services only, enforce concurrency/timeout/shutdown. No SQL, HTTP clients, or business rules. |
@@ -219,6 +225,10 @@ Models → DB base/shared utilities only
 
 TASK 10 database acceptance verified pooled/direct connections against the same dedicated Neon database `toolnet-ads-search` (PostgreSQL 17.12), applied `de0a6b6edd30 → f8b5ec856d8c` through `SEARCH_DIRECT_DATABASE_URL`, and passed `alembic check`. The pooled catalog matches `advertisement_scores` (31 columns, unique ad/algorithm/config, six CHECK constraints, FK cascade, eight declared indexes plus PK/UNIQUE backing indexes), including Burst/Scaling partial indexes, GIN `evaluated_providers`, and expiration/invalidation fields. Read-only pooled smoke tests exercised `AdScoringService` and local score filters/sorts using both the default fail-closed registry and an in-memory read-only policy; all 17 application tables stayed empty. No live requests, ingestion permissions, source settings, production algorithms, or TASK 11 implementation changed.
 
+TASK 11 acceptance applied `f8b5ec856d8c → 3488a1c99641` through the verified direct endpoint of the same dedicated Neon database and passed `alembic current`/`check`. `advertisement_metric_evidence` (19 columns, 9 CHECK, 2 FK cascade, unique metric identity, 3 declared indexes) keeps source metrics separate from `advertisement_metric_estimates` (26 columns, 8 CHECK, 3 FK cascade, unique estimate identity, 4 declared indexes including partial spend/reach). The pooled catalog has 111 valid/ready indexes and 185 validated constraints, including `alembic_version`. Read-only pooled smoke tests exercised `AdEstimationService` and 32 local filter/sort calls across default and in-memory policies; all 19 application tables remained empty, benchmark registry stayed empty, and all 12 live flags stayed false.
+
+`schemas/metrics.py` owns shared metric evidence and comparison context. `services/analytics/estimation/` owns evidence normalization, eligibility, Decimal range formulas (`spend-cpm-v1.0`, `reach-frequency-v1.0`) and an injected, empty-by-default benchmark registry. Repositories own bounded persistence, source authorization, evidence fingerprint/expiry checks and optional search joins; collector services supply already available evidence within the existing transaction, and retention invalidates expired/revoked results. No source spend/reach is replaced by a ToolNet estimate. Comparisons require exact provider/scope/period and explicit currency for spend, use the lower bound, preserve `NULLS LAST` both ways and Decimal keyset precision. Missing verified evidence or compatible benchmark yields null with reasons; EU reach and potential audience retain their distinct meaning. No production CPM/frequency benchmark, live integration, product route, UI or TASK 12 implementation is enabled.
+
 ## Provider integration pattern
 
 Services depend on an injected provider adapter or a stable provider-neutral contract. The ADS Gateway client is the only ADS upstream path and has no automatic retry/fallback. Vision requests are disabled by default; offline tests use `httpx.MockTransport`. Media URL ingestion is opt-in and requires its existing permission/host contract, DNS pinning, peer verification, redirect checks, byte/time limits and cleanup. New adapters require verified API/source contracts and explicit authorization; do not test against live providers by default.
@@ -246,6 +256,7 @@ Existing fields are grouped by Application, Database, ADS Gateway, Vision, Media
 - The TASK 08 Fanpage namesake test uses fixed Vietnamese names/search text with random IDs/URLs and an outer rollback transaction plus session savepoints (`pg_namesake_ctx`), so isolation no longer changes `pg_trgm` similarity. TASK 10 finalize verified 42 related tests and 10 additional runs of this test with two parallel processes; the existing 822-test baseline was not rerun for fixture/documentation-only changes. Production similarity thresholds remain unchanged.
 - Add contract tests only for verified external contracts; avoid duplicating existing unit assertions. Preserve offline fixtures and test counts honestly.
 - Run the affected tests after refactors. Run full pytest once at final acceptance when source changes. Run scoped Ruff/Mypy, a socket-disabled import/startup smoke test, `git diff --check`, and a staged secret/artifact scan.
+- TASK 11 finalize verified 68 targeted tests, scoped Ruff/Mypy (29 files), 177 reverse-order offline imports/startup with 0 AST boundary violations, local Alembic history/current/check, and exactly one full PostgreSQL 17 local pytest run: **889 passed, 0 skipped** (101.88s, one existing Starlette deprecation warning). Only two static-check issues in tests were corrected during finalize; production algorithms were preserved.
 
 ## Deployment strategy
 

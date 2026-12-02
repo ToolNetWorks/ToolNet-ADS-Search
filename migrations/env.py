@@ -16,6 +16,8 @@ from backend.app.db.base import Base
 from backend.app.models import (  # noqa: F401 — register the complete schema.
     AdTrackingSnapshot,
     Advertisement,
+    AdvertisementMetricEstimate,
+    AdvertisementMetricEvidence,
     AdvertisementObservation,
     AdvertisementScore,
     AdvertisementSource,

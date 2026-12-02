@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from pydantic import (
 )
 
 from backend.app.providers.gateway.schemas import CacheState
+from backend.app.schemas.metrics import MetricAmount, MetricComparisonContext
 from backend.app.schemas.search import Cursor, SearchMode, SearchQuery
 from backend.app.services.search.exceptions import (
     UnsupportedFilterError,
@@ -42,10 +44,12 @@ LocalSortField = Literal[
     "similar_creative_count",
     "burst_index",
     "scaling_score",
+    "estimated_spend",
+    "estimated_reach",
 ]
 LocalSortDirection = Literal["asc", "desc"]
 
-_DEFERRED_FILTER_FIELDS: tuple[str, ...] = (
+_ESTIMATION_FILTER_FIELDS: tuple[str, ...] = (
     "estimated_spend_min",
     "estimated_spend_max",
     "estimated_reach_min",
@@ -95,11 +99,12 @@ class LocalSearchFilters(BaseModel):
     scaling_score_min: float | None = Field(default=None, ge=0.0, le=100.0)
     scaling_score_max: float | None = Field(default=None, ge=0.0, le=100.0)
 
-    # Deferred TASK 11 metrics: explicitly rejected rather than silently ignored.
-    estimated_spend_min: float | None = None
-    estimated_spend_max: float | None = None
-    estimated_reach_min: int | None = None
-    estimated_reach_max: int | None = None
+    # Both bounds compare the conservative lower bound in one explicit context.
+    estimation_context: MetricComparisonContext | None = None
+    estimated_spend_min: MetricAmount | None = None
+    estimated_spend_max: MetricAmount | None = None
+    estimated_reach_min: MetricAmount | None = None
+    estimated_reach_max: MetricAmount | None = None
 
     @field_validator("country", mode="before")
     @classmethod
@@ -142,9 +147,15 @@ class LocalSearchFilters(BaseModel):
 
     @model_validator(mode="after")
     def validate_ranges_and_deferred_filters(self) -> LocalSearchFilters:
-        for field_name in _DEFERRED_FILTER_FIELDS:
-            if getattr(self, field_name) is not None:
+        for field_name in _ESTIMATION_FILTER_FIELDS:
+            if getattr(self, field_name) is not None and self.estimation_context is None:
                 raise UnsupportedFilterError(field_name)
+        if (self.estimated_spend_min is not None or self.estimated_spend_max is not None) and self.estimation_context is not None and self.estimation_context.currency is None:
+            raise ValueError("Spend comparison requires an explicit currency.")
+        for metric in ("estimated_spend", "estimated_reach"):
+            lower, upper = getattr(self, f"{metric}_min"), getattr(self, f"{metric}_max")
+            if lower is not None and upper is not None and lower > upper:
+                raise ValueError(f"{metric}_min must not exceed {metric}_max.")
 
         if self.active_status != "all" and self.statuses is not None:
             raise ValueError(
@@ -289,12 +300,20 @@ class LocalSearchQuery(BaseModel):
                 "similar_creative_count",
                 "burst_index",
                 "scaling_score",
+                "estimated_spend",
+                "estimated_reach",
             }
         )
         if resolved_sort not in supported_sorts:
             raise UnsupportedSortError(resolved_sort)
         if resolved_sort == "relevance" and self.keyword is None:
             raise UnsupportedSortError("relevance")
+        if resolved_sort in {"estimated_spend", "estimated_reach"}:
+            context = self.filters.estimation_context
+            if context is None:
+                raise UnsupportedSortError(resolved_sort)
+            if resolved_sort == "estimated_spend" and context.currency is None:
+                raise ValueError("Spend sort requires an explicit currency.")
         self.sort_by = resolved_sort
         return self
 
@@ -310,6 +329,8 @@ class LocalSearchQuery(BaseModel):
             "similar_creative_count",
             "burst_index",
             "scaling_score",
+            "estimated_spend",
+            "estimated_reach",
         }
         return self.sort_by  # type: ignore[return-value]
 
@@ -367,6 +388,12 @@ class LocalSearchAd(SearchAd):
     similar_creative_count: int | None = Field(default=None, ge=0)
     duplicate_classification: str | None = None
     duplicate_scope_note: str | None = None
+    estimated_spend_min: Decimal | None = None
+    estimated_spend_max: Decimal | None = None
+    estimated_reach_min: Decimal | None = None
+    estimated_reach_max: Decimal | None = None
+    estimation_context: MetricComparisonContext | None = None
+    metric_estimates: dict[str, Any] = Field(default_factory=dict)
     burst_index: float | None = Field(default=None, ge=0.0, le=100.0)
     scaling_score: float | None = Field(default=None, ge=0.0, le=100.0)
     scoring_status: str | None = None

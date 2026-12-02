@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -29,6 +30,8 @@ _NULLABLE_SORTS: frozenset[LocalSortField] = frozenset(
         "similar_creative_count",
         "burst_index",
         "scaling_score",
+        "estimated_spend",
+        "estimated_reach",
     }
 )
 
@@ -130,6 +133,12 @@ def encode_local_cursor(
             is_primary_null = True
         else:
             p_int = round(row.scaling_score * 10_000)
+    elif sort_by in {"estimated_spend", "estimated_reach"}:
+        value: Decimal | None = getattr(row, f"{sort_by}_min")
+        if value is None:
+            is_primary_null = True
+        else:
+            p_int = int(value * Decimal(1_000_000))
     elif sort_by == "start_date":
         if row.start_date is None:
             is_primary_null = True
@@ -239,12 +248,16 @@ def _extract_primary_key(
         "similar_creative_count",
         "burst_index",
         "scaling_score",
+        "estimated_spend",
+        "estimated_reach",
     }:
         if type(p_int) is not int or p_date is not None or p_dt is not None:
             raise InvalidPaginationError()
         if sort_by in {"burst_index", "scaling_score"} and (
             p_int < 0 or p_int > 1_000_000
         ):
+            raise InvalidPaginationError()
+        if sort_by in {"estimated_spend", "estimated_reach"} and not 0 <= p_int < 10**24:
             raise InvalidPaginationError()
         return p_int, None, None
 

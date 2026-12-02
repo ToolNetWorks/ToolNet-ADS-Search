@@ -71,3 +71,15 @@ class ScoringTargetNotFoundError(NotFoundError):
     code = "SCORING_TARGET_NOT_FOUND"
     status_code = 404
     message = "Authorized advertisement or scoring target was not found"
+
+
+class InvalidEstimationQueryError(ValidationError):
+    code = "INVALID_ESTIMATION_QUERY"
+    status_code = 422
+    message = "Invalid metric estimation scope, batch, or calculation timestamp"
+
+
+class EstimationTargetNotFoundError(NotFoundError):
+    code = "ESTIMATION_TARGET_NOT_FOUND"
+    status_code = 404
+    message = "Authorized advertisement estimation target was not found"

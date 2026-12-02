@@ -57,6 +57,8 @@ class RetentionReport(BaseModel):
     observations_deleted: int = Field(ge=0)
     snapshots_deleted: int = Field(default=0, ge=0)
     scores_invalidated: int = Field(default=0, ge=0)
+    metric_evidence_deleted: int = Field(default=0, ge=0)
+    estimates_invalidated: int = Field(default=0, ge=0)
     fanpages_deleted: int = Field(ge=0)
     jobs_deleted: int = Field(ge=0)
     has_more_work: bool = False
@@ -135,6 +137,8 @@ class RetentionService:
             observations_deleted=counts.observations_deleted,
             snapshots_deleted=counts.snapshots_deleted,
             scores_invalidated=counts.scores_invalidated,
+            metric_evidence_deleted=counts.metric_evidence_deleted,
+            estimates_invalidated=counts.estimates_invalidated,
             fanpages_deleted=counts.fanpages_deleted,
             jobs_deleted=counts.jobs_deleted,
             has_more_work=counts.has_more_work,

@@ -49,7 +49,9 @@ from backend.app.models import (
 )
 from backend.app.models.domain import advertisement_domains
 from backend.app.models.duplicate import DUPLICATE_ALGORITHM_VERSION
+from backend.app.repositories.estimation_search import join_metric_estimates
 from backend.app.repositories.source_policy import advertisement_source_policy_predicate
+from backend.app.schemas.metrics import MetricComparisonContext
 from backend.app.utils.domain_normalization import (
     normalize_domain_search_fragment,
     parse_domain_or_url_input,
@@ -66,6 +68,8 @@ LocalSortField = Literal[
     "similar_creative_count",
     "burst_index",
     "scaling_score",
+    "estimated_spend",
+    "estimated_reach",
 ]
 LocalSortDirection = Literal["asc", "desc"]
 LocalSearchMode = Literal["keyword", "product", "exact"]
@@ -131,6 +135,11 @@ class LocalAdSearchCriteria:
     weekly_breakout_only: bool | None = None
     scoring_algorithm_version: str = SCORING_ALGORITHM_VERSION
     scoring_config_version: str = SCORING_CONFIG_VERSION
+    estimation_context: MetricComparisonContext | None = None
+    estimated_spend_min: Decimal | None = None
+    estimated_spend_max: Decimal | None = None
+    estimated_reach_min: Decimal | None = None
+    estimated_reach_max: Decimal | None = None
     sort_by: LocalSortField = "last_seen_at"
     sort_direction: LocalSortDirection = "desc"
     page_size: int = 20
@@ -206,6 +215,11 @@ class LocalAdSearchRow:
     scoring_config_version: str | None = None
     ready_to_scale_eligible: bool = False
     weekly_breakout_eligible: bool = False
+    estimated_spend_min: Decimal | None = None
+    estimated_spend_max: Decimal | None = None
+    estimated_reach_min: Decimal | None = None
+    estimated_reach_max: Decimal | None = None
+    metric_estimates: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -406,7 +420,18 @@ class AdSearchRepository:
             ),
         )
 
+        statement, estimation_expressions = join_metric_estimates(
+            statement, context=criteria.estimation_context,
+            permitted_providers=criteria.permitted_providers,
+            provider_allowed_countries=criteria.provider_allowed_countries, evaluated_at=criteria.evaluated_at,
+        )
         predicates: list[Any] = [self._source_policy_predicate(criteria)]
+        for metric in ("estimated_spend", "estimated_reach"):
+            lower, upper = getattr(criteria, f"{metric}_min"), getattr(criteria, f"{metric}_max")
+            if lower is not None:
+                predicates.append(estimation_expressions[metric] >= lower)
+            if upper is not None:
+                predicates.append(estimation_expressions[metric] <= upper)
 
         candidate_cte = _build_candidate_ids_cte(criteria)
         if candidate_cte is not None:
@@ -438,6 +463,8 @@ class AdSearchRepository:
             similar_creative_count_expr=similar_creative_count_expr,
             burst_index_expr=burst_index_expr,
             scaling_score_expr=scaling_score_expr,
+            estimated_spend_expr=estimation_expressions["estimated_spend"],
+            estimated_reach_expr=estimation_expressions["estimated_reach"],
         )
         if criteria.cursor_key is not None:
             predicates.append(
@@ -725,6 +752,13 @@ class AdSearchRepository:
     ) -> LocalAdSearchRow:
         platforms_raw = row.publisher_platforms or []
         return LocalAdSearchRow(
+            estimated_spend_min=row.estimated_spend_min,
+            estimated_spend_max=row.estimated_spend_max,
+            estimated_reach_min=row.estimated_reach_min,
+            estimated_reach_max=row.estimated_reach_max,
+            metric_estimates={name: payload for name, payload in (
+                ("spend", row.estimated_spend_payload), ("reach", row.estimated_reach_payload),
+            ) if payload is not None},
             id=row.id,
             platform=row.platform,
             library_id=row.library_id,
@@ -1421,6 +1455,8 @@ def _primary_sort_expression(
     similar_creative_count_expr: Any = None,
     burst_index_expr: Any = None,
     scaling_score_expr: Any = None,
+    estimated_spend_expr: Any = None,
+    estimated_reach_expr: Any = None,
 ) -> Any:
     mapping: dict[LocalSortField, Any] = {
         "relevance": relevance_expr,
@@ -1432,6 +1468,8 @@ def _primary_sort_expression(
         "similar_creative_count": similar_creative_count_expr,
         "burst_index": burst_index_expr,
         "scaling_score": scaling_score_expr,
+        "estimated_spend": estimated_spend_expr,
+        "estimated_reach": estimated_reach_expr,
     }
     return mapping[sort_by]
 
@@ -1493,6 +1531,9 @@ def _keyset_cursor_predicate(
     elif criteria.sort_by in {"burst_index", "scaling_score"}:
         assert cursor.primary_int is not None
         cursor_value = Decimal(cursor.primary_int) / Decimal(10_000)
+    elif criteria.sort_by in {"estimated_spend", "estimated_reach"}:
+        assert cursor.primary_int is not None
+        cursor_value = Decimal(cursor.primary_int) / Decimal(1_000_000)
     elif criteria.sort_by == "start_date":
         cursor_value = cursor.primary_date
     else:

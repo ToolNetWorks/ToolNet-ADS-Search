@@ -13,6 +13,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from backend.app.providers.gateway.schemas import CacheState
 from backend.app.schemas.ads import AdMedia, NormalizedAd
+from backend.app.schemas.metrics import AdMetricEvidence, metric_fingerprint
 from backend.app.services.collector.policy import SourceStoragePolicy
 from backend.app.services.collector.provenance import (
     build_creative_signature,
@@ -141,6 +142,7 @@ class PreparedAdRecord:
     allow_last_seen_advance: bool
     domain_hostname: str | None
     observation: PreparedObservation
+    metric_evidence: tuple[AdMetricEvidence, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -270,6 +272,7 @@ def prepare_batch(
 
     digest_payload = [
         (ad.platform, ad.library_id, ad.observation.observation_fingerprint)
+        + (([metric_fingerprint(item.model_dump(mode="json")) for item in ad.metric_evidence],) if ad.metric_evidence else ())
         for ad in sorted(
             ads_by_key.values(), key=lambda item: (item.platform, item.library_id)
         )
@@ -347,6 +350,15 @@ def _validate_and_normalize_ad(
         return "invalid_library_id"
 
     extras = ad.model_extra or {}
+    raw_metrics = extras.get("metric_evidence", [])
+    if not isinstance(raw_metrics, (list, tuple)) or len(raw_metrics) > 20:
+        return "invalid_metric_evidence"
+    try:
+        metrics = tuple(AdMetricEvidence.model_validate(item) for item in raw_metrics)
+    except PydanticValidationError:
+        return "invalid_metric_evidence"
+    if any(item.source_provider != expected_provider or item.metric_scope.platform != platform for item in metrics):
+        return "metric_provider_or_platform_mismatch"
     country_code = _resolve_country(extras.get("country_code"), default_country_code)
     if country_code == "__INVALID__":
         return "invalid_country_code"
@@ -512,6 +524,7 @@ def _validate_and_normalize_ad(
         allow_last_seen_advance=allow_last_seen_advance,
         domain_hostname=prepared_domain.hostname if prepared_domain else None,
         observation=prepared_observation,
+        metric_evidence=metrics,
     )
     return prepared_ad, prepared_fanpage, prepared_creatives, prepared_domain
 
@@ -887,6 +900,10 @@ def _merge_ad_records(
         ),
         domain_hostname=newer.domain_hostname or older.domain_hostname,
         observation=newer.observation,
+        metric_evidence=tuple({
+            metric_fingerprint(item.model_dump(mode="json")): item
+            for item in (*older.metric_evidence, *newer.metric_evidence)
+        }.values()),
     )
 
 

@@ -44,7 +44,7 @@ _REAL_CONNECT = socket.socket.connect
 _REAL_CONNECT_EX = socket.socket.connect_ex
 _REAL_CREATE_CONNECTION = socket.create_connection
 _REAL_GETADDRINFO = socket.getaddrinfo
-EXPECTED_REVISION = "f8b5ec856d8c"
+EXPECTED_REVISION = "3488a1c99641"
 
 
 def _validate_local_test_url() -> str:
@@ -336,9 +336,9 @@ async def test_ads_fanpage_and_creative_observations_remain_provenanced_and_utc(
 
         loaded_page = await FanpageRepository(session).get_by_page_id(fanpage.page_id)
         assert loaded_page is not None
-        assert (
-            await AdvertisementRepository(session).get_by_library_id(ad.library_id)
-        ).id == ad.id
+        loaded_ad = await AdvertisementRepository(session).get_by_library_id(ad.library_id)
+        assert loaded_ad is not None
+        assert loaded_ad.id == ad.id
         assert (
             await AdvertisementObservationRepository(
                 session

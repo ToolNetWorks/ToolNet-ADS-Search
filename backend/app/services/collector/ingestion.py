@@ -357,6 +357,20 @@ class BatchIngestionCoordinator:
                 verified_domain_id_by_host=verified_domain_id_by_host,
             )
 
+        metric_records = [
+            (ad_id_by_key[(ad.platform, ad.library_id)], metric)
+            for ad in prepared.ads if ad.observation.is_verified_observation
+            for metric in ad.metric_evidence
+        ]
+        if metric_records:
+            from backend.app.services.analytics.estimation.ingestion import (
+                ingest_metric_evidence_batch,
+            )
+
+            await ingest_metric_evidence_batch(
+                session, records=metric_records, policy=policy, retention_expires_at=ret_expires,
+            )
+
         total_skipped = (
             prepared.invalid_count + prepared.duplicate_count + len(unchanged_skipped)
         )

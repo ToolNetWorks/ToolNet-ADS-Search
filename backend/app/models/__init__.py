@@ -5,6 +5,10 @@ from backend.app.models.advertisement_source import AdvertisementSource
 from backend.app.models.creative import Creative
 from backend.app.models.domain import Domain
 from backend.app.models.duplicate import CreativeGroup, CreativeGroupMember
+from backend.app.models.estimation import (
+    AdvertisementMetricEstimate,
+    AdvertisementMetricEvidence,
+)
 from backend.app.models.fanpage import Fanpage
 from backend.app.models.history import (
     AdTrackingSnapshot,
@@ -26,6 +30,8 @@ __all__ = [
     "SCORING_CONFIG_VERSION",
     "AdTrackingSnapshot",
     "Advertisement",
+    "AdvertisementMetricEstimate",
+    "AdvertisementMetricEvidence",
     "AdvertisementObservation",
     "AdvertisementScore",
     "AdvertisementSource",
