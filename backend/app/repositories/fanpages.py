@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models import Fanpage
 from backend.app.repositories.base import BaseRepository
+from backend.app.utils.text_normalization import normalize_optional_search_text
 from backend.app.utils.url_safety import public_url_for_storage
 
 
@@ -75,6 +76,9 @@ class FanpageRepository(BaseRepository[Fanpage]):
                     "platform": item.platform.strip().casefold(),
                     "page_id": item.page_id,
                     "page_name": item.page_name,
+                    "page_name_normalized": normalize_optional_search_text(
+                        item.page_name
+                    ),
                     "page_url": public_url_for_storage(item.page_url),
                     "avatar_url": public_url_for_storage(item.avatar_url),
                     "followers": item.followers,
@@ -96,6 +100,14 @@ class FanpageRepository(BaseRepository[Fanpage]):
                         )
                         if has_name
                         else Fanpage.page_name
+                    ),
+                    "page_name_normalized": (
+                        case(
+                            (is_not_older, excluded.page_name_normalized),
+                            else_=Fanpage.page_name_normalized,
+                        )
+                        if has_name
+                        else Fanpage.page_name_normalized
                     ),
                     "page_url": case(
                         (
@@ -133,6 +145,7 @@ class FanpageRepository(BaseRepository[Fanpage]):
             else:
                 set_clause = {
                     "page_name": Fanpage.page_name,
+                    "page_name_normalized": Fanpage.page_name_normalized,
                     "page_url": func.coalesce(Fanpage.page_url, excluded.page_url),
                     "avatar_url": func.coalesce(
                         Fanpage.avatar_url, excluded.avatar_url

@@ -12,6 +12,7 @@ from sqlalchemy import (
     Table,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
@@ -103,6 +104,13 @@ class Domain(UUIDPrimaryKey, TimestampMixin, Base):
             "registrable_domain",
             "verification_status",
         ),
+        Index(
+            "ix_domains_verified_registrable_trgm",
+            "registrable_domain",
+            postgresql_using="gin",
+            postgresql_ops={"registrable_domain": "gin_trgm_ops"},
+            postgresql_where=text("((verification_status)::text = 'verified'::text)"),
+        ).ddl_if(dialect="postgresql"),
     )
 
     hostname: Mapped[str] = mapped_column(String(253), nullable=False)

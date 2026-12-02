@@ -1,5 +1,6 @@
 """Small, session-scoped data access objects; repositories never commit."""
 
+from backend.app.repositories.ad_search import AdSearchRepository
 from backend.app.repositories.advertisements import AdvertisementRepository
 from backend.app.repositories.base import BaseRepository
 from backend.app.repositories.creatives import CreativeRepository
@@ -13,6 +14,7 @@ from backend.app.repositories.observations import AdvertisementObservationReposi
 from backend.app.repositories.sources import AdvertisementSourceRepository
 
 __all__ = [
+    "AdSearchRepository",
     "AdvertisementObservationRepository",
     "AdvertisementRepository",
     "AdvertisementSourceRepository",

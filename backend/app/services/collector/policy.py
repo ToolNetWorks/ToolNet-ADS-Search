@@ -101,6 +101,24 @@ class SourcePolicyRegistry:
             scope="none",
         )
 
+    def storable_providers(self) -> frozenset[str]:
+        """Return providers whose current registry policy grants durable storage."""
+
+        return frozenset(
+            provider
+            for provider, policy in self._policies.items()
+            if policy.storage_right == "storable"
+        )
+
+    def allowed_countries_by_provider(self) -> dict[str, frozenset[str] | None]:
+        """Return per-provider country allowlists for active storable providers."""
+
+        return {
+            provider: policy.allowed_countries
+            for provider, policy in self._policies.items()
+            if policy.storage_right == "storable"
+        }
+
     def require_storable(
         self,
         provider: str,

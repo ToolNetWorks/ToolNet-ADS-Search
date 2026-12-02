@@ -44,7 +44,7 @@ _REAL_CONNECT = socket.socket.connect
 _REAL_CONNECT_EX = socket.socket.connect_ex
 _REAL_CREATE_CONNECTION = socket.create_connection
 _REAL_GETADDRINFO = socket.getaddrinfo
-EXPECTED_REVISION = "188e470f575e"
+EXPECTED_REVISION = "dc37bcce0f99"
 
 
 def _validate_local_test_url() -> str:
@@ -195,7 +195,8 @@ async def test_postgres_supports_vietnamese_fts_and_assesses_optional_extensions
                 "NOT EXISTS(SELECT 1 FROM pg_ts_config WHERE cfgname = 'vietnamese'), "
                 "EXISTS(SELECT 1 FROM pg_available_extensions WHERE name = 'pg_trgm'), "
                 "EXISTS(SELECT 1 FROM pg_available_extensions WHERE name = 'unaccent'), "
-                "EXISTS(SELECT 1 FROM pg_extension WHERE extname IN ('pg_trgm', 'unaccent'))"
+                "EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'), "
+                "EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'unaccent')"
             )
         )
         (
@@ -203,13 +204,15 @@ async def test_postgres_supports_vietnamese_fts_and_assesses_optional_extensions
             no_vietnamese_dictionary,
             trgm_available,
             unaccent_available,
-            installed,
+            trgm_installed,
+            unaccent_installed,
         ) = result.one()
         assert simple_available
         assert no_vietnamese_dictionary
         assert trgm_available
         assert unaccent_available
-        assert not installed
+        assert trgm_installed
+        assert not unaccent_installed
 
 
 @pytest.mark.asyncio

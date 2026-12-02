@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models import Advertisement
 from backend.app.repositories.base import BaseRepository
+from backend.app.utils.text_normalization import normalize_optional_search_text
 from backend.app.utils.url_safety import public_url_for_storage
 
 
@@ -130,6 +131,11 @@ class AdvertisementRepository(BaseRepository[Advertisement]):
                 "title": item.title,
                 "body": item.body,
                 "description": item.description,
+                "title_normalized": normalize_optional_search_text(item.title),
+                "body_normalized": normalize_optional_search_text(item.body),
+                "description_normalized": normalize_optional_search_text(
+                    item.description
+                ),
                 "cta": item.cta,
                 "landing_url": public_url_for_storage(item.landing_url),
                 "status": item.status,
@@ -241,6 +247,39 @@ class AdvertisementRepository(BaseRepository[Advertisement]):
             "title": keep_newer_or_fill(excluded.title),
             "body": keep_newer_or_fill(excluded.body),
             "description": keep_newer_or_fill(excluded.description),
+            "title_normalized": case(
+                (
+                    is_not_older,
+                    case(
+                        (excluded.title.is_not(None), excluded.title_normalized),
+                        else_=Advertisement.title_normalized,
+                    ),
+                ),
+                else_=Advertisement.title_normalized,
+            ),
+            "body_normalized": case(
+                (
+                    is_not_older,
+                    case(
+                        (excluded.body.is_not(None), excluded.body_normalized),
+                        else_=Advertisement.body_normalized,
+                    ),
+                ),
+                else_=Advertisement.body_normalized,
+            ),
+            "description_normalized": case(
+                (
+                    is_not_older,
+                    case(
+                        (
+                            excluded.description.is_not(None),
+                            excluded.description_normalized,
+                        ),
+                        else_=Advertisement.description_normalized,
+                    ),
+                ),
+                else_=Advertisement.description_normalized,
+            ),
             "cta": keep_newer_or_fill(excluded.cta),
             "landing_url": keep_newer_or_fill(excluded.landing_url),
             "status": case(
@@ -302,6 +341,18 @@ class AdvertisementRepository(BaseRepository[Advertisement]):
             "body": func.coalesce(Advertisement.body, excluded.body),
             "description": func.coalesce(
                 Advertisement.description, excluded.description
+            ),
+            "title_normalized": case(
+                (Advertisement.title.is_(None), excluded.title_normalized),
+                else_=Advertisement.title_normalized,
+            ),
+            "body_normalized": case(
+                (Advertisement.body.is_(None), excluded.body_normalized),
+                else_=Advertisement.body_normalized,
+            ),
+            "description_normalized": case(
+                (Advertisement.description.is_(None), excluded.description_normalized),
+                else_=Advertisement.description_normalized,
             ),
             "cta": func.coalesce(Advertisement.cta, excluded.cta),
             "landing_url": func.coalesce(

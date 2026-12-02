@@ -1,0 +1,359 @@
+"""Local-first search request, filter, freshness, coverage, and response contracts."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+from backend.app.providers.gateway.schemas import CacheState
+from backend.app.schemas.search import Cursor, SearchMode, SearchQuery
+from backend.app.services.search.exceptions import (
+    UnsupportedFilterError,
+    UnsupportedSortError,
+)
+from backend.app.services.search.schemas import SearchAd
+
+SearchExecutionMode = Literal["local_only", "auto", "refresh"]
+DataSource = Literal["local", "gateway", "hybrid"]
+FreshnessStatus = Literal["empty", "fresh", "partial_stale", "stale", "unknown"]
+CoverageStatus = Literal["empty", "insufficient", "partial_observed", "unknown"]
+LocalAdStatus = Literal["active", "inactive", "paused", "unknown"]
+LocalActiveStatusFilter = Literal["all", "active", "inactive", "paused", "unknown"]
+LocalSortField = Literal[
+    "relevance",
+    "start_date",
+    "running_days",
+    "first_seen_at",
+    "last_seen_at",
+]
+LocalSortDirection = Literal["asc", "desc"]
+
+_DEFERRED_FILTER_FIELDS: tuple[str, ...] = (
+    "scaling_score_min",
+    "scaling_score_max",
+    "estimated_spend_min",
+    "estimated_spend_max",
+    "estimated_reach_min",
+    "estimated_reach_max",
+    "duplicate_count_min",
+    "duplicate_count_max",
+    "burst_index_min",
+    "burst_index_max",
+)
+
+
+class LocalSearchFilters(BaseModel):
+    """Supported local PostgreSQL filters; deferred metrics fail closed if set."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    country: str | None = Field(default=None, pattern=r"^(?:[A-Z]{2}|ALL)$")
+    language: str | None = Field(default=None, min_length=1, max_length=35)
+    platform: str | None = Field(default=None, min_length=1, max_length=32)
+    publisher_platforms: list[str] = Field(default_factory=list, max_length=20)
+    publisher_platform_match_all: bool = False
+    media_type: Literal["all", "image", "video"] = "all"
+    active_status: LocalActiveStatusFilter = "all"
+    statuses: list[LocalAdStatus] | None = Field(default=None, min_length=1, max_length=4)
+    page_id: str | None = Field(default=None, min_length=1, max_length=255)
+    fanpage_name: str | None = Field(default=None, min_length=1, max_length=500)
+    verified_domain: str | None = Field(default=None, min_length=1, max_length=253)
+    category: str | None = Field(default=None, min_length=1, max_length=255)
+    start_date_from: date | None = None
+    start_date_to: date | None = None
+    end_date_from: date | None = None
+    end_date_to: date | None = None
+    min_running_days: int | None = Field(default=None, ge=1, le=36500)
+    max_running_days: int | None = Field(default=None, ge=1, le=36500)
+
+    # Deferred TASK 07–11 metrics: explicitly rejected rather than silently ignored.
+    scaling_score_min: float | None = None
+    scaling_score_max: float | None = None
+    estimated_spend_min: float | None = None
+    estimated_spend_max: float | None = None
+    estimated_reach_min: int | None = None
+    estimated_reach_max: int | None = None
+    duplicate_count_min: int | None = None
+    duplicate_count_max: int | None = None
+    burst_index_min: float | None = None
+    burst_index_max: float | None = None
+
+    @field_validator("country", mode="before")
+    @classmethod
+    def normalize_country(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            stripped = value.strip().upper()
+            return stripped or None
+        return value
+
+    @field_validator("platform", "language", mode="before")
+    @classmethod
+    def normalize_lowercase_identifier(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            stripped = value.strip().casefold()
+            return stripped or None
+        return value
+
+    @field_validator("publisher_platforms")
+    @classmethod
+    def normalize_publisher_platforms(cls, values: list[str]) -> list[str]:
+        if any(not item.strip() for item in values):
+            raise ValueError("Publisher platforms cannot contain blank values.")
+        return sorted({item.strip().casefold() for item in values})
+
+    @field_validator("verified_domain")
+    @classmethod
+    def normalize_verified_domain(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        candidate = value.strip().casefold().rstrip(".")
+        if (
+            not candidate
+            or "://" in candidate
+            or "/" in candidate
+            or " " in candidate
+            or "." not in candidate
+        ):
+            raise ValueError("verified_domain must be a valid hostname or domain.")
+        return candidate
+
+    @model_validator(mode="after")
+    def validate_ranges_and_deferred_filters(self) -> LocalSearchFilters:
+        for field_name in _DEFERRED_FILTER_FIELDS:
+            if getattr(self, field_name) is not None:
+                raise UnsupportedFilterError(field_name)
+
+        if self.active_status != "all" and self.statuses is not None:
+            raise ValueError(
+                "Specify either active_status or statuses, not both simultaneously."
+            )
+        if self.statuses is not None:
+            self.statuses = sorted(set(self.statuses))
+
+        if (
+            self.start_date_from is not None
+            and self.start_date_to is not None
+            and self.start_date_from > self.start_date_to
+        ):
+            raise ValueError("start_date_from must not exceed start_date_to.")
+        if (
+            self.end_date_from is not None
+            and self.end_date_to is not None
+            and self.end_date_from > self.end_date_to
+        ):
+            raise ValueError("end_date_from must not exceed end_date_to.")
+        if (
+            self.min_running_days is not None
+            and self.max_running_days is not None
+            and self.min_running_days > self.max_running_days
+        ):
+            raise ValueError("min_running_days must not exceed max_running_days.")
+        return self
+
+
+class LocalSearchQuery(BaseModel):
+    """Submitted local-first search query supporting optional browse mode."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    keyword: str | None = Field(default=None, min_length=1, max_length=250)
+    mode: SearchMode = "keyword"
+    exact_match: bool = False
+    provider: str = Field(
+        default="toolzerhub",
+        pattern=r"^[a-z0-9][a-z0-9_-]{0,99}$",
+    )
+    filters: LocalSearchFilters = Field(default_factory=LocalSearchFilters)
+    sort_by: str | None = None
+    sort_direction: LocalSortDirection = "desc"
+    page_size: int = Field(default=20, ge=1, le=100)
+    cursor: Cursor | None = None
+
+    @field_validator("keyword")
+    @classmethod
+    def validate_searchable_keyword(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not any(character.isalnum() for character in value):
+            raise ValueError("Search query must contain letters or numbers")
+        return value
+
+    @model_validator(mode="after")
+    def validate_sort_and_exact_mode(self) -> LocalSearchQuery:
+        if self.mode == "exact" and self.keyword is None:
+            raise ValueError("Exact match mode requires a keyword.")
+        if self.mode == "exact":
+            self.exact_match = True
+
+        resolved_sort = self.sort_by
+        if resolved_sort is None:
+            resolved_sort = "relevance" if self.keyword is not None else "last_seen_at"
+
+        supported_sorts: frozenset[str] = frozenset(
+            {"relevance", "start_date", "running_days", "first_seen_at", "last_seen_at"}
+        )
+        if resolved_sort not in supported_sorts:
+            raise UnsupportedSortError(resolved_sort)
+        if resolved_sort == "relevance" and self.keyword is None:
+            raise UnsupportedSortError("relevance")
+        self.sort_by = resolved_sort
+        return self
+
+    @property
+    def resolved_sort_by(self) -> LocalSortField:
+        assert self.sort_by in {
+            "relevance",
+            "start_date",
+            "running_days",
+            "first_seen_at",
+            "last_seen_at",
+        }
+        return self.sort_by  # type: ignore[return-value]
+
+    @classmethod
+    def from_search_query(
+        cls,
+        query: SearchQuery,
+        *,
+        filters: LocalSearchFilters | None = None,
+        sort_by: LocalSortField | None = None,
+        sort_direction: LocalSortDirection = "desc",
+        cursor: Cursor | None = None,
+        page_size: int | None = None,
+    ) -> LocalSearchQuery:
+        """Adapt shared `SearchQuery` (Keyword / Vision / Video) to local search."""
+
+        merged_filters = filters or LocalSearchFilters(
+            country=query.country,
+            active_status=query.active_status,
+            media_type=query.media_type,
+        )
+        return cls(
+            keyword=query.keyword,
+            mode=query.mode,
+            exact_match=query.exact_match,
+            provider=query.provider,
+            filters=merged_filters,
+            sort_by=sort_by,
+            sort_direction=sort_direction,
+            page_size=page_size if page_size is not None else query.page_size,
+            cursor=cursor,
+        )
+
+
+class LocalSearchAd(SearchAd):
+    """Local advertisement search result preserving NormalizedAd & SearchAd compatibility."""
+
+    platform: str
+    status: LocalAdStatus
+    country_code: str | None = None
+    language: str | None = None
+    category: str | None = None
+    verified_domains: list[str] = Field(default_factory=list)
+    first_seen_at: datetime
+    last_seen_at: datetime
+    source_updated_at: datetime | None = None
+    running_days: int | None = None
+    running_days_basis: Literal["start_to_end", "start_to_last_seen"] | None = None
+    running_days_cutoff: date | None = None
+    providers: list[str] = Field(default_factory=list)
+    observed_scope: str | None = None
+    creative_media_types: list[str] = Field(default_factory=list)
+
+
+class FreshnessAssessment(BaseModel):
+    """Transparent freshness summary derived strictly from observed timestamps."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: FreshnessStatus
+    last_observed_at: datetime | None = None
+    oldest_observed_at: datetime | None = None
+    latest_source_updated_at: datetime | None = None
+    fresh_item_count: int = Field(default=0, ge=0)
+    stale_item_count: int = Field(default=0, ge=0)
+    freshness_threshold_seconds: int = Field(ge=1)
+    provenance_scopes: list[str] = Field(default_factory=list)
+    providers: list[str] = Field(default_factory=list)
+    note: str
+
+
+class CoverageAssessment(BaseModel):
+    """Observed database coverage evaluation without claiming full Meta coverage."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: CoverageStatus
+    returned_count: int = Field(ge=0)
+    has_more: bool
+    min_results_threshold: int = Field(ge=1)
+    effective_min_results: int = Field(ge=1)
+    is_narrow_scope: bool = False
+    scope_description: str
+    disclaimer: str = (
+        "Observed local database scope only; does not cover the full Meta Ads Library."
+    )
+
+
+class UpstreamAccessContext(BaseModel):
+    """Fail-closed authorization and budget gate for Gateway calls."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    authorized: bool = False
+    remaining_customer_budget: int = Field(default=0, ge=0)
+    provider_quota_available: bool = False
+    max_upstream_pages: int = Field(default=1, ge=1, le=3)
+    actor_scope: str | None = None
+
+
+class LocalFirstSearchRequest(BaseModel):
+    """Orchestration request combining local query, execution mode, and access gate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: LocalSearchQuery
+    execution_mode: SearchExecutionMode | None = None
+    upstream_access: UpstreamAccessContext = Field(
+        default_factory=UpstreamAccessContext
+    )
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class LocalFirstSearchResponse(BaseModel):
+    """Unified local-first search response distinguishing local vs upstream origin."""
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[LocalSearchAd]
+    returned_count: int = Field(ge=0)
+    has_more: bool
+    next_cursor: Cursor | None = None
+    search_mode: SearchExecutionMode
+    data_source: DataSource
+    freshness_status: FreshnessStatus
+    coverage_status: CoverageStatus
+    last_observed_at: datetime | None = None
+    upstream_attempted: bool
+    upstream_status: str
+    partial_result: bool
+    query_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    oldest_observed_at: datetime | None = None
+    latest_source_updated_at: datetime | None = None
+    freshness: FreshnessAssessment
+    coverage: CoverageAssessment
+    gateway_requests_made: int = Field(default=0, ge=0)
+    gateway_cache_state: CacheState | None = None
+    upstream_scope_note: str | None = None
+    pagination_consistency_note: str = (
+        "Keyset pagination reflects committed database snapshots at read time; "
+        "concurrent ingestion may shift boundary items."
+    )

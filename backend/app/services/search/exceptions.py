@@ -1,4 +1,9 @@
-from backend.app.core.exceptions import NotFoundError, ValidationError
+from backend.app.core.exceptions import (
+    ConfigurationError,
+    DatabaseError,
+    NotFoundError,
+    ValidationError,
+)
 
 
 class UnsupportedProviderError(ValidationError):
@@ -12,6 +17,15 @@ class UnsupportedFilterError(ValidationError):
     def __init__(self, field: str):
         self.field = field
         self.message = f"Provider does not support the requested {field}"
+        super().__init__()
+
+
+class UnsupportedSortError(ValidationError):
+    code = "UNSUPPORTED_SEARCH_SORT"
+
+    def __init__(self, sort_by: str):
+        self.sort_by = sort_by
+        self.message = f"Search does not support sorting by {sort_by}"
         super().__init__()
 
 
@@ -33,3 +47,14 @@ class PageContextRequiredError(ValidationError):
 class AdNotFoundError(NotFoundError):
     code = "AD_NOT_FOUND"
     message = "The requested ad was not found"
+
+
+class LocalSearchDisabledError(ConfigurationError):
+    code = "LOCAL_SEARCH_DISABLED"
+    message = "Local database search is disabled"
+
+
+class LocalSearchTimeoutError(DatabaseError):
+    code = "LOCAL_SEARCH_TIMEOUT"
+    status_code = 504
+    message = "Local search query timed out"

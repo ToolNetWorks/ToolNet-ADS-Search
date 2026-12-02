@@ -1,16 +1,10 @@
-import re
-import unicodedata
-
 from backend.app.schemas.ads import NormalizedAd
 from backend.app.services.search.schemas import RelevanceScore, SearchAd, SearchMode
+from backend.app.utils.text_normalization import normalize_search_text
 
 
 def normalize_text(value: str | None) -> str:
-    if not value:
-        return ""
-    decomposed = unicodedata.normalize("NFKD", value.casefold()).replace("đ", "d")
-    unaccented = "".join(char for char in decomposed if not unicodedata.combining(char))
-    return " ".join(re.findall(r"[^\W_]+", unaccented))
+    return normalize_search_text(value)
 
 
 def _contains_phrase(text: str, phrase: str) -> bool:

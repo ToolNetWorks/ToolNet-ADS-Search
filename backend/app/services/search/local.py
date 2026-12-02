@@ -1,0 +1,373 @@
+"""Local PostgreSQL advertisement search service with source policy enforcement."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime
+from typing import cast
+
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core.config import Settings, get_settings
+from backend.app.core.exceptions import DatabaseError
+from backend.app.db.session import session_transaction
+from backend.app.repositories.ad_search import (
+    AdSearchRepository,
+    LocalAdCursorKey,
+    LocalAdSearchCriteria,
+    LocalAdSearchPage,
+    LocalAdSearchRow,
+)
+from backend.app.schemas.ads import AdMedia, MetricRange, NormalizedAd
+from backend.app.services.collector.policy import SourcePolicyRegistry
+from backend.app.services.search.exceptions import (
+    LocalSearchDisabledError,
+    LocalSearchTimeoutError,
+    UnsupportedFilterError,
+)
+from backend.app.services.search.freshness import evaluate_freshness_and_coverage
+from backend.app.services.search.local_schemas import (
+    LocalAdStatus,
+    LocalFirstSearchResponse,
+    LocalSearchAd,
+    LocalSearchQuery,
+    SearchExecutionMode,
+)
+from backend.app.services.search.pagination import (
+    decode_and_validate_local_cursor,
+    encode_local_cursor,
+    local_query_fingerprint,
+)
+from backend.app.services.search.relevance import score_ad
+from backend.app.services.search.schemas import RelevanceScore
+from backend.app.utils.text_normalization import normalize_search_text
+
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class LocalSearchService:
+    """Query local Neon/PostgreSQL advertisements with provenance and cursor safety."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings | None = None,
+        policy_registry: SourcePolicyRegistry | None = None,
+        session_factory: SessionFactory | None = None,
+        clock: Callable[[], datetime] | None = None,
+        query_timeout_ms: int | None = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self.policy_registry = policy_registry or SourcePolicyRegistry()
+        self._session_factory: SessionFactory = session_factory or session_transaction
+        self._clock = clock or _utc_now
+        self._query_timeout_ms = query_timeout_ms
+
+    async def search(
+        self,
+        query: LocalSearchQuery,
+        *,
+        execution_mode: SearchExecutionMode = "local_only",
+    ) -> LocalFirstSearchResponse:
+        """Execute bounded local PostgreSQL search and evaluate freshness/coverage."""
+
+        if not self.settings.local_search_enabled:
+            raise LocalSearchDisabledError()
+        if query.page_size > self.settings.local_search_max_page_size:
+            raise UnsupportedFilterError("page_size")
+
+        fingerprint = local_query_fingerprint(query)
+        sort_by = query.resolved_sort_by
+        cursor_key: LocalAdCursorKey | None = None
+        if query.cursor is not None:
+            cursor_key = decode_and_validate_local_cursor(
+                query.cursor,
+                expected_fingerprint=fingerprint,
+                sort_by=sort_by,
+                sort_direction=query.sort_direction,
+            )
+
+        evaluated_at = self._clock().astimezone(UTC)
+        permitted_providers = self.policy_registry.storable_providers()
+        if not permitted_providers:
+            freshness, coverage = evaluate_freshness_and_coverage(
+                items=[],
+                has_more=False,
+                query=query,
+                min_results=self.settings.local_search_min_results,
+                freshness_seconds=self.settings.local_search_freshness_seconds,
+                evaluated_at=evaluated_at,
+            )
+            return LocalFirstSearchResponse(
+                items=[],
+                returned_count=0,
+                has_more=False,
+                next_cursor=None,
+                search_mode=execution_mode,
+                data_source="local",
+                freshness_status=freshness.status,
+                coverage_status=coverage.status,
+                last_observed_at=None,
+                upstream_attempted=False,
+                upstream_status="not_attempted",
+                partial_result=False,
+                query_fingerprint=fingerprint,
+                oldest_observed_at=None,
+                latest_source_updated_at=None,
+                freshness=freshness,
+                coverage=coverage,
+                gateway_requests_made=0,
+                gateway_cache_state=None,
+            )
+
+        criteria = self._build_criteria(
+            query=query,
+            permitted_providers=permitted_providers,
+            evaluated_at=evaluated_at,
+            cursor_key=cursor_key,
+        )
+        page = await self._execute_search_transaction(criteria)
+
+        items = [self._to_local_search_ad(row, query=query) for row in page.rows]
+        next_cursor = (
+            encode_local_cursor(
+                page.rows[-1],
+                fingerprint=fingerprint,
+                sort_by=sort_by,
+                sort_direction=query.sort_direction,
+            )
+            if page.has_more and page.rows
+            else None
+        )
+        freshness, coverage = evaluate_freshness_and_coverage(
+            items=items,
+            has_more=page.has_more,
+            query=query,
+            min_results=self.settings.local_search_min_results,
+            freshness_seconds=self.settings.local_search_freshness_seconds,
+            evaluated_at=evaluated_at,
+        )
+        return LocalFirstSearchResponse(
+            items=items,
+            returned_count=len(items),
+            has_more=page.has_more,
+            next_cursor=next_cursor,
+            search_mode=execution_mode,
+            data_source="local",
+            freshness_status=freshness.status,
+            coverage_status=coverage.status,
+            last_observed_at=freshness.last_observed_at,
+            upstream_attempted=False,
+            upstream_status="not_attempted",
+            partial_result=False,
+            query_fingerprint=fingerprint,
+            oldest_observed_at=freshness.oldest_observed_at,
+            latest_source_updated_at=freshness.latest_source_updated_at,
+            freshness=freshness,
+            coverage=coverage,
+            gateway_requests_made=0,
+            gateway_cache_state=None,
+        )
+
+    def _build_criteria(
+        self,
+        *,
+        query: LocalSearchQuery,
+        permitted_providers: frozenset[str],
+        evaluated_at: datetime,
+        cursor_key: LocalAdCursorKey | None,
+    ) -> LocalAdSearchCriteria:
+        f = query.filters
+        country_code = None if f.country in (None, "ALL") else f.country
+        statuses: frozenset[str] | None = None
+        if f.statuses is not None:
+            statuses = frozenset(f.statuses)
+        elif f.active_status != "all":
+            statuses = frozenset({f.active_status})
+
+        timeout_ms = (
+            self._query_timeout_ms
+            if self._query_timeout_ms is not None
+            else self.settings.search_db_query_timeout * 1000
+        )
+        return LocalAdSearchCriteria(
+            permitted_providers=permitted_providers,
+            provider_allowed_countries=self.policy_registry.allowed_countries_by_provider(),
+            evaluated_at=evaluated_at,
+            keyword=query.keyword,
+            normalized_keyword=normalize_search_text(query.keyword),
+            exact_match=query.exact_match,
+            search_mode=query.mode,
+            country_code=country_code,
+            language=f.language,
+            platform=f.platform,
+            publisher_platforms=tuple(f.publisher_platforms),
+            publisher_platform_match_all=f.publisher_platform_match_all,
+            media_type=f.media_type,
+            statuses=statuses,
+            page_id=f.page_id,
+            fanpage_name=f.fanpage_name,
+            verified_domain=f.verified_domain,
+            category=f.category,
+            start_date_from=f.start_date_from,
+            start_date_to=f.start_date_to,
+            end_date_from=f.end_date_from,
+            end_date_to=f.end_date_to,
+            min_running_days=f.min_running_days,
+            max_running_days=f.max_running_days,
+            sort_by=query.resolved_sort_by,
+            sort_direction=query.sort_direction,
+            page_size=query.page_size,
+            cursor_key=cursor_key,
+            query_timeout_ms=timeout_ms,
+        )
+
+    async def _execute_search_transaction(
+        self, criteria: LocalAdSearchCriteria
+    ) -> LocalAdSearchPage:
+        timeout_seconds = max(
+            0.05,
+            (criteria.query_timeout_ms or 30_000) / 1000.0 + 1.0,
+        )
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                async with self._session_factory() as session:
+                    return await AdSearchRepository(session).search(criteria)
+        except TimeoutError:
+            raise LocalSearchTimeoutError() from None
+        except SQLAlchemyError as exc:
+            if _is_timeout_db_error(exc):
+                raise LocalSearchTimeoutError() from None
+            raise DatabaseError() from None
+
+    def _to_local_search_ad(
+        self, row: LocalAdSearchRow, *, query: LocalSearchQuery
+    ) -> LocalSearchAd:
+        providers = sorted({source.provider for source in row.sources})
+        primary_provider = providers[0] if providers else "unknown"
+
+        permitted_media: list[AdMedia] = []
+        creative_media_types: set[str] = set()
+        for creative in row.creatives:
+            if creative.media_type in {"image", "video"}:
+                creative_media_types.add(creative.media_type)
+            policy = self.policy_registry.get(creative.source_provider)
+            if (
+                policy.storage_right == "storable"
+                and policy.allow_creative_urls
+                and creative.media_url_kind == "public"
+                and creative.media_url is not None
+                and creative.media_type in {"image", "video"}
+            ):
+                media_type = cast("str", creative.media_type)
+                permitted_media.append(
+                    AdMedia(
+                        type=media_type,  # type: ignore[arg-type]
+                        url=creative.media_url,
+                        thumbnail_url=creative.thumbnail_url,
+                    )
+                )
+
+        impressions = (
+            MetricRange(lower=row.impressions_min, upper=row.impressions_max)
+            if row.impressions_min is not None or row.impressions_max is not None
+            else None
+        )
+        is_active: bool | None
+        if row.status == "active":
+            is_active = True
+        elif row.status == "inactive":
+            is_active = False
+        else:
+            is_active = None
+
+        relevance: RelevanceScore | None = None
+        if query.keyword is not None:
+            relevance = _build_relevance_score(
+                row=row, primary_provider=primary_provider, query=query
+            )
+
+        return LocalSearchAd(
+            provider=primary_provider,
+            library_id=row.library_id,
+            page_id=row.page_id,
+            page_name=row.page_name,
+            page_url=row.page_url,
+            title=row.title,
+            body=row.body,
+            description=row.description,
+            cta_text=row.cta,
+            landing_url=row.landing_url,
+            start_date=row.start_date.isoformat() if row.start_date else None,
+            end_date=row.end_date.isoformat() if row.end_date else None,
+            is_active=is_active,
+            platforms=list(row.publisher_platforms),
+            media=permitted_media,
+            impressions=impressions,
+            relevance=relevance,
+            platform=row.platform,
+            status=cast(LocalAdStatus, row.status),
+            country_code=row.country_code,
+            language=row.language,
+            category=row.category,
+            verified_domains=list(row.verified_domains),
+            first_seen_at=row.first_seen_at,
+            last_seen_at=row.last_seen_at,
+            source_updated_at=(
+                row.latest_observation.source_updated_at
+                if row.latest_observation is not None
+                else None
+            ),
+            running_days=row.running_days,
+            running_days_basis=row.running_days_basis,
+            running_days_cutoff=row.running_days_cutoff,
+            providers=providers,
+            observed_scope=(
+                row.latest_observation.observed_scope
+                if row.latest_observation is not None
+                else None
+            ),
+            creative_media_types=sorted(creative_media_types),
+        )
+
+
+def _build_relevance_score(
+    *, row: LocalAdSearchRow, primary_provider: str, query: LocalSearchQuery
+) -> RelevanceScore:
+    assert query.keyword is not None
+    normalized_ad = NormalizedAd(
+        provider=primary_provider,
+        library_id=row.library_id,
+        page_id=row.page_id,
+        page_name=row.page_name,
+        title=row.title,
+        body=row.body,
+        description=row.description,
+    )
+    text_score = score_ad(normalized_ad, query.keyword, query.mode)
+    if row.relevance_bp is None:
+        return text_score
+    sql_total = min(100.0, max(0.0, round(row.relevance_bp / 10_000.0, 4)))
+    return RelevanceScore(
+        total=sql_total,
+        product_match=text_score.product_match,
+        title_match=text_score.title_match,
+        body_match=text_score.body_match,
+        exact_phrase=text_score.exact_phrase,
+    )
+
+
+def _is_timeout_db_error(exc: SQLAlchemyError) -> bool:
+    orig = getattr(exc, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    if sqlstate == "57014":  # PostgreSQL query_canceled (statement_timeout)
+        return True
+    name = type(orig).__name__ if orig is not None else type(exc).__name__
+    return "QueryCanceled" in name or "Timeout" in name

@@ -6,19 +6,23 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Computed,
     Date,
     ForeignKeyConstraint,
     Index,
     String,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from backend.app.db.base import Base, TimestampMixin, UTCDateTime, UUIDPrimaryKey
 from backend.app.models._types import JSONDocument
 from backend.app.models.domain import advertisement_domains
+from backend.app.utils.text_normalization import normalize_optional_search_text
 from backend.app.utils.url_safety import public_url_for_storage
 
 if TYPE_CHECKING:
@@ -85,6 +89,18 @@ class Advertisement(UUIDPrimaryKey, TimestampMixin, Base):
             postgresql_where=text("start_date IS NOT NULL"),
         ),
         Index("ix_advertisements_last_seen_at", text("last_seen_at DESC")),
+        Index("ix_advertisements_first_seen_at", text("first_seen_at DESC")),
+        Index("ix_advertisements_library_id", "library_id"),
+        Index(
+            "ix_advertisements_page_id",
+            "page_id",
+            postgresql_where=text("page_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_advertisements_publisher_platforms",
+            "publisher_platforms",
+            postgresql_using="gin",
+        ).ddl_if(dialect="postgresql"),
         Index(
             "ix_advertisements_search_text_fts",
             text(
@@ -95,6 +111,18 @@ class Advertisement(UUIDPrimaryKey, TimestampMixin, Base):
             ),
             postgresql_using="gin",
         ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_advertisements_search_vector",
+            "search_vector",
+            postgresql_using="gin",
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_advertisements_title_norm_trgm",
+            "title_normalized",
+            postgresql_using="gin",
+            postgresql_ops={"title_normalized": "gin_trgm_ops"},
+            postgresql_where=text("title_normalized IS NOT NULL"),
+        ).ddl_if(dialect="postgresql"),
     )
 
     platform: Mapped[str] = mapped_column(String(32), nullable=False, default="meta")
@@ -103,6 +131,18 @@ class Advertisement(UUIDPrimaryKey, TimestampMixin, Base):
     title: Mapped[str | None] = mapped_column(String(1000))
     body: Mapped[str | None] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
+    title_normalized: Mapped[str | None] = mapped_column(Text)
+    body_normalized: Mapped[str | None] = mapped_column(Text)
+    description_normalized: Mapped[str | None] = mapped_column(Text)
+    search_vector: Mapped[str | None] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "(setweight(to_tsvector('simple'::regconfig, COALESCE(title_normalized, ''::text)), 'A'::\"char\") "
+            "|| setweight(to_tsvector('simple'::regconfig, COALESCE(body_normalized, ''::text)), 'B'::\"char\")) "
+            "|| setweight(to_tsvector('simple'::regconfig, COALESCE(description_normalized, ''::text)), 'C'::\"char\")",
+            persisted=True,
+        ),
+    )
     cta: Mapped[str | None] = mapped_column(String(255))
     landing_url: Mapped[str | None] = mapped_column(String(2048))
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
@@ -170,7 +210,25 @@ class Advertisement(UUIDPrimaryKey, TimestampMixin, Base):
         lazy="raise",
     )
 
+    @validates("title", "body", "description")
+    def sync_normalized_text_field(
+        self, key: str, value: str | None
+    ) -> str | None:
+        setattr(self, f"{key}_normalized", normalize_optional_search_text(value))
+        return value
+
     @validates("landing_url")
     def sanitize_landing_url(self, key: str, value: str | None) -> str | None:
         del key
         return public_url_for_storage(value)
+
+
+@event.listens_for(Advertisement, "before_insert")
+@event.listens_for(Advertisement, "before_update")
+def _populate_advertisement_normalized_fields(
+    mapper: object, connection: object, target: Advertisement
+) -> None:
+    del mapper, connection
+    target.title_normalized = normalize_optional_search_text(target.title)
+    target.body_normalized = normalize_optional_search_text(target.body)
+    target.description_normalized = normalize_optional_search_text(target.description)

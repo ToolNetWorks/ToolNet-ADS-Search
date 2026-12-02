@@ -1,7 +1,7 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-02 (UTC+7)
-Status: modular monolith; TASK 06.1, TASK 06.A, and TASK 06.2 (offline) are complete within their documented scope. TASK 06.3 is next. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
+Status: modular monolith; TASK 06.1, TASK 06.A, TASK 06.2 (offline), and TASK 06.3 (offline; Neon migration `dc37bcce0f99` pending) are complete within their documented scope. TASK 06.4 is next. This document distinguishes committed code from future expansion; planned paths are not empty packages in the repository.
 
 ## Overall architecture
 
@@ -38,6 +38,15 @@ Current implementation is primarily offline-capable domain services and persiste
 │   │   │   ├── vision/                 # OpenAI-compatible HTTP boundary
 │   │   │   └── toolzerhub/             # legacy fail-closed compatibility shim
 │   │   ├── repositories/               # async, session-injected persistence
+│   │   │   ├── ad_search.py            # PostgreSQL FTS/pg_trgm local search
+│   │   │   ├── advertisements.py
+│   │   │   ├── base.py
+│   │   │   ├── creatives.py
+│   │   │   ├── domains.py
+│   │   │   ├── fanpages.py
+│   │   │   ├── ingestion.py
+│   │   │   ├── observations.py
+│   │   │   └── sources.py
 │   │   ├── schemas/
 │   │   │   ├── ads.py                  # provider-neutral normalized ADS
 │   │   │   └── search.py               # shared submitted SearchQuery contract
@@ -45,9 +54,21 @@ Current implementation is primarily offline-capable domain services and persiste
 │   │   │   ├── collector/              # demand-driven ingestion, policy, provenance
 │   │   │   ├── matching/
 │   │   │   ├── media/                  # processing and authorized URL adapters
-│   │   │   ├── search/
+│   │   │   ├── search/                 # Gateway SearchService + local-first search
+│   │   │   │   ├── exceptions.py
+│   │   │   │   ├── filters.py
+│   │   │   │   ├── freshness.py        # observed freshness & coverage assessment
+│   │   │   │   ├── local.py            # LocalSearchService (PostgreSQL + policy)
+│   │   │   │   ├── local_schemas.py    # LocalFirstSearch contracts
+│   │   │   │   ├── orchestration.py    # Local -> Strategy -> Gateway -> Mode A
+│   │   │   │   ├── pagination.py       # Gateway & local keyset cursors
+│   │   │   │   ├── relevance.py
+│   │   │   │   ├── schemas.py
+│   │   │   │   ├── service.py
+│   │   │   │   └── strategy.py         # LOCAL_ONLY / AUTO / REFRESH gates
 │   │   │   └── vision/                 # use cases, prompts and validation
 │   │   ├── utils/
+│   │   │   ├── text_normalization.py   # shared Vietnamese/Unicode normalization
 │   │   │   └── url_safety.py           # shared public-link sanitization
 │   │   └── main.py                     # ASGI composition root / create_app()
 │   ├── requirements*.txt
@@ -56,10 +77,11 @@ Current implementation is primarily offline-capable domain services and persiste
 ├── docs/                               # task reports
 ├── migrations/                         # root Alembic history; preserve revisions
 └── tests/
-    ├── fixtures/                       # synthetic offline fixtures (gateway, vision, video, matching, collector)
+    ├── fixtures/                       # synthetic offline fixtures (gateway, vision, video, matching, collector, local_search)
     ├── integration/
     │   ├── test_collector_postgres.py
     │   ├── test_database_foundation_postgres.py
+    │   ├── test_local_search_postgres.py
     │   ├── test_matching_integration.py
     │   └── test_video_source_integration.py
     └── unit/                            # domain/provider/config/startup tests

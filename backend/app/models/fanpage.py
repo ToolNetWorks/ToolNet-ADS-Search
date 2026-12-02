@@ -3,10 +3,19 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, String, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    event,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from backend.app.db.base import Base, TimestampMixin, UTCDateTime, UUIDPrimaryKey
+from backend.app.utils.text_normalization import normalize_optional_search_text
 from backend.app.utils.url_safety import public_url_for_storage
 
 if TYPE_CHECKING:
@@ -25,11 +34,26 @@ class Fanpage(UUIDPrimaryKey, TimestampMixin, Base):
         ),
         CheckConstraint("likes IS NULL OR likes >= 0", name="likes_nonnegative"),
         CheckConstraint("last_seen_at >= first_seen_at", name="seen_order"),
+        Index(
+            "ix_fanpages_page_name_fts",
+            text(
+                "to_tsvector('simple'::regconfig, COALESCE(page_name_normalized, ''::text))"
+            ),
+            postgresql_using="gin",
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_fanpages_page_name_trgm",
+            "page_name_normalized",
+            postgresql_using="gin",
+            postgresql_ops={"page_name_normalized": "gin_trgm_ops"},
+            postgresql_where=text("page_name_normalized IS NOT NULL"),
+        ).ddl_if(dialect="postgresql"),
     )
 
     platform: Mapped[str] = mapped_column(String(32), nullable=False)
     page_id: Mapped[str] = mapped_column(String(255), nullable=False)
     page_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    page_name_normalized: Mapped[str | None] = mapped_column(Text)
     page_url: Mapped[str | None] = mapped_column(String(2048))
     avatar_url: Mapped[str | None] = mapped_column(String(2048))
     followers: Mapped[int | None]
@@ -53,6 +77,12 @@ class Fanpage(UUIDPrimaryKey, TimestampMixin, Base):
             raise ValueError("Platform must be a nonempty identifier.")
         return value.strip().casefold()
 
+    @validates("page_name")
+    def sync_normalized_page_name(self, key: str, value: str) -> str:
+        del key
+        self.page_name_normalized = normalize_optional_search_text(value)
+        return value
+
     @validates("page_id")
     def validate_page_id(self, key: str, value: str) -> str:
         del key
@@ -61,3 +91,12 @@ class Fanpage(UUIDPrimaryKey, TimestampMixin, Base):
         if value != value.strip():
             raise ValueError("Page ID may not include leading or trailing whitespace.")
         return value
+
+
+@event.listens_for(Fanpage, "before_insert")
+@event.listens_for(Fanpage, "before_update")
+def _populate_fanpage_normalized_fields(
+    mapper: object, connection: object, target: Fanpage
+) -> None:
+    del mapper, connection
+    target.page_name_normalized = normalize_optional_search_text(target.page_name)

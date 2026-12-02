@@ -54,6 +54,14 @@ class Settings(BaseSettings):
     search_max_results: int = Field(default=100, ge=1)
     search_cache_ttl: int = Field(default=21600, ge=60)
 
+    # Local-first Search
+    local_search_enabled: bool = True
+    local_search_default_mode: Literal["local_only", "auto", "refresh"] = "local_only"
+    local_search_min_results: int = Field(default=10, ge=1, le=100)
+    local_search_freshness_seconds: int = Field(default=86400, ge=1, le=2_592_000)
+    local_search_max_page_size: int = Field(default=100, ge=1, le=100)
+    local_search_max_upstream_pages: int = Field(default=1, ge=1, le=3)
+
     # Database
     # DATABASE_URL is retained for legacy configuration only; ADS Search never
     # uses it as a fallback for its dedicated Search database.
@@ -148,6 +156,13 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     log_format: Literal["json", "console"] = "console"
+
+    @field_validator("local_search_default_mode", mode="before")
+    @classmethod
+    def normalize_local_search_mode(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().casefold()
+        return value
 
     @field_validator("ffmpeg_path", "ffprobe_path")
     @classmethod
