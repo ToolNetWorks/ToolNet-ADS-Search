@@ -9,10 +9,14 @@ import signal
 import time
 from pathlib import Path
 
-from backend.app.core.config import get_settings
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+from backend.app.core.config import Settings, get_settings
 from backend.app.core.logging import configure_logging, get_logger
 from backend.app.db.session import dispose_search_database
 from backend.app.providers.gateway.client import GatewayClient
+from backend.app.services.admin import load_active_benchmark_registry
 from backend.app.services.analytics.estimation import BenchmarkRegistry
 from backend.app.services.analytics.history.tracking import TrackingRefreshService
 from backend.app.services.analytics.scoring.service import AdScoringService
@@ -27,18 +31,20 @@ from backend.app.services.collector.synchronization import (
 from backend.app.services.search.service import SearchService
 
 
-def collector_queue() -> CollectorQueueService:
+async def _worker_benchmarks(settings: Settings) -> BenchmarkRegistry:
+    if settings.search_database_url is None:
+        return BenchmarkRegistry()
+    try:
+        return await load_active_benchmark_registry()
+    except (OperationalError, PoolTimeoutError, OSError) as exc:
+        get_logger(__name__).warning("worker_benchmarks_unavailable", error_type=type(exc).__name__)
+        return BenchmarkRegistry()
+
+
+async def collector_queue() -> CollectorQueueService:
     settings = get_settings()
     policies = configured_source_policies(settings)
-    benchmarks = BenchmarkRegistry()
-    if settings.search_database_url is not None:
-        from backend.app.services.admin import load_active_benchmark_registry
-        from backend.app.db.session import session_transaction
-        import asyncio
-        try:
-            benchmarks = asyncio.run(load_active_benchmark_registry(session_factory=session_transaction))
-        except Exception:
-            pass
+    benchmarks = await _worker_benchmarks(settings)
     return CollectorQueueService(
         settings.collector_queue_dir,
         AdsSynchronizationService(
@@ -55,7 +61,7 @@ async def run(kind: str) -> None:
     configure_logging()
     logger = get_logger(__name__)
     policies = configured_source_policies(settings)
-    queue = collector_queue()
+    queue = await collector_queue()
     tracking = TrackingRefreshService(
         policies,
         AdScoringService(settings=settings, policy_registry=policies),
@@ -122,7 +128,8 @@ async def main() -> None:
         if args.file is None:
             parser.error("enqueue requires --file")
         request = SyncRequest.model_validate_json(args.file.read_text())
-        print(await collector_queue().enqueue(request))
+        queue = await collector_queue()
+        print(await queue.enqueue(request))
         return
     await run(args.operation)
 

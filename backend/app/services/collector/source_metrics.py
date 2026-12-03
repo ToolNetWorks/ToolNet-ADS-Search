@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 
 from backend.app.schemas.ads import NormalizedAd
 from backend.app.schemas.metrics import (
@@ -12,7 +13,7 @@ from backend.app.schemas.metrics import (
 )
 
 
-def _media_type(ad: NormalizedAd) -> str | None:
+def _media_type(ad: NormalizedAd) -> Literal["image", "video", "mixed"] | None:
     media_types = {item.type for item in ad.media}
     if media_types == {"image", "video"}:
         return "mixed"
@@ -63,9 +64,8 @@ def build_source_metric_evidence(
             spend_min = ad.spend_min
             spend_max = ad.spend_max
             currency = ad.currency
-            if spend_min is not None or spend_max is not None:
-                if currency is None:
-                    spend_min = spend_max = None
+            if currency is None:
+                spend_min = spend_max = None
             audience = None
             if (
                 ad.estimated_audience_size_min is not None

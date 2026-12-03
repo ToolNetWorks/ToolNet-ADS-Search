@@ -146,6 +146,7 @@ class BatchIngestionCoordinator:
             policy=policy,
             query_fingerprint=query_fingerprint,
             reference_time=response_received_at,
+            cache_replay=cache_state in {"hit", "stale"},
         )
         all_skipped = [*prepared.skipped_records, *extra_skipped]
         batch_status: Literal["succeeded", "partial"] = (
@@ -179,6 +180,7 @@ class BatchIngestionCoordinator:
         policy: SourceStoragePolicy,
         query_fingerprint: str | None,
         reference_time: datetime,
+        cache_replay: bool,
     ) -> tuple[IngestionCounts, list[SkippedRecord]]:
         if not prepared.ads:
             return IngestionCounts(), []
@@ -373,10 +375,11 @@ class BatchIngestionCoordinator:
                 refresh_ingested_analytics,
             )
 
-            await ingest_metric_evidence_batch(
+            changed_records = await ingest_metric_evidence_batch(
                 session, records=metric_records, policy=policy, retention_expires_at=ret_expires,
+                cache_replay=cache_replay,
             )
-            await refresh_ingested_analytics(session, records=metric_records,
+            await refresh_ingested_analytics(session, records=changed_records,
                 policy_registry=self.policy_registry or SourcePolicyRegistry({policy.provider:policy}),
                 benchmarks=self.benchmarks, evaluated_at=reference_time)
 

@@ -53,9 +53,11 @@ class MetricEvidenceRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def upsert_batch(self, records: Sequence[MetricEvidenceUpsert]) -> int:
+    async def upsert_batch(
+        self, records: Sequence[MetricEvidenceUpsert], *, cache_replay: bool,
+    ) -> set[tuple[UUID, str]]:
         if not records:
-            return 0
+            return set()
         if len(records) > 6500:
             raise ValueError("Metric evidence batch exceeds 6500 rows.")
         ordered: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -83,7 +85,7 @@ class MetricEvidenceRepository:
                     raise ValueError("Conflicting metric evidence has the same source revision.")
             ordered[key] = values
         values_list = [ordered[key] for key in sorted(ordered)]
-        written = 0
+        written: set[tuple[UUID, str]] = set()
         for offset in range(0, len(values_list), 1000):
             statement = pg_insert(AdvertisementMetricEvidence).values(values_list[offset:offset + 1000])
             excluded = statement.excluded
@@ -94,9 +96,9 @@ class MetricEvidenceRepository:
                 set_={name: getattr(excluded, name) for name in (
                     "metric_classification", "lower_bound", "upper_bound", "observed_at", "source_updated_at", "expires_at", "fingerprint", "payload",
                 )},
-                where=and_(incoming_stamp >= current_stamp, AdvertisementMetricEvidence.fingerprint != excluded.fingerprint),
-            ).returning(AdvertisementMetricEvidence.id)
-            written += len((await self.session.execute(upsert)).all())
+                where=and_(literal(not cache_replay), incoming_stamp > current_stamp, AdvertisementMetricEvidence.fingerprint != excluded.fingerprint),
+            ).returning(AdvertisementMetricEvidence.advertisement_id, AdvertisementMetricEvidence.fingerprint)
+            written.update((ad_id, fingerprint) for ad_id, fingerprint in await self.session.execute(upsert))
         await self.session.flush()
         return written
 

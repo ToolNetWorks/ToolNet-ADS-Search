@@ -3,13 +3,15 @@ from __future__ import annotations
 import asyncio
 import importlib
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
+from backend.app import worker_main
 from backend.app.main import create_app
+from backend.app.services.analytics.estimation import BenchmarkRegistry
 from backend.app.services.collector.exceptions import (
     CollectorInputError,
     CollectorTimeoutError,
@@ -49,6 +51,22 @@ def _sync_result(req: SyncRequest) -> SyncResult:
         counts=IngestionCounts(records_received=1, records_inserted=1),
         gateway_requests_made=1,
     )
+
+
+@pytest.mark.asyncio
+async def test_worker_queue_awaits_configured_benchmarks(monkeypatch):
+    settings = make_collector_settings().model_copy(
+        update={"search_database_url": SecretStr("mocked-database")}
+    )
+    registry = BenchmarkRegistry()
+    load_registry = AsyncMock(return_value=registry)
+    monkeypatch.setattr(worker_main, "get_settings", lambda: settings)
+    monkeypatch.setattr(worker_main, "load_active_benchmark_registry", load_registry)
+
+    queue = await worker_main.collector_queue()
+
+    load_registry.assert_awaited_once_with()
+    assert queue.synchronization.coordinator.benchmarks is registry
 
 
 @pytest.mark.asyncio

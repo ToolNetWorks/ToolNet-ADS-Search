@@ -161,6 +161,10 @@ async def test_pg_cache_replay_does_not_overwrite_analytics_but_fresh_source_upd
     cached = await search(factory).search(LocalSearchQuery())
     assert cached.items[0].analytics.cost_metrics.estimated_cpc.value == Decimal("0.5")
     later = ESTIMATION_NOW + timedelta(hours=1)
+    await ingest(factory, full_evidence(clicks_min=50, clicks_max=50, observed_at=later),
+                 library=library, cache="stale")
+    stale = await search(factory, now=later).search(LocalSearchQuery())
+    assert stale.items[0].analytics == cached.items[0].analytics
     await ingest(factory,full_evidence(clicks_min=100,clicks_max=100,observed_at=later),library=library)
     fresh = await search(factory,now=later).search(LocalSearchQuery())
     assert fresh.items[0].analytics.cost_metrics.estimated_cpc.value == 1

@@ -28,22 +28,28 @@ from backend.app.services.collector.policy import (
 async def ingest_metric_evidence_batch(
     session: AsyncSession, *, records: Sequence[tuple[UUID, AdMetricEvidence]],
     policy: SourceStoragePolicy, retention_expires_at: datetime | None,
-) -> int:
+    cache_replay: bool,
+) -> list[tuple[UUID, AdMetricEvidence]]:
     if not records or not policy.allow_observations:
-        return 0
+        return []
     if policy.storage_right != "storable":
         raise ValueError("Metric evidence requires storage permission.")
     upserts = []
+    bundle_keys: list[set[tuple[UUID, str]]] = []
     for ad_id, evidence in records:
         if evidence.source_provider != policy.provider:
             raise ValueError("Metric evidence provider does not match source policy.")
+        keys: set[tuple[UUID, str]] = set()
+        bundle_keys.append(keys)
         for metric in normalize_metric_evidence(evidence):
             if policy.allowed_countries is not None and metric.metric_scope.geographic_scope not in {
                 f"country:{country}" for country in policy.allowed_countries
             }:
                 continue
+            keys.add((ad_id, metric.fingerprint))
             upserts.append(MetricEvidenceUpsert(advertisement_id=ad_id, metric=metric, expires_at=retention_expires_at))
-    return await MetricEvidenceRepository(session).upsert_batch(upserts)
+    written = await MetricEvidenceRepository(session).upsert_batch(upserts, cache_replay=cache_replay)
+    return [record for record, keys in zip(records, bundle_keys, strict=True) if keys & written]
 
 
 async def refresh_ingested_analytics(
