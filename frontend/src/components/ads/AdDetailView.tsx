@@ -1,6 +1,5 @@
 "use client";
 
-import { AdDetailSimulation } from "./AdDetailSimulation";
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { customerApi } from "@/lib/api";
@@ -16,7 +15,6 @@ import {
   AdDetailEstimateDetailPanel,
   AdDetailHistoryCard,
   AdDetailRelatedAdsSection,
-  AdDetailCampaignPlanCta,
 } from "@/components/ads";
 import { CreativeVariants } from "./CreativeVariants";
 import { AdSourceFacts } from "./AdSourceFacts";
@@ -230,7 +228,7 @@ export function AdDetailView() {
     void customerApi.enrichAdDetail(libraryId, platform, "auto").then((response) => {
       if (!active) return;
       setAd(response.ad);
-      setEnrichNote(response.message);
+      setEnrichNote(null);
     }).catch(() => {
       if (active) setEnrichNote("Chưa thể bổ sung chi tiết. Đang hiển thị dữ liệu đã lưu.");
     }).finally(() => {
@@ -384,6 +382,12 @@ export function AdDetailView() {
 
       <AdDetailEnrichNote enrichNote={enrichNote} />
 
+      <section aria-label="Hiệu suất quảng cáo" className="rounded-xl border border-zinc-200 bg-white p-5">
+        <h2 className="text-base font-semibold text-zinc-950">Hiệu suất quảng cáo</h2>
+        <AdDetailKpiBentoTiles ad={ad} />
+        <AdDetailEstimateDetailPanel ad={ad} />
+      </section>
+
       <div className="grid gap-5 lg:grid-cols-12">
         <div className="min-w-0 space-y-4 lg:col-span-5">
           <CreativeVariants ad={ad} onDownload={triggerDownload} />
@@ -407,12 +411,6 @@ export function AdDetailView() {
             <AdvertiserTransparency ad={ad} />
           </>}
 
-          <details className="rounded-xl border border-zinc-200 bg-white p-5" open>
-            <summary className="cursor-pointer text-sm font-semibold">Hiệu quả và ước tính</summary>
-            <AdDetailKpiBentoTiles ad={ad} />
-            <AdDetailEstimateDetailPanel ad={ad} initiallyOpen={false} />
-            <AdDetailSimulation key={ad.library_id} ad={ad}/>
-          </details>
 
           {(history?.snapshots.length ?? 0) >= 2 && <AdDetailHistoryCard
             history={history}
@@ -433,7 +431,6 @@ export function AdDetailView() {
             onLoadRelatedFromGateway={loadRelatedFromGateway}
           />
 
-          <AdDetailCampaignPlanCta ad={ad} />
         </div>
       </div>
 

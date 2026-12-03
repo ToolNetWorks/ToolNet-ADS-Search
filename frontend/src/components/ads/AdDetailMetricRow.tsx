@@ -14,14 +14,12 @@ export function AdDetailMetricRow({
   label: string;
   metric: AnalyticsMetric;
 }) {
-  const values = metric.scenarios;
+  const values = metric.calculation_mode === "SIMULATED" ? null : metric.scenarios;
   const source = metric.is_benchmark
     ? "Mốc tham chiếu"
     : metric.calculation_mode === "SOURCE"
       ? "Từ nguồn"
-      : metric.calculation_mode === "SIMULATED"
-        ? "Mô phỏng"
-        : "Ước tính";
+      : "Ước tính";
   return (
     <div className="grid grid-cols-3 gap-x-2 border-b border-zinc-100 py-2 text-right text-xs tabular-nums sm:grid-cols-[minmax(10rem,2fr)_repeat(3,minmax(0,1fr))]">
       <div className="col-span-3 mb-1 text-left font-medium text-zinc-900 sm:col-span-1">

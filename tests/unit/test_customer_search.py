@@ -158,3 +158,23 @@ def test_submission_identity_binds_quota_to_query_and_user_across_cursor_pages()
     assert key == search_submission_identity(actor, query.model_copy(update={"cursor": "next"}), "submit")
     assert key != search_submission_identity(actor, make_local_query("Webshare"), "submit")
     assert key != search_submission_identity(SimpleNamespace(user_id=uuid4()), query, "submit")
+
+
+@pytest.mark.asyncio
+async def test_detail_cache_miss_returns_stored_ad_without_quota_or_live_call():
+    gateway = SimpleNamespace(cached_details=AsyncMock(return_value=None), get_ad_details=AsyncMock())
+    settings = make_local_search_settings(ads_live_requests_enabled=True, collector_enabled=True)
+    service = CustomerSearchService(
+        SimpleNamespace(settings=settings, local_service=SimpleNamespace(), search_service=gateway,
+                        collector_service=SimpleNamespace()),
+        SimpleNamespace(consume_customer_quota=AsyncMock()), SimpleNamespace(check_and_consume=AsyncMock()),
+    )
+    ad = make_local_search_ad("12345", page_id="789")
+    response = await service._enrich_ad_detail_once(
+        SimpleNamespace(user_id=uuid4()), current_ad=ad, cache_only=True, idempotency_key="offline-test",
+    )
+    assert response.ad == ad and response.enrichment_status == "cache_miss"
+    gateway.cached_details.assert_awaited_once()
+    gateway.get_ad_details.assert_not_awaited()
+    service.subscriptions.consume_customer_quota.assert_not_awaited()
+    service.rate_limiter.check_and_consume.assert_not_awaited()

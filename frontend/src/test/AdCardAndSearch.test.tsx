@@ -3,6 +3,8 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AdSourceFacts } from "@/components/ads/AdSourceFacts";
 import { AudienceDelivery, deliveryRows } from "@/components/ads/AudienceIntelligence";
+import { AdDetailEstimateOverview } from "@/components/ads/AdDetailEstimateOverview";
+import { AdDetailEstimateDetailPanel } from "@/components/ads/AdDetailEstimateDetailPanel";
 import { AdCard } from "@/components/ads/AdCard";
 import { SearchWorkspace } from "@/components/search/SearchWorkspace";
 import * as AuthContext from "@/context/AuthContext";
@@ -143,7 +145,7 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
     expect(screen.getByText("CTA → Instagram Direct")).toBeInTheDocument();
 
     // Missing spend/reach shows explicit insufficient-data label, never fabricated zeros
-    expect(screen.getAllByText("Chưa có dữ liệu").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Chưa đủ dữ liệu").length).toBeGreaterThanOrEqual(2);
 
     // No autoplay <video> on initial render; requires explicit click
     expect(document.querySelector("video")).toBeNull();
@@ -273,4 +275,21 @@ it("renders reported UK zero, preserves missing demographic cells, and labels po
   expect(screen.getByText("UK Total Reach").nextElementSibling).toHaveTextContent("0");
   expect(screen.getByText("EU Total Reach").nextElementSibling).toHaveTextContent("31");
   expect(screen.getByText("Quy mô đối tượng tiềm năng")).toBeInTheDocument();
+});
+
+it("renders the three backend spend values on detail without planner controls or methodology", () => {
+  const ad = makeAd();
+  ad.analytics.estimated_metrics.estimated_total_spend = {
+    ...ad.analytics.estimated_metrics.estimated_total_spend,
+    unit: "currency", currency: "VND", status: "AVAILABLE", calculation_mode: "ESTIMATED",
+    value: "200000", lower_bound: "125000", upper_bound: "350000",
+    scenarios: { low: "125000", base: "200000", high: "350000" },
+    classification: "TOOLNET_ESTIMATED", methodology: "internal_formula_v3",
+  };
+  const { container } = render(<><AdDetailEstimateOverview ad={ad} /><AdDetailEstimateDetailPanel ad={ad} /></>);
+  for (const label of ["Thấp", "Cơ sở", "Cao", "125.000 VND", "200.000 VND", "350.000 VND"]) {
+    expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+  }
+  expect(container.querySelector("form, input")).toBeNull();
+  expect(container.textContent).not.toContain("internal_formula_v3");
 });

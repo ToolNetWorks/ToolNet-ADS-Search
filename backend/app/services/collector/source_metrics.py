@@ -27,6 +27,22 @@ def _validated_source_metrics(**values: Any) -> AdMetricEvidence | None:
         return None
 
 
+def _reported_ctr(ad: NormalizedAd, scope: MetricScope) -> Decimal | None:
+    if ad.ctr is None:
+        return None
+    provenance = ad.field_provenance.get("ctr", {})
+    if provenance.get("metric_scope") not in (scope.geographic_scope, scope.geographic_scope.removeprefix("country:")):
+        return None
+    unit = provenance.get("rate_unit") or provenance.get("unit")
+    if unit not in ("percent", "fraction"):
+        return None
+    value = Decimal(str(ad.ctr))
+    divisor = Decimal(100) if unit == "percent" else Decimal(1)
+    if not value.is_finite() or not 0 <= value <= divisor:
+        return None
+    return (value / divisor).quantize(Decimal("0.000001"))
+
+
 def _media_type(ad: NormalizedAd) -> Literal["image", "video", "mixed"] | None:
     media_types = {item.type for item in ad.media}
     if media_types == {"image", "video"}:
@@ -79,6 +95,7 @@ def build_source_metric_evidence(
     spend_max = ad.spend_max if ad.currency and scoped("spend") else None
     cpm = Decimal(str(ad.cpm)) if ad.cpm is not None and ad.currency and scoped("cpm") else None
     cpc = Decimal(str(ad.cpc)) if ad.cpc is not None and ad.currency and scoped("cpc") else None
+    ctr = _reported_ctr(ad, scope)
     clicks = ad.clicks if scoped("clicks") else None
     frequency = ad.frequency if scoped("frequency") else None
     audience = None
@@ -86,12 +103,13 @@ def build_source_metric_evidence(
         audience = AudienceSizeRange(lower=ad.estimated_audience_size_min, upper=ad.estimated_audience_size_max)
     low = frequency.lower if isinstance(frequency, MetricRange) else frequency
     high = frequency.upper if isinstance(frequency, MetricRange) else frequency
-    if all(v is None for v in (impressions, reach, spend_min, spend_max, audience, clicks, frequency, cpm, cpc)):
+    if all(v is None for v in (impressions, reach, spend_min, spend_max, audience, clicks, frequency, cpm, cpc, ctr)):
         return None
     return _validated_source_metrics(
         spend_min=spend_min, spend_max=spend_max, currency=ad.currency,
         impressions_min=impressions.lower if impressions else None, impressions_max=impressions.upper if impressions else None,
         reach_min=reach, reach_max=reach, estimated_audience_size=audience,
+        ctr_min=ctr, ctr_max=ctr, rate_unit="fraction",
         cpm_min=cpm, cpm_max=cpm, cpc_min=cpc, cpc_max=cpc,
         clicks_min=clicks.lower if isinstance(clicks, MetricRange) else clicks,
         clicks_max=clicks.upper if isinstance(clicks, MetricRange) else clicks,

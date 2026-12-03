@@ -1,4 +1,7 @@
 from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
 
 from backend.app.models._types import OBSERVATION_METADATA_KEYS, safe_source_metadata
 from backend.app.schemas.ads import NormalizedAd
@@ -53,3 +56,24 @@ def test_cache_ingestion_keeps_source_timestamp_and_transparency():
     assert record.observation.source_metadata["ad_transparency"]["eu_total_reach"] == 78
     assert record.observed_at == datetime(2026, 12, 3, 1, 30, tzinfo=UTC)
     assert record.metric_evidence[0].metric_scope.geographic_scope == "region:EU"
+
+
+@pytest.mark.parametrize(("unit", "scope", "value", "expected"), [
+    ("percent", "country:VN", 2.5, Decimal("0.025")),
+    ("fraction", "VN", 0, Decimal(0)),
+    (None, "VN", 0.5, None),
+    ("percent", "region:EU", 2.5, None),
+    ("fraction", "VN", 5, None),
+])
+def test_gateway_ctr_requires_compatible_units_and_geography(unit, scope, value, expected):
+    from backend.app.services.collector.source_metrics import (
+        build_source_metric_evidence,
+    )
+
+    ad = NormalizedAd(provider="toolzerhub", library_id="12345", clicks=10, ctr=value,
+                      field_provenance={"ctr": {"metric_scope": scope, "rate_unit": unit},
+                                        "clicks": {"metric_scope": "country:VN"}})
+    bundle = build_source_metric_evidence(ad, platform="meta", country_code="VN", start_date=None,
+                                          end_date=None, observed_at=datetime.now(UTC))
+    assert bundle.ctr_min == bundle.ctr_max == expected
+    assert bundle.clicks_min == 10

@@ -9,5 +9,4 @@ export { AdDetailEstimateOverview } from "./AdDetailEstimateOverview";
 export { AdDetailEstimateDetailPanel } from "./AdDetailEstimateDetailPanel";
 export { AdDetailHistoryCard } from "./AdDetailHistoryCard";
 export { AdDetailRelatedAdsSection } from "./AdDetailRelatedAdsSection";
-export { AdDetailCampaignPlanCta } from "./AdDetailCampaignPlanCta";
 export { AdDetailMetricRow } from "./AdDetailMetricRow";

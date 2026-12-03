@@ -412,6 +412,7 @@ class CustomerSearchService:
         library_id: str,
         platform: str = "meta",
         source: Literal["auto", "details", "page"] = "auto",
+        cache_only: bool = False,
         idempotency_key: str,
     ) -> AdDetailEnrichmentResponse:
         local = self.orchestrator.local_service
@@ -457,7 +458,7 @@ class CustomerSearchService:
                 )
             response = await self._enrich_ad_detail_once(
                 actor, current_ad=current_ad, platform=platform,
-                source=source, idempotency_key=idempotency_key,
+                source=source, cache_only=cache_only, idempotency_key=idempotency_key,
             )
             lease.succeeded = response.enrichment_status == "succeeded_details"
             return response
@@ -469,6 +470,7 @@ class CustomerSearchService:
         current_ad: LocalSearchAd,
         platform: str = "meta",
         source: Literal["auto", "details", "page"] = "auto",
+        cache_only: bool = False,
         idempotency_key: str,
     ) -> AdDetailEnrichmentResponse:
         """Bounded single-ad Gateway Details/Page enrichment respecting quota & policies."""
@@ -478,7 +480,7 @@ class CustomerSearchService:
         collector_service = self.orchestrator.collector_service
         settings = self.orchestrator.settings
         if (
-            not settings.ads_live_requests_enabled
+            (not cache_only and not settings.ads_live_requests_enabled)
             or not settings.collector_enabled
             or search_service is None
             or collector_service is None
@@ -515,6 +517,11 @@ class CustomerSearchService:
                 detail = await search_service.cached_details(details_query)
                 page = None
             if detail is None and page is None:
+                if cache_only:
+                    return AdDetailEnrichmentResponse(
+                        ad=current_ad, enrichment_attempted=True, gateway_requests_made=calls,
+                        enrichment_status="cache_miss", message="Đang hiển thị dữ liệu quảng cáo đã lưu.",
+                    )
                 if not await self._detail_refresh_allowed(actor, submission_key, current_ad.provider):
                     return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=True,
                         gateway_requests_made=calls, enrichment_status="skipped_budget_exhausted",

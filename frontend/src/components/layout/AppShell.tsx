@@ -26,7 +26,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Tìm kiếm & Thư viện ADS", icon: Search },
   { href: "/winning-products", label: "Sản phẩm WIN", icon: Package },
   { href: "/competitors", label: "Domain & Fanpage", icon: Globe },
-  { href: "/campaigns", label: "Campaign Builder", icon: Layers },
+  { href: "/campaigns", label: "Lập kế hoạch chiến dịch", icon: Layers },
   { href: "/favorites", label: "Quảng cáo đã lưu", icon: Bookmark },
   { href: "/history", label: "Lịch sử tìm kiếm", icon: History },
   { href: "/account", label: "Tài khoản & Gói dịch vụ", icon: CreditCard },
@@ -61,6 +61,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <nav className="space-y-1">
           {NAV_ITEMS.map((item) => {
+            if (item.href === "/campaigns" && pathname.startsWith("/ads/")) return null;
             const Icon = item.icon;
             const active =
               item.href === "/"

@@ -22,12 +22,9 @@ from backend.app.services.analytics.estimation.arithmetic import (
     unavailable,
 )
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
-from backend.app.services.analytics.estimation.budget_scenario import (
-    reference_budget_scenario,
-)
 from backend.app.services.analytics.estimation.calculator import estimate_metric
 
-BenchmarkKind = Literal["daily_budget", "cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"]
+BenchmarkKind = Literal["cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"]
 
 
 def estimate_intelligence(
@@ -83,7 +80,6 @@ def estimate_intelligence(
     def benchmark(kind: BenchmarkKind, unit: str, *, money: bool = False) -> AnalyticsMetric:
         currency = context.currency if money else None
         item, reason = benchmarks.resolve(kind=kind, context=context, calculated_at=now, publisher_platform=publisher_platform,
-                                          budget_purpose="ad_estimate" if kind == "daily_budget" else None,
                                           require_conversion_basis=kind == "conversation_rate")
         if item is None:
             return unavailable(reason, unit=unit, currency=currency)
@@ -121,15 +117,7 @@ def estimate_intelligence(
     impressions = choose(impressions, combine(reach, frequency, operation="multiply", unit="impressions",
         methodology="Impressions = Reach × Frequency; exact matching measurement scope."))
 
-    daily_reference = benchmark("daily_budget", "currency_per_day", money=True)
-    model_spend = source_spend
-    delivery_cost_known = impressions.status == "AVAILABLE" and cpm.status == "AVAILABLE"
-    if active_days is not None and active_days > 0 and not delivery_cost_known:
-        duration = available(Decimal(active_days), Decimal(active_days), Decimal(active_days), unit="days",
-                             references=("observed_active_duration",), methodology="Ngày chạy quan sát, tính cả hai đầu.")
-        model_spend = choose(source_spend, combine(daily_reference, duration, operation="multiply", unit="currency",
-                             currency=context.currency, methodology="Ngân sách ngày tham chiếu × số ngày chạy quan sát."))
-    impressions = choose(impressions, combine(model_spend, cpm, operation="divide", scale=Decimal(1000),
+    impressions = choose(impressions, combine(source_spend, cpm, operation="divide", scale=Decimal(1000),
                          unit="impressions", methodology="Chi tiêu / CPM × 1.000."))
     # Reuse the accepted spend/reach engine when its verified source-impressions port applies.
     original_impressions = source_by_name.get("impressions")
@@ -157,7 +145,7 @@ def estimate_intelligence(
 
     reach = choose(reach, legacy.get("reach", combine(impressions, frequency, operation="divide", unit="people",
         methodology="Reach = Impressions / Frequency; conservative interval division.")))
-    spend = choose(model_spend, legacy.get("spend", combine(impressions, cpm,
+    spend = choose(source_spend, legacy.get("spend", combine(impressions, cpm,
         operation="multiply", scale=Decimal("0.001"), unit="currency", currency=context.currency,
         methodology="Spend = Impressions × CPM / 1000.")))
     if context.currency is None:
@@ -175,10 +163,6 @@ def estimate_intelligence(
         methodology="Inclusive measurement dates; not ad running days or first seen.") if days > 0 else unavailable("missing_measurement_period")
     daily = combine(spend, days_metric, operation="divide", unit="currency_per_day", currency=context.currency,
         methodology="Daily Spend = Spend / Measurement Days (inclusive).")
-    if source_spend.status != "AVAILABLE" and model_spend.status == "AVAILABLE":
-        daily = daily_reference
-    else:
-        daily = choose(daily, daily_reference)
     cost_reach = combine(spend, reach, operation="divide", unit="currency_per_person", currency=context.currency,
         methodology="Cost Per Reach = Spend / Reach.")
     cost_1000 = combine(spend, reach, operation="divide", scale=Decimal(1000), unit="currency_per_1000_people", currency=context.currency,
@@ -245,16 +229,7 @@ def estimate_intelligence(
     values = result.metric_values()
     available_values = [item for item in values if item.status == "AVAILABLE"]
     expiries = [item.expires_at for item in available_values if item.expires_at is not None]
-    budget_scenario = None
-    if spend.status != "AVAILABLE":
-        budget_scenario = reference_budget_scenario(
-            context=context, benchmarks=benchmarks, now=now, active_days=active_days,
-            publisher_platform=publisher_platform, cpm=cpm, frequency=frequency,
-            retention_expires_at=retention_expires_at,
-        )
-    if budget_scenario and budget_scenario.spend.expires_at:
-        expiries.append(budget_scenario.spend.expires_at)
-    used_metrics = {"daily_budget": daily, "cpm": cpm, "frequency": frequency, "ctr": ctr,
+    used_metrics = {"cpm": cpm, "frequency": frequency, "ctr": ctr,
                     "conversation_rate": conversion, "cpc": cpc, "cost_per_conversation": cost_conversation}
     result = result.model_copy(update={
         "running_days_used": active_days,
@@ -263,7 +238,6 @@ def estimate_intelligence(
         "evidence": tuple(sorted({reference for item in available_values for reference in item.evidence_references})),
         "calculation_methodology": tuple(sorted({item.methodology for item in available_values if item.methodology})),
         "expires_at": min(expiries) if expiries else retention_expires_at,
-        "budget_scenario": budget_scenario,
         "benchmark_configuration":tuple(item.model_dump(mode="json") for kind, item in selected.items()
             if item.source_reference in used_metrics[kind].evidence_references),
     })

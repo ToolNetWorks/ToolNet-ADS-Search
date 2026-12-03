@@ -1,6 +1,12 @@
 # ToolNet ADS Search — MASTER PLAN
 
-## Hiệu chỉnh ngân sách và hiệu suất tự động ngày 04/12/2026
+## Tự động phân tích quảng cáo đối thủ ngày 04/12/2026
+
+Nút **Phân tích quảng cáo** mở chi tiêu, tiếp cận và bảng 15 chỉ số. Backend ưu tiên số liệu của quảng cáo và dùng benchmark cùng phạm vi để tính các khoảng thấp, cơ sở, cao. Khi chỉ có ngày chạy và ngân sách của chiến dịch khác, chi tiêu và tiếp cận hiển thị **Chưa đủ dữ liệu**. Giao diện chi tiết tự kiểm tra dữ liệu Details đã lưu tại Gateway và dùng kết quả Neon nếu cache trống. Campaign Planner có lối vào riêng tại `/campaigns`.
+
+Đã nghiệm thu trên VPS bằng tài khoản khách hàng, từ thẻ Khám phá đến trang chi tiết. Library ID `2601240790369841` trả HTTP 200 cho thư viện và chi tiết. Yêu cầu bổ sung chỉ đọc cache của Gateway, nhận `cache_miss` và trả HTTP 200 với số liệu đã lưu. Màn hình 390 px hiển thị 15 chỉ số, gồm bốn mốc tham chiếu CPM, tần suất, CTR và CVR. Chi tiêu và tiếp cận của quảng cáo chưa đủ căn cứ. Quảng cáo `29359699450323156` hiển thị tiếp cận EU do nguồn cung cấp là 78. Trang `/campaigns` trả HTTP 200 và hiển thị biểu mẫu riêng.
+
+## Lịch sử hiệu chỉnh benchmark trước khi tách Campaign Planner (04/12/2026)
 
 Đã phát hành sáu benchmark VN/Meta/F&B mục tiêu tin nhắn qua Admin (HTTP 201 mỗi bản ghi). Neon có 30 bản ghi, gồm 10 bản ghi đã xác minh còn hiệu lực. Sáu bản ghi mới lưu nguồn công khai, phương pháp, phạm vi, độ tin cậy và ngày cập nhật. Bốn mốc cấu hình trước đó được giữ theo ngành đã khai báo. Cơ sở dữ liệu tiếp tục ở revision `c3e8f1a4b902`. [Bảng nguồn và phép tính](docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md)
 

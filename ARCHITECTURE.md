@@ -5,17 +5,19 @@ Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality 
 
 TASK 11.1 (`d4ca08fcb15b`), TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), TASK 16 (`661b47270aac`), TASK 18 (`c72a1fb32644`), and Media Fix (`e14a8f2c9b10`) retain their accepted migration chain, cleanly extended by lossless migration `f2a9c4e1b803`. The database now contains real production data and subscriptions.
 
-## Ngân sách tham khảo trong Analytics V3
+## Phân tích đối thủ và lập kế hoạch ngân sách
 
 Admin lưu phạm vi ngân sách (`per_ad_day` hoặc `shared_campaign_day`) trong metadata benchmark hiện có. URL nguồn, phương pháp, thời gian quan sát và thời điểm cập nhật đi cùng bản ghi. Registry so khớp quốc gia, nền tảng, vị trí phân phối, ngành, định dạng, mục tiêu, tiền tệ và kỳ hiệu lực. CVR đã xác minh khi tạo hoặc sửa phải chỉ rõ mẫu số là lượt nhấp hoặc tiếp cận.
 
-Trong `services/analytics/estimation`, chi tiêu theo ngày của quảng cáo cần mốc quan sát theo từng quảng cáo, có cỡ mẫu, kỳ quan sát và giá trị cơ sở. Chi tiêu nguồn và chi phí dựa trên lượng phân phối đã biết được ưu tiên. Khi thiếu chi tiêu và có ngân sách giả định đúng phạm vi, trường riêng `AdAnalytics.budget_scenario` dùng thời lượng quan sát cùng CPM và tần suất để tính tổng chi và tiếp cận mô phỏng. Các kết quả này mang chế độ `SIMULATED`. Cả hai màn hình đọc cùng hợp đồng và thành phần hiển thị. Dữ liệu hiệu chỉnh và cách tái tính được lưu trong [báo cáo TASK 11.1](docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md).
+Mở chi tiết quảng cáo sẽ đọc dữ liệu được phép hiển thị từ Neon. Khi cần bổ sung, giao diện yêu cầu dữ liệu đã có trong cache Details của Gateway. Nếu cache trống, dịch vụ trả về quảng cáo đã lưu trước khi đặt chỗ quota hay gọi nguồn mới. Cùng một Analytics V3 tính toán cho thẻ và trang chi tiết bằng số đo của chính quảng cáo, với CPM, tần suất hoặc các tỷ lệ phù hợp để ước tính phần còn thiếu. Chi tiêu bình quân cần tổng chi và kỳ đo. Khoảng thấp, cơ sở và cao được tính ở backend.
+
+Campaign Planner tại `/campaigns` nhận ngân sách, mục tiêu và giả định do người dùng lựa chọn. Benchmark ngân sách được quản lý trong Registry cho luồng lập kế hoạch. Khi đọc snapshot cũ, backend bỏ trường mô phỏng ngân sách đã ngừng sử dụng và tính lại chỉ số từng phụ thuộc ngân sách tham khảo từ bằng chứng quảng cáo còn hiệu lực. [Báo cáo TASK 11.1](docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md)
 
 ## Analytics V3 trên dữ liệu quảng cáo đã lưu
 
 Schema hiện hành trên Neon là `c3e8f1a4b902`. Admin quản lý loại `daily_budget` và định nghĩa CVR trong registry hiện có. Các bản ghi chưa biết mẫu số vẫn giữ nguyên giá trị đã lưu. Registry kiểm tra thị trường, nền tảng, vị trí phân phối, định dạng, ngành, mục tiêu, đồng tiền và thời gian hiệu lực. Khi có nhiều mốc ngang mức đặc hiệu, ưu tiên mẫu quan sát có nguồn và ngày đo. Các lựa chọn còn mơ hồ trả về thiếu dữ liệu.
 
-Danh sách và chi tiết đọc dữ liệu đã cấp quyền rồi dùng cùng hợp đồng Analytics. Với snapshot định dạng cũ còn hiệu lực, Backend tính lại từ bằng chứng đã lưu và giữ nguyên snapshot gốc. Engine ưu tiên bằng chứng nguồn trong cùng kỳ và địa lý. Tổng chi tiêu có thể suy từ ngân sách ngày nhân số ngày đã quan sát. Chi phí đơn vị và tỷ lệ dùng phép chia có kiểm tra mẫu số. Reach EU mang phạm vi riêng. Scaling và Burst đến từ điểm đã lưu. Với quảng cáo có nhóm mẫu đã xác minh, điểm sản phẩm tiềm năng là trung bình của hai điểm này. Điểm chất lượng đo độ phủ sáu trường quan sát. Lịch sử tăng trưởng đọc snapshot đã lưu.
+Danh sách và chi tiết đọc dữ liệu đã cấp quyền rồi dùng cùng hợp đồng Analytics. Với snapshot định dạng cũ còn hiệu lực, Backend tính lại từ bằng chứng đã lưu và giữ nguyên snapshot gốc. Engine ưu tiên bằng chứng nguồn trong cùng kỳ và địa lý. Tổng chi tiêu dùng khoảng chi đã công bố hoặc lượng hiển thị của quảng cáo nhân CPM phù hợp. Chi phí đơn vị và tỷ lệ dùng phép chia có kiểm tra mẫu số. Reach EU mang phạm vi riêng. Scaling và Burst đến từ điểm đã lưu. Với quảng cáo có nhóm mẫu đã xác minh, điểm sản phẩm tiềm năng là trung bình của hai điểm này. Điểm chất lượng đo độ phủ sáu trường quan sát. Lịch sử tăng trưởng đọc snapshot đã lưu.
 
 Khách hàng gửi ngân sách qua `POST /api/v1/analytics/ads/{library_id}/simulate`. Backend xác thực quyền hiển thị quảng cáo, lấy benchmark từ Neon và tính ba kịch bản bằng Decimal. Mỗi chỉ số trả nguồn, phương pháp, đơn vị và phạm vi giá trị. Ngân sách dùng chung được phân bổ một lần. Mô phỏng chỉ tồn tại trong kết quả của người dùng.
 

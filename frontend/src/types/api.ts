@@ -108,14 +108,6 @@ export interface AdAnalytics {
     estimated_conversations: AnalyticsMetric;
     estimated_conversation_rate: AnalyticsMetric;
   };
-  budget_scenario?: {
-    daily_budget: AnalyticsMetric;
-    spend: AnalyticsMetric;
-    reach: AnalyticsMetric;
-    running_days: number;
-    methodology: string;
-    reference_updated_at?: string | null;
-  } | null;
   benchmark_configuration?: {
     kind: string;
     source_reference: string;

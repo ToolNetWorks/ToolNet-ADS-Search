@@ -244,6 +244,7 @@ async def enrich_authorized_ad_detail(
         library_id=payload.library_id,
         platform=payload.platform,
         source=payload.source,
+        cache_only=payload.cache_only,
         idempotency_key=_resolve_idempotency_key(idempotency_key),
     )
 

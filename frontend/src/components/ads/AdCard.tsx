@@ -28,7 +28,6 @@ import {
   translateMissingReasons,
 } from "@/lib/format";
 import { AdDetailEstimateOverview } from "./AdDetailEstimateOverview";
-import { ReferenceBudgetScenario } from "./ReferenceBudgetScenario";
 import { PlatformBadgeList } from "@/components/ads/PlatformBadge";
 import type { LocalSearchAd } from "@/types/api";
 
@@ -320,7 +319,6 @@ export function AdCard({
           </div>
         </div>
 
-        <ReferenceBudgetScenario analytics={ad.analytics} />
 
         {/* Growth Signals + Explicit Missing Reason Note */}
         <div className="space-y-1">

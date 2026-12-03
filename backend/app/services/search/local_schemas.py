@@ -524,6 +524,7 @@ class AdDetailEnrichmentRequest(BaseModel):
     platform: str = Field(default="meta", min_length=1, max_length=32)
     library_id: str = Field(min_length=1, max_length=255)
     source: Literal["auto", "details", "page"] = "auto"
+    cache_only: bool = False
 
 
 class AdDetailEnrichmentResponse(BaseModel):

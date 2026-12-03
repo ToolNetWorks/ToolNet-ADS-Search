@@ -1,5 +1,4 @@
 import type {
-  AdAnalytics,
   AdDownloadCapabilities,
   AdvertisementHistory,
   ApiErrorPayload,
@@ -503,8 +502,6 @@ export const customerApi = {
       body: JSON.stringify({ url, country }),
     }),
 
-  simulateAd: (id: string, platform: string, inputs: Record<string, FormDataEntryValue>) =>
-    apiRequest<AdAnalytics>(`/analytics/ads/${encodeURIComponent(id)}/simulate?platform=${encodeURIComponent(platform)}`, { method: "POST", body: JSON.stringify(inputs) }),
   getAdDetail: (libraryId: string, platform = "meta") =>
     apiRequest<LocalSearchAd>(
       `/search/ads/detail?platform=${encodeURIComponent(platform)}&library_id=${encodeURIComponent(libraryId)}`,
@@ -518,7 +515,7 @@ export const customerApi = {
     apiRequest<import("@/types/api").AdDetailEnrichmentResponse>("/search/ads/detail/enrich", {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
-      body: JSON.stringify({ library_id: libraryId, platform, source }),
+      body: JSON.stringify({ library_id: libraryId, platform, source, cache_only: true }),
       timeoutMs: API_TIMEOUTS.enrichment,
     }),
 

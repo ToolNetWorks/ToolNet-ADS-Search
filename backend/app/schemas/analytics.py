@@ -153,17 +153,6 @@ class SourceMetricState(SourceMetric):
     reason_codes: tuple[str, ...] = ()
 
 
-class BudgetScenario(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    reference_updated_at: AwareDatetime | None = None
-    daily_budget: AnalyticsMetric
-    spend: AnalyticsMetric
-    reach: AnalyticsMetric
-    running_days: int = Field(ge=1)
-    methodology: str
-
-
 class AdAnalytics(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -173,7 +162,6 @@ class AdAnalytics(BaseModel):
     estimated_metrics: EstimatedMetrics = Field(default_factory=EstimatedMetrics)
     cost_metrics: CostMetrics = Field(default_factory=CostMetrics)
     performance_metrics: PerformanceMetrics = Field(default_factory=PerformanceMetrics)
-    budget_scenario: BudgetScenario | None = None
     budget_projection: BudgetProjection = Field(default_factory=BudgetProjection)
     burst_index: AnalyticsMetric = Field(default_factory=lambda: AnalyticsMetric(unit="score_0_100", reason_codes=("missing_valid_burst_history",)))
     scaling_score: AnalyticsMetric = Field(default_factory=lambda: AnalyticsMetric(unit="score_0_100", reason_codes=("missing_valid_scaling_history",)))
@@ -198,6 +186,14 @@ class AdAnalytics(BaseModel):
         "Source midpoint and benchmark midpoint are explicit modelling assumptions when Base is not supplied.",
         "No geography/currency conversion, cross-provider sums, revenue or profitability inference.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_legacy_budget_scenario(cls, value: object) -> object:
+        """Older snapshots included a separate campaign simulation beside the ad metrics."""
+        if not isinstance(value, dict) or "budget_scenario" not in value:
+            return value
+        return {key: item for key, item in value.items() if key != "budget_scenario"}
 
     def metric_values(self) -> tuple[AnalyticsMetric, ...]:
         return tuple(value for group in (self.estimated_metrics, self.cost_metrics, self.performance_metrics)

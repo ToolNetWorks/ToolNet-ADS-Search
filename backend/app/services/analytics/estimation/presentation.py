@@ -33,16 +33,18 @@ def current_cached_analytics(
     running_days: int | None,
 ) -> AdAnalytics:
     """Project compatible historical evidence without changing the stored snapshot."""
+    has_planning_inputs = (
+        cached.calculation_mode == "SIMULATED"
+        or "observed_active_duration" in cached.evidence
+        or cached.budget_projection.projected_budget.calculation_mode == "SIMULATED"
+        or any(item.get("kind") == "daily_budget" for item in cached.benchmark_configuration)
+        or any(item.calculation_mode == "SIMULATED" for item in cached.metric_values())
+    )
+    if cached.contract_version == ANALYTICS_VERSION and not has_planning_inputs:
+        return cached
     context = cached.comparison_context
     if context is None or cached.updated_at is None:
-        return cached
-    needs_duration = (
-        running_days is not None
-        and cached.running_days_used is None
-        and any(item.kind == "daily_budget" for item in benchmarks.benchmarks)
-    )
-    if cached.contract_version == ANALYTICS_VERSION and not needs_duration:
-        return cached
+        return AdAnalytics() if has_planning_inputs else cached
     scope = context.metric_scope
     if running_days and scope.period_start and scope.period_end:
         running_days = min(

@@ -206,7 +206,7 @@ async def test_gateway_extra_analytics_cannot_claim_toolnet_calculations():
 
 
 @pytest.mark.parametrize(("basis", "expected"), [("clicks", 6), ("reach", 150), (None, None)])
-def test_v3_daily_budget_independent_of_source_impressions_and_conversion_definition(basis, expected):
+def test_source_spend_drives_estimation_without_impressions_and_respects_cvr_denominator(basis, expected):
     def entry(kind, value, **kwargs):
         return make_metric_benchmark(kind=kind, lower_bound=value, base_value=value, upper_bound=value, **kwargs)
 
@@ -217,18 +217,18 @@ def test_v3_daily_budget_independent_of_source_impressions_and_conversion_defini
         entry("ctr", 2, currency=None, rate_unit="percent"),
         entry("conversation_rate", 5, currency=None, rate_unit="percent", conversion_basis=basis),
     ))
-    result = calculate(source_metrics=(), benchmarks=registry, active_days=3)
+    spend = next(m for m in source_metrics(spend_min=300, spend_max=300) if m.metric_name == "spend")
+    result = calculate(source_metrics=(spend,), benchmarks=registry, active_days=3)
     assert result.estimated_metrics.estimated_total_spend.value == 300
-    assert result.estimated_metrics.estimated_daily_spend.value == 100
+    assert result.estimated_metrics.estimated_daily_spend.value == 10  # 30-day measurement period
     assert result.estimated_metrics.estimated_impressions.value == 6000
     assert result.estimated_metrics.estimated_reach.value == 3000
     assert result.performance_metrics.estimated_clicks.value == 120
     assert result.performance_metrics.estimated_conversations.value == expected
     assert result.performance_metrics.estimated_conversation_rate.conversion_basis == basis
-    assert not result.source_metrics
-    without_duration = calculate(source_metrics=(), benchmarks=registry)
-    assert without_duration.estimated_metrics.estimated_total_spend.value is None
-    assert without_duration.estimated_metrics.estimated_daily_spend.value == 100
+    without_delivery = calculate(source_metrics=(), benchmarks=registry, active_days=3)
+    assert without_delivery.estimated_metrics.estimated_total_spend.value is None
+    assert without_delivery.estimated_metrics.estimated_daily_spend.value is None
 
 
 def test_v3_explicit_budget_all_fifteen_metrics_with_and_without_creative_siblings():
@@ -280,12 +280,9 @@ def test_automatic_assumption_stays_out_of_ad_metrics(basis, source_type):
     result = calculate(benchmarks=registry, source_metrics=(), active_days=3)
     assert result.estimated_metrics.estimated_total_spend.value is None
     assert result.estimated_metrics.estimated_reach.value is None
-    scenario = result.budget_scenario
-    assert scenario.spend.calculation_mode == scenario.reach.calculation_mode == "SIMULATED"
-    assert scenario.spend.scenarios.model_dump() == {"low": 270, "base": 300, "high": 330}
-    assert scenario.reach.scenarios.model_dump() == {"low": 1350, "base": 3000, "high": 8250}
-    assert calculate(benchmarks=registry, source_metrics=()).budget_scenario is None
-    assert calculate(benchmarks=registry, active_days=3).budget_scenario is None
+    assert result.estimated_metrics.estimated_daily_spend.value is None
+    assert "budget_scenario" not in result.model_dump()
+    assert all(metric.calculation_mode != "SIMULATED" for metric in result.metric_values())
 
 
 def make_benchmarks_for_scenario():
@@ -300,7 +297,7 @@ def test_source_delivery_precedes_even_an_observed_per_ad_budget():
     registry = BenchmarkRegistry((*make_benchmarks_for_scenario(), budget))
     result = calculate(benchmarks=registry, source_metrics=source_metrics(spend_min=None, spend_max=None), active_days=3)
     assert result.estimated_metrics.estimated_total_spend.value == 500
-    assert result.budget_scenario is None
+    assert "budget_scenario" not in result.model_dump()
 
 
 def test_broad_food_signals_do_not_select_one_specialty_when_a_general_scope_exists():
@@ -312,3 +309,19 @@ def test_broad_food_signals_do_not_select_one_specialty_when_a_general_scope_exi
     industry, inferred = infer_industry_from_benchmarks(explicit_industry=None, text_signals=("Bánh ngũ cốc nguyên hạt",),
         geographic_scope="country:VN", platform="meta", benchmarks=registry, evaluated_at=ESTIMATION_NOW)
     assert (industry, inferred) == ("F&B", True)
+
+def test_historical_ad_snapshot_discards_foreign_budget_but_preserves_observed_rates():
+    from backend.app.services.analytics.estimation.presentation import (
+        current_cached_analytics,
+    )
+
+    historic = calculate(source_metrics=(), benchmarks=BenchmarkRegistry(make_benchmarks_for_scenario()))
+    data = historic.model_dump()
+    data["budget_scenario"] = {"spend": {"value": 9000}}
+    data["benchmark_configuration"] = [{"kind": "daily_budget"}]
+    data["estimated_metrics"]["estimated_total_spend"] = calculate().estimated_metrics.estimated_total_spend.model_dump()
+    cached = AdAnalytics.model_validate(data)
+    result = current_cached_analytics(cached, BenchmarkRegistry(make_benchmarks_for_scenario()), running_days=3)
+    assert "budget_scenario" not in result.model_dump()
+    assert result.estimated_metrics.estimated_total_spend.value is None
+    assert result.cost_metrics.estimated_cpm.value == 50
