@@ -15,6 +15,8 @@ Opening a detail reads the authorized stored ad, checks missing field groups and
 
 The customer modal and standalone route share `AdDetailView`. Targeting, measured delivery and potential audience have separate groups. Country, age and gender charts use supplied cells and keep missing cells distinct from zero. UK and EU evidence retain their own geography. Comparable source evidence feeds the existing Benchmark Registry and Campaign Planner V2 scenario engine. Creative and collation counts describe creatives and grouped ads. Estimates require matching scope and qualifying inputs.
 
+A reviewed public detail can have a narrower grant than the provider's general market policy. The operator binds a `published_details` entry to the observation UUID, platform, Library ID, Page ID and country. When regular detail access is unavailable, the repository checks those fields together with provider permission and retention expiry, then returns only that observation's normalized transparency facts. This read does not trigger enrichment. For Webshare the normal ToolzerHub policy still covers VN, while the separate PL grant covers exactly one published observation. Old test observations remain outside this view.
+
 ## Current VPS deployment — 2026-12-03
 
 - Compose project `ads-search` runs `backend`, `frontend`, `admin`, `nginx`, `collector` and `tracker`, with healthchecks, bounded resources/logs, non-root application images and `restart: unless-stopped`. Neon and the ADS Gateway remain external. Only nginx loopback ports 8080/8081 are published.

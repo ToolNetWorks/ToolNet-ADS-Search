@@ -410,6 +410,13 @@ class CustomerSearchService:
             platform=platform, library_id=library_id, policies=local.policy_registry,
             benchmarks=local.benchmarks, session_factory=local._session_factory,
         )
+        policy = local.policy_registry.get(current_ad.provider)
+        if policy.allowed_countries is not None and current_ad.country_code not in policy.allowed_countries and any(
+            (grant.platform, grant.library_id, grant.page_id, grant.country)
+            == (platform, library_id, current_ad.page_id, current_ad.country_code) for grant in policy.published_details
+        ):
+            return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=False,
+                enrichment_status="published_details", message="Đang hiển thị dữ liệu minh bạch đã công bố.")
         ttl = min(86400, self.orchestrator.settings.local_search_freshness_seconds)
         if not current_ad.page_id or not current_ad.page_id.isascii() or not current_ad.page_id.isdigit() or not library_id.isdigit():
             return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=False,

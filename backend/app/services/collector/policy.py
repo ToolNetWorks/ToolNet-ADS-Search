@@ -4,7 +4,8 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from functools import lru_cache
-from typing import Any
+from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -12,6 +13,17 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.services.collector.exceptions import SourceStorageDeniedError
 from backend.app.services.collector.schemas import RetentionPolicyName, StorageRight
 from backend.app.utils.url_safety import public_url_for_storage
+
+
+class PublishedDetail(BaseModel):
+    """One public snapshot approved for display outside the general market grant."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    observation_id: UUID
+    platform: Literal["meta"]
+    library_id: str = Field(pattern=r"^[0-9]+$")
+    page_id: str = Field(pattern=r"^[0-9]+$")
+    country: str = Field(pattern=r"^[A-Z]{2}$")
 
 
 class SourceStoragePolicy(BaseModel):
@@ -34,6 +46,7 @@ class SourceStoragePolicy(BaseModel):
     allow_cdn_media_urls: bool = False
     allow_observations: bool = True
     allowed_countries: frozenset[str] | None = None
+    published_details: tuple[PublishedDetail, ...] = Field(default=(), max_length=100)
 
     @field_validator("terms_url")
     @classmethod

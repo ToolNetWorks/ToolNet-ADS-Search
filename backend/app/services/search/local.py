@@ -710,12 +710,12 @@ async def load_authorized_stored_ad(
             scoring_algorithm_version=scoring.algorithm_version,
             scoring_config_version=scoring.config_version,
         )
+        if not rows:
+            return await _load_publication(session, platform, library_id, policies, now)
         reach_history = (
             await AdDetailRepository(session).reach_history(rows[0].id, providers=permitted)
             if rows else []
         )
-    if not rows:
-        raise NotFoundError()
     ad = row_to_local_search_ad(
         rows[0],
         policy_registry=policies,
@@ -723,6 +723,34 @@ async def load_authorized_stored_ad(
         benchmarks=benchmarks,
     )
     return ad.model_copy(update={"reach_history": reach_history})
+
+
+async def _load_publication(
+    session: AsyncSession, platform: str, library_id: str, policies: SourcePolicyRegistry, now: datetime,
+) -> LocalSearchAd:
+    publications = (
+        (provider, grant) for provider in policies.displayable_providers()
+        for grant in policies.get(provider).published_details
+        if (grant.platform, grant.library_id) == (platform, library_id)
+    )
+    for provider, grant in publications:
+        observation = await AdDetailRepository(session).published_observation(
+            provider=provider, now=now, **grant.model_dump(),
+        )
+        if observation is None:
+            continue
+        metadata = observation.source_metadata or {}
+        facts = metadata.get("ad_transparency")
+        if not facts or not metadata.get("details_checked_at"):
+            continue
+        return LocalSearchAd.model_validate({
+            **facts, "platform": platform, "library_id": library_id, "page_id": grant.page_id,
+            "provider": provider, "providers": [provider], "advertisement_id": observation.advertisement_id,
+            "country_code": grant.country, "first_seen_at": observation.observed_at,
+            "last_seen_at": observation.observed_at, "status": "unknown",
+            "details_checked_at": metadata["details_checked_at"],
+        })
+    raise NotFoundError()
 
 
 def _build_relevance_score(

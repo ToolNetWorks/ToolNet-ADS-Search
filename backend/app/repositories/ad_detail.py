@@ -8,8 +8,13 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models import AdvertisementObservation
+from backend.app.models import (
+    Advertisement,
+    AdvertisementObservation,
+    AdvertisementSource,
+)
 from backend.app.models.user import ApiRateLimitBucket
+from backend.app.repositories.source_policy import valid_source_row_predicate
 
 LEASE_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -17,6 +22,25 @@ LEASE_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 class AdDetailRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def published_observation(
+        self, *, platform: str, library_id: str, page_id: str, country: str,
+        provider: str, observation_id: UUID, now: datetime,
+    ) -> AdvertisementObservation | None:
+        """Read only the approved snapshot while its underlying source grant is valid."""
+        obs = AdvertisementObservation
+        query = select(obs).join(Advertisement, Advertisement.id == obs.advertisement_id).join(
+            AdvertisementSource, (AdvertisementSource.advertisement_id == obs.advertisement_id)
+            & (AdvertisementSource.provider == obs.provider),
+        ).where(
+            obs.id == observation_id, obs.provider == provider, Advertisement.platform == platform,
+            Advertisement.library_id == library_id, Advertisement.page_id == page_id,
+            Advertisement.country_code == country, valid_source_row_predicate(
+                permitted_providers=frozenset({provider}), evaluated_at=now,
+                provider_allowed_countries={provider: frozenset({country})},
+            ),
+        )
+        return await self.session.scalar(query)
 
     async def claim(self, key: str, *, token: int, now: datetime) -> bool:
         statement = (

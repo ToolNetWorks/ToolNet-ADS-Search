@@ -3,13 +3,13 @@
 Updated: 2026-12-03 (UTC+7) | Roadmap v0.3
 Repository: ToolNetWorks/ToolNet-ADS-Search
 
-## Unified ADS API v2 — nghiệm thu production còn mở (03/12/2026)
+## Unified ADS API v2 — đã nghiệm thu Webshare trên production (03/12/2026)
 
-- Đối chiếu trực tiếp hợp đồng với ToolNet ADS API `5f16348`. Backend nhận đủ 71/71 trường bắt buộc và 94/94 trường được thu thập. Bản sửa dùng các bảng Neon hiện có và giữ lịch sử tài khoản, quảng cáo và hạn mức.
-- Search, Details và Page đọc cache bằng quyền của ADS Search. Details kiểm tra cặp Library ID và Page ID, dùng single-flight và chỉ xét ngân sách thu thập sau cache miss. Giao diện chi tiết dùng chung cho cả trang và hộp thoại. Các số liệu còn thiếu được thu gọn. Benchmark và ước tính Low/Base/High dùng bằng chứng đủ điều kiện.
-- Trình duyệt đã mở trực tiếp `ads.toolnet.tech/ads/1611896450609872`. Trang trả HTTP 200, hiển thị Fanpage “Thịt Gác Bếp - Phương Hoàng”; phản hồi có hai video. Trình duyệt đã hiển thị nội dung quảng cáo, giải mã ảnh thu nhỏ và đọc được kích thước video sau khi nhấn phát. Tài khoản nghiệm thu FREE giữ nguyên 0/100 lượt đã dùng sau khi mở cả hai trang, hạn mức ngày để trống.
-- Webshare `29359699450323156` trả HTTP 200 và hiển thị thông báo chưa xác minh Fanpage. Neon chứa Page ID phi số và thị trường VN. Dữ liệu mẫu chính thức trong source Gateway dùng Page ID `682924088585290` và có dữ liệu phân phối khác bản cũ. Chưa nghiệm thu số liệu Webshare trên website. Các ghi nhận Webshare trước đây chỉ áp dụng cho phiên bản và mẫu thử được mô tả tại thời điểm đó.
-- Đối chiếu metadata production cho thấy credential VPS thuộc key `Ali`. Key dành cho `ToolNet ADS Search` đang active. Bản ghi cache Details cho cặp ID đúng ở PL thuộc scope bootstrap. Chưa xác định được chủ sở hữu các bản ghi Search Việt Nam cũ từ các tổ hợp tham số và bản sửa hiện tại. Production đã chặn credential sai trước khi gửi HTTP. Cần cấp secret đúng trên VPS và xác minh lại cặp ID cùng dữ liệu từ phạm vi được phép trước khi đóng nghiệm thu.
+- Đã cấp key riêng qua chức năng quản trị Gateway cho ADS Search với bốn quyền `providers:read`, `ads:search`, `ads:details`, `ads:page`. Backend, collector và tracker dùng credential từ file VPS quyền 0600. Key Ali giữ nguyên.
+- Gateway đã kiểm tra cache nguồn CE 91 ở PL, gồm cả Library ID `29359699450323156` và Page ID `682924088585290`. Bản công bố dành cho ADS Search chỉ gồm dữ liệu minh bạch công khai đã duyệt và giữ thời hạn cache nguồn. Key đang chạy nhận cache hit với `provider=auto`, `cache_only=true`.
+- Đã sửa Page ID và thị trường của đúng một quảng cáo trong Neon, giữ nguyên UUID và các lần quan sát cũ. Quyền công bố ghim một lần quan sát hợp lệ cho đúng cặp ID ở PL. Quyền lưu trữ thông thường của nguồn vẫn giới hạn ở VN.
+- Trình duyệt đã đối chiếu trực tiếp trang `/ads/29359699450323156` với Gateway. EU Reach 78, UK Reach 7, tuổi mục tiêu 18–65, mọi giới tính, 18 quốc gia mục tiêu. Cả 15 điểm theo quốc gia, 6 điểm theo tuổi và 3 điểm theo giới tính khớp dữ liệu nguồn. Webshare vừa là bên hưởng lợi vừa là bên thanh toán. FREE vẫn dùng 0/100 lượt sau khi mở chi tiết.
+- Nghiệm thu quảng cáo Việt Nam `1611896450609872` ở CI #24 đã xác nhận Fanpage, nội dung và video. Cả 71/71 trường bắt buộc và 94/94 trường thu thập thuộc hợp đồng được hỗ trợ.
 
 ## Mục tiêu
 

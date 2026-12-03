@@ -73,3 +73,35 @@ async def test_search_cannot_attach_another_pages_details_to_same_library_id(pg_
     stored = await load_authorized_stored_ad(platform="meta", library_id=ad.library_id, policies=policies,
                                              benchmarks=BenchmarkRegistry(), session_factory=tx)
     assert (stored.page_id, stored.title, stored.uk_total_reach, stored.creative_count) == ("345", "Original detail", 0, 3)
+
+
+@pytest.mark.asyncio
+async def test_publication_displays_only_bound_observation_and_identity(pg_session_factory):
+    from sqlalchemy import select
+
+    from backend.app.core.exceptions import NotFoundError
+    from backend.app.models import AdvertisementObservation
+    from backend.app.services.collector.policy import PublishedDetail
+
+    tx = tx_factory(pg_session_factory)
+    policies = make_policy_registry(make_storable_policy(allowed_countries=frozenset({"PL"})))
+    collector = CollectorService(settings=make_collector_settings(), policy_registry=policies, session_factory=tx)
+    ad = NormalizedAd(provider="toolzerhub", library_id="7621", page_id="5489", eu_total_reach=9)
+    await collector.ingest_ads(IngestAdsRequest(ads=[ad], provider=ad.provider, country_code="PL", operation="ad_details_enrichment"))
+    async with tx() as session:
+        obs = (await session.scalars(select(AdvertisementObservation))).one()
+    await collector.ingest_ads(IngestAdsRequest(ads=[ad.model_copy(update={"eu_total_reach": 88, "title": "Other snapshot"})],
+                                               provider=ad.provider, country_code="PL", operation="search"))
+    publication = PublishedDetail(platform="meta", country="PL", page_id=ad.page_id, library_id=ad.library_id, observation_id=obs.id)
+    base = make_storable_policy(allowed_countries=frozenset({"VN"}))
+
+    async def read(grant):
+        registry = make_policy_registry(base.model_copy(update={"published_details": (grant,)}))
+        return await load_authorized_stored_ad(platform="meta", library_id=ad.library_id, policies=registry,
+                                                benchmarks=BenchmarkRegistry(), session_factory=tx)
+
+    shown = await read(publication)
+    assert shown.eu_total_reach == 9 and shown.title is None
+    for mismatch in ({"country": "GB"}, {"page_id": "123"}, {"observation_id": uuid4()}, {"library_id": "123"}):
+        with pytest.raises(NotFoundError):
+            await read(publication.model_copy(update=mismatch))
