@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -11,6 +12,11 @@ from uuid import uuid4
 import httpx
 import pytest
 from PIL import Image
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from backend.app.models.user import Tenant, User
+from backend.app.repositories.subscriptions import UsageMeteringRepository
 
 from backend.app.api.v1 import deps
 from backend.app.core.config import Settings
@@ -811,3 +817,31 @@ async def test_free_cycle_reserves_last_slot_and_only_settles_success(pg_session
     assert search.cycle_resets_at == now() + timedelta(days=1)
     now.advance(days=1)
     assert (await reserve("next-cycle")).remaining_today == 1
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("charge_local", [False, True])
+async def test_concurrent_search_admission_has_one_winner(pg_engine, charge_local):
+    factory = async_sessionmaker(pg_engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    tenant, user = uuid4(), uuid4()
+    async with factory.begin() as session:
+        session.add(Tenant(id=tenant, name="Quota test", slug=str(tenant)))
+        await session.flush()
+        session.add(User(id=user, tenant_id=tenant, email=f"{user}@example.invalid",
+                         full_name="Quota test", password_hash="test-only", role="customer"))
+
+    async def admit(key):
+        async with factory.begin() as session:
+            return await UsageMeteringRepository(session).reserve_search(
+                tenant, user, key, now - timedelta(days=1), now + timedelta(days=1),
+                now, 1, charge_local=charge_local,
+            )
+
+    try:
+        results = await asyncio.gather(admit("a"), admit("b"))
+        assert sorted(status for status, _, _ in results) == ["exhausted", "reserved"]
+        winner = next(key for key, result in zip(("a", "b"), results) if result[0] == "reserved")
+        assert (await admit(winner))[0] == ("replay" if charge_local else "pending")
+    finally:
+        async with factory.begin() as session:
+            await session.execute(delete(Tenant).where(Tenant.id == tenant))

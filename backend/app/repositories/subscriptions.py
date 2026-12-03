@@ -241,39 +241,66 @@ class UsageMeteringRepository:
 
     async def reserve_search(
         self, tenant_id: UUID, user_id: UUID, key: str, start: datetime, end: datetime,
-        now: datetime, limit: int | None,
+        now: datetime, limit: int | None, *, charge_local: bool = False,
     ) -> tuple[str, UUID | None, int]:
         """Serialize admission, then release the transaction before any Gateway I/O."""
         rows = UsageLedgerEntryRow
         owner = (rows.tenant_id == tenant_id, rows.user_id == user_id, rows.operation_kind == "search")
         normalized = _normalize_idempotency_key(key)
         lock = int.from_bytes(hashlib.sha256(f"search:{tenant_id}:{user_id}".encode()).digest()[:8], signed=True)
-        await self.session.execute(select(func.pg_advisory_xact_lock(lock)))
-        # A dead request never consumes a credit. Reclaim its slot before admitting another.
-        await self.session.execute(delete(rows).where(*owner, rows.outcome == "pending",
-            rows.recorded_at < now - timedelta(minutes=15)))
+        owner_lock = select(func.pg_advisory_xact_lock(lock).label("acquired")).cte("search_lock")
+        # Reclaim abandoned slots under the lock. Admission below starts a fresh
+        # READ COMMITTED statement snapshot after any preceding owner has committed.
+        cleanup = delete(rows).where(
+            *owner, rows.outcome == "pending", rows.recorded_at < now - timedelta(minutes=15),
+            select(owner_lock.c.acquired).exists(),
+        ).cte("expired_slots")
+        await self.session.execute(select(owner_lock.c.acquired).add_cte(cleanup))
+
         existing = select(rows.user_id, rows.outcome).where(
             rows.tenant_id == tenant_id, rows.operation_kind == "search", rows.idempotency_key == normalized,
-        ).subquery()
+        ).cte("previous_search")
         usage = select(
             func.coalesce(func.sum(rows.units_consumed), 0).label("used"),
             func.count().filter(rows.outcome == "pending").label("pending"),
-        ).where(*owner, rows.recorded_at >= start, rows.recorded_at < end).subquery()
-        used, pending, previous_user, outcome = (await self.session.execute(
-            select(usage.c.used, usage.c.pending, existing.c.user_id, existing.c.outcome)
-            .select_from(usage.outerjoin(existing, true()))
-        )).one()
-        if previous_user is not None:
-            replay = previous_user == user_id and outcome == "charged"
-            return ("replay" if replay else "pending"), None, used
-        if limit is not None and used + int(pending or 0) >= limit:
-            return "exhausted", None, used
+        ).where(*owner, rows.recorded_at >= start, rows.recorded_at < end).cte("period_usage")
         token = uuid4()
-        self.session.add(rows(id=token, tenant_id=tenant_id, user_id=user_id, operation_kind="search",
-            idempotency_key=normalized, usage_day_utc=now.date(), units_consumed=0,
-            recorded_at=now, outcome="pending"))
-        await self.session.flush()
-        return "reserved", token, used + 1
+        candidate = select(
+            literal(token), literal(tenant_id), literal(user_id), literal("search"), literal(normalized),
+            literal(now.date()), literal(int(charge_local)), literal(now, type_=rows.recorded_at.type),
+            literal("charged" if charge_local else "pending"),
+        ).select_from(usage).where(~select(existing.c.user_id).exists())
+        if limit is not None:
+            candidate = candidate.where(usage.c.used + usage.c.pending < limit)
+        admitted = pg_insert(rows).from_select(
+            ["id", "tenant_id", "user_id", "operation_kind", "idempotency_key", "usage_day_utc",
+             "units_consumed", "recorded_at", "outcome"], candidate,
+        ).on_conflict_do_nothing(
+            index_elements=[rows.tenant_id, rows.operation_kind, rows.idempotency_key],
+        ).returning(rows.id).cte("admitted")
+        admission = select(usage.c.used, usage.c.pending, existing.c.user_id, existing.c.outcome, admitted.c.id).select_from(
+            usage.outerjoin(existing, true()).outerjoin(admitted, true()),
+        )
+        if charge_local:
+            # A local-only search rolls back this counter and ledger entry together if its SELECT fails.
+            counters = UsageDailyCounterRow
+            daily = pg_insert(counters).from_select(
+                ["id", "tenant_id", "user_id", "operation_kind", "usage_day_utc", "used_count"],
+                select(literal(uuid4()), literal(tenant_id), literal(user_id), literal("search"),
+                       literal(now.date()), literal(1)).select_from(admitted),
+            ).on_conflict_do_update(
+                index_elements=[counters.tenant_id, counters.user_id, counters.usage_day_utc, counters.operation_kind],
+                set_={"used_count": counters.used_count + 1, "updated_at": now},
+            )
+            admission = admission.add_cte(daily.cte("charged_local"))
+        used, pending, previous_user, outcome, admitted_id = (await self.session.execute(admission)).one()
+        if admitted_id is not None:
+            return "reserved", None if charge_local else admitted_id, used + 1
+        if previous_user == user_id and outcome == "charged":
+            return "replay", None, used
+        if previous_user is not None or limit is None or used + pending < limit:
+            return "pending", None, used
+        return "exhausted", None, used
 
     async def finish_search(self, token: UUID, *, success: bool) -> None:
         rows = UsageLedgerEntryRow

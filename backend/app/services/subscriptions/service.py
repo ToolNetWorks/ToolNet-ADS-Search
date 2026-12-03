@@ -501,6 +501,7 @@ class SubscriptionService:
                 repo = UsageMeteringRepository(session)
                 status, token, used = await repo.reserve_search(
                     actor.tenant_id, actor.user_id, key, start, end, now, limit,
+                    charge_local=local_session is not None,
                 )
                 if status == "pending":
                     raise DuplicateIdempotencyKeyError()
