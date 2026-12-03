@@ -471,6 +471,13 @@ class AdSearchRepository:
         relevance_expr = _relevance_bp_expression(criteria)
         needs_dup_join = _needs_duplicate_query_join(criteria)
 
+        # Always include duplicate columns to avoid separate hydration query.
+        self_cgm = aliased(CreativeGroupMember)
+        cg = aliased(CreativeGroup)
+        duplicate_count_expr, similar_creative_count_expr = (
+            _duplicate_metric_expressions(criteria=criteria, self_cgm=self_cgm)
+        )
+
         columns: list[Any] = [
             Advertisement.id,
             Advertisement.platform,
@@ -499,6 +506,10 @@ class AdSearchRepository:
             running_basis_expr.label("running_days_basis"),
             running_cutoff_expr.label("running_days_cutoff"),
             relevance_expr.label("relevance_bp"),
+            self_cgm.group_id.label("raw_creative_group_id"),
+            cg.classification.label("raw_duplicate_classification"),
+            duplicate_count_expr.label("duplicate_count"),
+            similar_creative_count_expr.label("similar_creative_count"),
         ]
 
         statement = (
@@ -511,34 +522,21 @@ class AdSearchRepository:
                     Advertisement.page_id == Fanpage.page_id,
                 ),
             )
+            .outerjoin(
+                self_cgm,
+                and_(
+                    self_cgm.advertisement_id == Advertisement.id,
+                    self_cgm.algorithm_version
+                    == criteria.duplicate_algorithm_version,
+                ),
+            )
+            .outerjoin(cg, cg.id == self_cgm.group_id)
         )
 
-        self_cgm: Any = None
-        duplicate_count_expr: Any = None
-        similar_creative_count_expr: Any = None
+        # Additional filter conditions for duplicate join only when needed.
         if needs_dup_join:
-            self_cgm = aliased(CreativeGroupMember)
-            cg = aliased(CreativeGroup)
-            duplicate_count_expr, similar_creative_count_expr = (
-                _duplicate_metric_expressions(criteria=criteria, self_cgm=self_cgm)
-            )
-            statement = (
-                statement.add_columns(
-                    self_cgm.group_id.label("raw_creative_group_id"),
-                    cg.classification.label("raw_duplicate_classification"),
-                    duplicate_count_expr.label("duplicate_count"),
-                    similar_creative_count_expr.label("similar_creative_count"),
-                )
-                .outerjoin(
-                    self_cgm,
-                    and_(
-                        self_cgm.advertisement_id == Advertisement.id,
-                        self_cgm.algorithm_version
-                        == criteria.duplicate_algorithm_version,
-                    ),
-                )
-                .outerjoin(cg, cg.id == self_cgm.group_id)
-            )
+            # The join is already added above; no extra action needed.
+            pass
 
         score_alias = aliased(AdvertisementScore)
         score_valid_pred = _score_validity_predicate(
@@ -775,48 +773,63 @@ class AdSearchRepository:
     async def _load_latest_observations(
         self, ad_ids: Sequence[UUID]
     ) -> dict[UUID, LocalAdObservationSummary]:
+        """Single query to load latest observations and detail transparency."""
         is_detail = AdvertisementObservation.source_metadata["details_checked_at"].as_string().is_not(None)
-        detail_statement = (
-            select(AdvertisementObservation.advertisement_id, AdvertisementObservation.source_metadata,
-                   AdvertisementObservation.observed_at, is_detail.label("is_detail"))
-            .where(
-                AdvertisementObservation.advertisement_id.in_(ad_ids),
-                AdvertisementObservation.source_metadata["ad_transparency"].is_not(None),
-            )
-            .ext(distinct_on(AdvertisementObservation.advertisement_id, is_detail))
-            .order_by(AdvertisementObservation.advertisement_id, is_detail, AdvertisementObservation.observed_at.desc(), AdvertisementObservation.id.desc())
-        )
-        detail_rows = (await self.session.execute(detail_statement)).all()
-        details = {row.advertisement_id: row.source_metadata or {} for row in detail_rows if not row.is_detail}
-        for row in detail_rows:
-            if not row.is_detail:
-                continue
-            # Keep the audience bundle coherent; a sparse Search must not erase Details.
-            metadata = dict(row.source_metadata or {})
-            creative = details.get(row.advertisement_id, {}).get("ad_transparency", {})
-            facts = dict(metadata.get("ad_transparency", {}))
-            for name in ("creative_variants", "ad_variant_count", "has_multiple_versions", "grouped_ad_ids", "active_duration_seconds", "cta_type", "page_avatar_url"):
-                if name not in facts and name in creative:
-                    facts[name] = creative[name]
-            metadata["ad_transparency"] = facts
-            details[row.advertisement_id] = metadata
         statement = (
             select(
                 AdvertisementObservation.advertisement_id,
                 AdvertisementObservation.observed_at,
                 AdvertisementObservation.source_updated_at,
                 AdvertisementObservation.source_metadata,
+                is_detail.label("is_detail"),
             )
             .where(AdvertisementObservation.advertisement_id.in_(ad_ids))
-            .ext(distinct_on(AdvertisementObservation.advertisement_id))
+            .ext(distinct_on(AdvertisementObservation.advertisement_id, is_detail))
             .order_by(
                 AdvertisementObservation.advertisement_id,
+                is_detail,
                 AdvertisementObservation.observed_at.desc(),
                 AdvertisementObservation.id.desc(),
             )
         )
+        all_rows = (await self.session.execute(statement)).all()
+
+        # Process detail rows first (is_detail=True) to build transparency merge map
+        detail_transparency: dict[UUID, dict] = {}
+        detail_checked_at: dict[UUID, str] = {}
+        for row in all_rows:
+            if row.is_detail and row.source_metadata:
+                meta = dict(row.source_metadata)
+                detail_transparency[row.advertisement_id] = meta.get("ad_transparency", {})
+                if "details_checked_at" in meta:
+                    detail_checked_at[row.advertisement_id] = meta["details_checked_at"]
+
+        # Merge creative variant fields from non-detail into detail transparency
+        for row in all_rows:
+            if not row.is_detail and row.source_metadata and row.advertisement_id in detail_transparency:
+                creative = (row.source_metadata.get("ad_transparency", {}) or {})
+                facts = dict(detail_transparency[row.advertisement_id])
+                for name in (
+                    "creative_variants",
+                    "ad_variant_count",
+                    "has_multiple_versions",
+                    "grouped_ad_ids",
+                    "active_duration_seconds",
+                    "cta_type",
+                    "page_avatar_url",
+                ):
+                    if name not in facts and name in creative:
+                        facts[name] = creative[name]
+                detail_transparency[row.advertisement_id] = facts
+
+        # Build result using latest observation per ad (is_detail=False preferred, but first row per ad)
         result: dict[UUID, LocalAdObservationSummary] = {}
-        for row in (await self.session.execute(statement)).all():
+        seen_ads: set[UUID] = set()
+        for row in all_rows:
+            if row.advertisement_id in seen_ads:
+                continue
+            seen_ads.add(row.advertisement_id)
+
             observed_scope: str | None = None
             dest_app: str | None = None
             messaging_destinations: tuple[str, ...] = ()
@@ -827,7 +840,6 @@ class AdSearchRepository:
                 raw_dest = row.source_metadata.get("message_destination_app")
                 if isinstance(raw_dest, str) and raw_dest in MESSAGE_DESTINATION_APPS:
                     dest_app = raw_dest
-                # New: extract messaging_destinations from source_metadata
                 raw_messaging = row.source_metadata.get("messaging_destinations")
                 if isinstance(raw_messaging, list):
                     valid_destinations = [
@@ -837,14 +849,15 @@ class AdSearchRepository:
                     ]
                     if valid_destinations:
                         messaging_destinations = tuple(sorted(set(valid_destinations)))
+
             result[row.advertisement_id] = LocalAdObservationSummary(
                 observed_at=row.observed_at,
                 source_updated_at=row.source_updated_at,
                 observed_scope=observed_scope,
                 message_destination_app=dest_app,
                 messaging_destinations=messaging_destinations,
-                ad_transparency=details.get(row.advertisement_id, {}).get("ad_transparency", {}),
-                details_checked_at=details.get(row.advertisement_id, {}).get("details_checked_at"),
+                ad_transparency=detail_transparency.get(row.advertisement_id, {}),
+                details_checked_at=detail_checked_at.get(row.advertisement_id),
             )
         return result
 
@@ -854,101 +867,31 @@ class AdSearchRepository:
         *,
         criteria: LocalAdSearchCriteria,
     ) -> dict[UUID, _DuplicateSummary]:
-        if _needs_duplicate_query_join(criteria):
-            summaries: dict[UUID, _DuplicateSummary] = {}
-            for row in page_rows:
-                dup_count = (
-                    int(row.duplicate_count)
-                    if row.duplicate_count is not None
-                    else None
-                )
-                sim_count = (
-                    int(row.similar_creative_count)
-                    if row.similar_creative_count is not None
-                    else None
-                )
-                has_cluster = dup_count is not None and dup_count >= 1
-                summaries[row.id] = _DuplicateSummary(
-                    creative_group_id=(
-                        row.raw_creative_group_id if has_cluster else None
-                    ),
-                    duplicate_count=dup_count,
-                    similar_creative_count=sim_count,
-                    duplicate_classification=(
-                        row.raw_duplicate_classification if has_cluster else None
-                    ),
-                )
-            return summaries
-
-        clustered_ids = [
-            row.id
-            for row in page_rows
-            if row.duplicate_evidence_status == "clustered"
-        ]
-        loaded_clusters: dict[UUID, _DuplicateSummary] = {}
-        if clustered_ids:
-            self_cgm = aliased(CreativeGroupMember)
-            cg = aliased(CreativeGroup)
-            duplicate_count_expr, similar_creative_count_expr = (
-                _duplicate_metric_expressions(criteria=criteria, self_cgm=self_cgm)
-            )
-            stmt = (
-                select(
-                    Advertisement.id.label("ad_id"),
-                    self_cgm.group_id.label("group_id"),
-                    cg.classification.label("group_classification"),
-                    duplicate_count_expr.label("duplicate_count"),
-                    similar_creative_count_expr.label("similar_creative_count"),
-                )
-                .select_from(self_cgm)
-                .join(Advertisement, Advertisement.id == self_cgm.advertisement_id)
-                .join(cg, cg.id == self_cgm.group_id)
-                .where(
-                    Advertisement.id.in_(clustered_ids),
-                    self_cgm.algorithm_version
-                    == criteria.duplicate_algorithm_version,
-                )
-            )
-            for item in (await self.session.execute(stmt)).all():
-                dup_count = (
-                    int(item.duplicate_count)
-                    if item.duplicate_count is not None
-                    else None
-                )
-                sim_count = (
-                    int(item.similar_creative_count)
-                    if item.similar_creative_count is not None
-                    else None
-                )
-                has_cluster = dup_count is not None and dup_count >= 1
-                loaded_clusters[item.ad_id] = _DuplicateSummary(
-                    creative_group_id=item.group_id if has_cluster else None,
-                    duplicate_count=dup_count,
-                    similar_creative_count=sim_count,
-                    duplicate_classification=(
-                        item.group_classification if has_cluster else None
-                    ),
-                )
-
-        result: dict[UUID, _DuplicateSummary] = {}
+        """Duplicate summary columns are now included in the main search query."""
+        summaries: dict[UUID, _DuplicateSummary] = {}
         for row in page_rows:
-            if row.id in loaded_clusters:
-                result[row.id] = loaded_clusters[row.id]
-            elif row.duplicate_evidence_status == "evaluated_unique":
-                result[row.id] = _DuplicateSummary(
-                    creative_group_id=None,
-                    duplicate_count=0,
-                    similar_creative_count=0,
-                    duplicate_classification=None,
-                )
-            else:
-                result[row.id] = _DuplicateSummary(
-                    creative_group_id=None,
-                    duplicate_count=None,
-                    similar_creative_count=None,
-                    duplicate_classification=None,
-                )
-        return result
+            dup_count = (
+                int(row.duplicate_count)
+                if row.duplicate_count is not None
+                else None
+            )
+            sim_count = (
+                int(row.similar_creative_count)
+                if row.similar_creative_count is not None
+                else None
+            )
+            has_cluster = dup_count is not None and dup_count >= 1
+            summaries[row.id] = _DuplicateSummary(
+                creative_group_id=(
+                    row.raw_creative_group_id if has_cluster else None
+                ),
+                duplicate_count=dup_count,
+                similar_creative_count=sim_count,
+                duplicate_classification=(
+                    row.raw_duplicate_classification if has_cluster else None
+                ),
+            )
+        return summaries
 
     @staticmethod
     def _extract_score_summary(row: Any) -> _ScoreSummary:
