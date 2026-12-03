@@ -128,6 +128,7 @@ class AdMetricEvidence(BaseModel):
     cpm_max: MetricAmount | None = None
     ctr_min: MetricAmount | None = None
     ctr_max: MetricAmount | None = None
+    conversion_basis: Literal["clicks", "reach"] | None = None
     conversation_rate_min: MetricAmount | None = None
     conversation_rate_max: MetricAmount | None = None
     cpc_min: MetricAmount | None = None
@@ -182,6 +183,7 @@ class SourceMetric(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     metric_name: MetricName
+    conversion_basis: Literal["clicks", "reach"] | None = None
     lower_bound: MetricAmount | None
     upper_bound: MetricAmount | None
     currency: Currency | None = None
@@ -234,6 +236,8 @@ class SourceMetric(BaseModel):
     @property
     def fingerprint(self) -> str:
         payload = self.model_dump(mode="json")
+        if self.conversion_basis is None:
+            payload.pop("conversion_basis", None)
         for field_name in ("status", "reason_codes"):
             payload.pop(field_name, None)
         for name in ("industry", "ad_objective"):

@@ -6,6 +6,16 @@ Backend, Admin và giao diện khách hàng đã tích hợp 15 chỉ số với
 
 Kiểm tra trước triển khai bằng API có xác thực ghi nhận Library ID `2601240798369841` trả 404. ID VN `2601240790369841` và ID PL `29359699450323156` trả 200, có 0 giá trị trong bảng hiệu suất cũ. Dữ liệu minh bạch riêng của quảng cáo PL có 78 người tiếp cận tại EU.
 
+Nghiệm thu sau khi rebuild Backend, Customer và Admin trên VPS, bằng phiên khách hàng tại ads.toolnet.tech và dữ liệu đã lưu:
+
+| Quảng cáo | HTTP | Kết quả |
+| --- | --- | --- |
+| `2601240798369841` | 404 | Neon chưa có bản ghi mang ID được yêu cầu. |
+| `2601240790369841` (VN) | 200 | Thư viện và chi tiết khớp cả 15 chỉ số. Bốn mốc có giá trị cơ sở gồm CPM 50.000 VND, tần suất 2,5, CTR 1,2%, CVR 5% chưa rõ mẫu số. Điểm chất lượng 83,3/100. |
+| `29359699450323156` (PL) | 200 | Giao diện hiển thị Reach EU 78. API ghi phạm vi `region:EU`. Reach riêng của thị trường vẫn chưa có số liệu. |
+
+Màn hình 390 px hiển thị đủ 15 hàng. Mô phỏng 100.000 VND/ngày × 3 ngày, CPM 50.000 VND, tần suất 2, CTR 2% và CVR 5% trên lượt nhấp trả HTTP 200: tổng ngân sách 300.000 VND, 6.000 lượt hiển thị, 3.000 người tiếp cận, 120 lượt nhấp, 6 hội thoại. Khi nhập CPM thấp/cơ sở/cao 30.000 / 50.000 / 80.000 VND, khoảng lượt hiển thị là 3.750 / 6.000 / 10.000. Giao diện Admin trên VPS xác thực thành công, đọc registry HTTP 200 và chọn được loại ngân sách ngày, đơn vị tỷ lệ, mẫu số CVR. CRUD được kiểm tra trên PostgreSQL thử nghiệm. Đợt nghiệm thu chỉ đọc dữ liệu quảng cáo đã lưu và tính mô phỏng.
+
 ## Sự cố tìm “Ví da” ngày 03/12/2026
 
 Lúc 22:48 và 22:50 giờ Việt Nam, ADS Search trả HTTP 200 và ghi lịch sử 0 quảng cáo. Trang cache Gateway của truy vấn VN có 30 ID SerpApi, 10 ID ToolzerHub trùng với nguồn chính, 30 ID hợp nhất và 0 sản phẩm phù hợp. Sổ usage không ghi lượt provider mới trong khoảng báo lỗi. Hai request provider tạo trang cache trước đó đều thành công. Phản hồi HTTP thô của provider không được lưu.

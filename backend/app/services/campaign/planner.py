@@ -895,7 +895,7 @@ def _resolve_parameter(
             ParameterProvenance(
                 parameter_name=param_name,
                 source_kind=verified_kind,
-                conversion_basis=(resolved_bm.conversion_basis if verified_kind == "VERIFIED_BENCHMARK" and resolved_bm else "reach") if param_name == "conversation_rate" else None,
+                conversion_basis=(resolved_bm.conversion_basis if verified_kind == "VERIFIED_BENCHMARK" and resolved_bm else verified_metric.conversion_basis) if param_name == "conversation_rate" else None,
                 metric=verified_metric,
                 is_user_assumption=False,
                 reference=ref,

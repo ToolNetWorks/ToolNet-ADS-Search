@@ -166,7 +166,10 @@ def estimate_intelligence(
         methodology="Inclusive measurement dates; not ad running days or first seen.") if days > 0 else unavailable("missing_measurement_period")
     daily = combine(spend, days_metric, operation="divide", unit="currency_per_day", currency=context.currency,
         methodology="Daily Spend = Spend / Measurement Days (inclusive).")
-    daily = choose(daily, daily_reference)
+    if source_spend.status != "AVAILABLE" and model_spend.status == "AVAILABLE":
+        daily = daily_reference
+    else:
+        daily = choose(daily, daily_reference)
     cost_reach = combine(spend, reach, operation="divide", unit="currency_per_person", currency=context.currency,
         methodology="Cost Per Reach = Spend / Reach.")
     cost_1000 = combine(spend, reach, operation="divide", scale=Decimal(1000), unit="currency_per_1000_people", currency=context.currency,
@@ -185,9 +188,15 @@ def estimate_intelligence(
     source_conversations = source("conversations", "conversations")
     observed_conversion = combine(source_conversations, source_reach, operation="divide", unit="fraction",
         methodology="Conversation Conversion Rate = source Conversations / source Reach.")
-    conversion = choose(source("conversation_rate", "fraction"), choose(observed_conversion, benchmark("conversation_rate", "fraction")))
-    rate_benchmark, _ = benchmarks.resolve(kind="conversation_rate", context=context, calculated_at=now, publisher_platform=publisher_platform)
-    basis = "reach" if source("conversation_rate", "fraction").status == "AVAILABLE" or observed_conversion.status == "AVAILABLE" else (rate_benchmark.conversion_basis if rate_benchmark else None)
+    reported_rate = source("conversation_rate", "fraction")
+    conversion = choose(reported_rate, choose(observed_conversion, benchmark("conversation_rate", "fraction")))
+    if reported_rate.status == "AVAILABLE":
+        basis = source_by_name["conversation_rate"].conversion_basis
+    elif observed_conversion.status == "AVAILABLE":
+        basis = "reach"
+    else:
+        rate_benchmark, _ = benchmarks.resolve(kind="conversation_rate", context=context, calculated_at=now, publisher_platform=publisher_platform)
+        basis = rate_benchmark.conversion_basis if rate_benchmark else None
     conversion_volume = clicks if basis == "clicks" else reach if basis == "reach" else unavailable("missing_conversion_basis")
     conversations = choose(source_conversations, combine(conversion_volume, conversion, operation="multiply", unit="conversations",
         methodology=f"Conversions = {basis} × CVR."))

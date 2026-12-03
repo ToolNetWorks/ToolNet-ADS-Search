@@ -523,6 +523,8 @@ def compute_v2_budget_outputs(
     freq_in = resolved_params["frequency"]
     ctr_in = resolved_params["ctr"]
     conv_in = resolved_params["conversation_rate"]
+    basis = provenance_map["conversation_rate"].conversion_basis
+    denominator_label = {"clicks": "Clicks", "reach": "Reach"}.get(basis or "", "unavailable denominator")
     cpr_in = resolved_params["cost_per_reach"]
     cpc_in = resolved_params["cpc"]
     cpconv_in = resolved_params["cost_per_conversation"]
@@ -621,7 +623,7 @@ def compute_v2_budget_outputs(
         currency=None,
         classification="TOOLNET_ESTIMATED",
         references=tuple(dict.fromkeys(conv_in.evidence_references + cpconv_in.evidence_references)) or all_refs,
-        methodology="Conversations = Reach × CVR (CVR defined on Reach, not Clicks).",
+        methodology=f"Conversations = {denominator_label} × CVR.",
         fallback_reasons=_merge_reasons(cpm_in, freq_in, conv_in, cpconv_in),
         expires_at=min_exp,
     )
@@ -673,7 +675,7 @@ def compute_v2_budget_outputs(
         currency=None,
         classification="TOOLNET_ESTIMATED",
         references=all_refs,
-        methodology="CVR = Conversations / Reach (defined on Reached People, NOT Clicks).",
+        methodology=f"CVR = Conversations / {denominator_label}.",
         fallback_reasons=_merge_reasons(conv_in),
         expires_at=min_exp,
     )

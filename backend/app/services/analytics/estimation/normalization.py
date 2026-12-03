@@ -37,7 +37,8 @@ def normalize_metric_evidence(evidence: AdMetricEvidence) -> tuple[SourceMetric,
             lower = lower / Decimal(100) if lower is not None else None
             upper = upper / Decimal(100) if upper is not None else None
         records.append(SourceMetric.model_validate({
-            **shared, "metric_name": name, "lower_bound": lower, "upper_bound": upper,
+            **shared, "conversion_basis": evidence.conversion_basis if name == "conversation_rate" else None,
+            "metric_name": name, "lower_bound": lower, "upper_bound": upper,
             "currency": evidence.currency if unit == "currency" else None, "unit": unit,
             "metric_classification": getattr(evidence, f"{name}_classification", evidence.performance_classification),
         }))

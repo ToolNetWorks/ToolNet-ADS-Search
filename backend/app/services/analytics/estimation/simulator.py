@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
+from functools import partial
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -300,119 +301,26 @@ def simulate_ad_analytics(
         publisher_platform=publisher_platform,
     )
 
-    # Exact V3 formulas:
-    # Impressions = Spend / CPM × 1000
-    impressions = combine(
-        spend,
-        cpm,
-        operation="divide",
-        scale=Decimal(1000),
-        unit="impressions",
-        calculation_mode="SIMULATED",
-        classification="SIMULATED_BUDGET",
-        is_benchmark=False,
-        confidence="low",
-        source_label="Mô phỏng từ Ngân sách & CPM",
-        methodology="Impressions = Spend / CPM × 1000 (chế độ mô phỏng).",
-    )
-    # Reach = Impressions / Frequency
-    reach = combine(
-        impressions,
-        frequency,
-        operation="divide",
-        unit="people",
-        calculation_mode="SIMULATED",
-        classification="SIMULATED_BUDGET",
-        is_benchmark=False,
-        confidence="low",
-        source_label="Mô phỏng từ Hiển thị & Tần suất",
-        methodology="Reach = Impressions / Frequency (chế độ mô phỏng).",
-    )
-    # Clicks = Impressions × CTR
-    clicks = combine(
-        impressions,
-        ctr,
-        operation="multiply",
-        unit="clicks",
-        calculation_mode="SIMULATED",
-        classification="SIMULATED_BUDGET",
-        is_benchmark=False,
-        confidence="low",
-        source_label="Mô phỏng từ Hiển thị & CTR",
-        methodology="Clicks = Impressions × CTR (chế độ mô phỏng).",
-    )
+    project = partial(combine, calculation_mode="SIMULATED", classification="SIMULATED_BUDGET",
+                      confidence="low", is_benchmark=False)
+    impressions = project(spend, cpm, operation="divide", scale=Decimal(1000), unit="impressions",
+                          methodology="Lượt hiển thị = chi tiêu / CPM × 1.000.")
+    reach = project(impressions, frequency, operation="divide", unit="people",
+                    methodology="Số người tiếp cận = lượt hiển thị / tần suất.")
+    clicks = project(impressions, ctr, operation="multiply", unit="clicks",
+                     methodology="Lượt nhấp = lượt hiển thị × tỷ lệ nhấp.")
     basis = simulation.cvr_basis if cvr_meta["source"] == "user_simulation" else cvr_meta.get("conversion_basis")
     cvr = cvr.model_copy(update={"conversion_basis": basis})
     volume = clicks if basis == "clicks" else reach if basis == "reach" else unavailable("missing_conversion_basis")
-    conversations = combine(
-        volume,
-        cvr,
-        operation="multiply",
-        unit="conversations",
-        calculation_mode="SIMULATED",
-        classification="SIMULATED_BUDGET",
-        is_benchmark=False,
-        confidence="low",
-        source_label="Mô phỏng theo định nghĩa tỷ lệ hội thoại",
-        methodology=f"Conversations = {basis} × CVR.",
-    )
-    # Cost Per Reach = Spend / Reach
-    cost_per_reach = combine(
-        spend,
-        reach,
-        operation="divide",
-        unit="currency_per_person",
-        currency=simulation.currency,
-        calculation_mode="SIMULATED",
-        classification="SIMULATED_BUDGET",
-        is_benchmark=False,
-        confidence="low",
-        source_label="Mô phỏng từ Chi tiêu & Tiếp cận",
-        methodology="Cost Per Reach = Spend / Reach (chế độ mô phỏng).",
-    )
-    # Cost Per 1000 Reach = Spend / Reach × 1000
-    cost_per_1000_reach = combine(
-        spend,
-        reach,
-        operation="divide",
-        scale=Decimal(1000),
-        unit="currency_per_1000_people",
-        currency=simulation.currency,
-        calculation_mode="SIMULATED",
-        classification="SIMULATED_BUDGET",
-        is_benchmark=False,
-        confidence="low",
-        source_label="Mô phỏng từ Chi tiêu & Tiếp cận",
-        methodology="Cost Per 1.000 Reach = Spend / Reach × 1000 (chế độ mô phỏng).",
-    )
-    # CPC = Spend / Clicks
-    cpc = combine(
-        spend,
-        clicks,
-        operation="divide",
-        unit="currency_per_click",
-        currency=simulation.currency,
-        calculation_mode="SIMULATED",
-        classification="SIMULATED_BUDGET",
-        is_benchmark=False,
-        confidence="low",
-        source_label="Mô phỏng từ Chi tiêu & Lượt nhấp",
-        methodology="CPC = Spend / Clicks (chế độ mô phỏng).",
-    )
-    # Cost Per Conversation = Spend / Conversations
-    cost_per_conversation = combine(
-        spend,
-        conversations,
-        operation="divide",
-        unit="currency_per_conversation",
-        currency=simulation.currency,
-        calculation_mode="SIMULATED",
-        classification="SIMULATED_BUDGET",
-        is_benchmark=False,
-        confidence="low",
-        source_label="Mô phỏng từ Chi tiêu & Hội thoại",
-        methodology="Cost Per Conversation = Spend / Conversations (chế độ mô phỏng).",
-    )
+    conversations = project(volume, cvr, operation="multiply", unit="conversations",
+                            methodology=f"Conversations = {basis} × CVR.")
+    unit_cost = partial(project, spend, operation="divide", currency=simulation.currency)
+    cost_per_reach = unit_cost(reach, unit="currency_per_person", methodology="Chi tiêu / số người tiếp cận.")
+    cost_per_1000_reach = unit_cost(reach, unit="currency_per_1000_people", scale=Decimal(1000),
+                                    methodology="Chi tiêu / số người tiếp cận × 1.000.")
+    cpc = unit_cost(clicks, unit="currency_per_click", methodology="Chi tiêu / lượt nhấp.")
+    cost_per_conversation = unit_cost(conversations, unit="currency_per_conversation",
+                                      methodology="Chi tiêu / số hội thoại.")
 
     sim_inputs: dict[str, JsonValue] = {
         "budget_input_type": simulation.budget_input_type,

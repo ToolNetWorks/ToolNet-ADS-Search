@@ -511,3 +511,26 @@ async def test_pg_admin_benchmark_v2_metadata_scenarios_filters_and_audit(
         admin_actor, target_type="benchmark", target_id=str(bm.benchmark_id)
     )
     assert {entry.action for entry in bm_audit} >= {"benchmark_created", "benchmark_updated"}
+
+    # Persist V3 metadata via the regular admin mutation and registry loader.
+    for kind, currency, basis, version in (
+        ("daily_budget", "VND", None, "daily-v3"),
+        ("conversation_rate", None, "clicks", "click-cvr-v3"),
+    ):
+        request = BenchmarkCreateRequest(
+            kind=kind, currency=currency, conversion_basis=basis,
+            geographic_scope="country:VN", platform="meta", lower_bound=Decimal("0.02"),
+            upper_bound=Decimal("0.04"), valid_from=now - timedelta(days=1),
+            valid_until=now + timedelta(days=90), source_reference="offline-registry-test",
+            methodology="Verified experimental fixture", benchmark_version=version,
+            configuration_version="v3", verified=True,
+        )
+        inserted = await admin_svc.create_benchmark(admin_actor, request)
+        registry = await load_active_benchmark_registry(tx)
+        item = next(item for item in registry.benchmarks if item.benchmark_version == version)
+        assert item.kind == kind and item.conversion_basis == basis
+        if basis is None:
+            continue
+        updated = await admin_svc.update_benchmark(admin_actor, inserted.benchmark.benchmark_id,
+                                                   BenchmarkUpdateRequest(conversion_basis="reach"))
+        assert updated.benchmark.conversion_basis == "reach"

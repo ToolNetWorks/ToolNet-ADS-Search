@@ -217,6 +217,7 @@ def test_v3_daily_budget_independent_of_source_impressions_and_conversion_defini
     ))
     result = calculate(source_metrics=(), benchmarks=registry, active_days=3)
     assert result.estimated_metrics.estimated_total_spend.value == 300
+    assert result.estimated_metrics.estimated_daily_spend.value == 100
     assert result.estimated_metrics.estimated_impressions.value == 6000
     assert result.estimated_metrics.estimated_reach.value == 3000
     assert result.performance_metrics.estimated_clicks.value == 120
@@ -245,3 +246,12 @@ def test_v3_explicit_budget_all_fifteen_metrics_with_and_without_creative_siblin
         assert all(metric.calculation_mode == "SIMULATED" for metric in result.metric_values())
         assert result.performance_metrics.estimated_conversations.value * size == 6
         assert result.cost_metrics.estimated_cost_per_conversation.value == 50000
+
+@pytest.mark.parametrize(("basis", "count"), [("clicks", 10), ("reach", 250), (None, None)])
+def test_reported_cvr_carries_its_own_denominator(basis, count):
+    evidence = source_metrics(conversations_min=None, conversations_max=None, conversation_rate_min=5,
+                              conversation_rate_max=5, rate_unit="percent", conversion_basis=basis)
+    result = calculate(source_metrics=evidence).performance_metrics
+    assert result.estimated_conversation_rate.calculation_mode == "SOURCE"
+    assert result.estimated_conversation_rate.conversion_basis == basis
+    assert result.estimated_conversations.value == count
