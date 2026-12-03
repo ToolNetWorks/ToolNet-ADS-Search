@@ -42,7 +42,9 @@ Lưu ý: trạng thái ở phần triển khai trên là trạng thái hiện t�
 
 ## TASK 16.1 — Commercial Subscription Plans & Monthly Credit Metering
 
-**Đã triển khai phần tìm kiếm FREE, đang nghiệm thu production.** Mỗi tài khoản FREE nhận 100 lượt tìm trong chu kỳ 30 ngày tính từ lúc bắt đầu subscription. Một truy vấn thành công dùng một lượt dù có bao nhiêu quảng cáo hoặc nguồn. Phân trang của cùng lượt tìm dùng lại khóa idempotency. Lỗi hệ thống giải phóng chỗ đã đặt. Bảng dưới giữ các đề xuất cho các tính năng khác và hai gói trả phí đang chờ phê duyệt.
+**Phần tìm kiếm FREE đã triển khai trên production và nghiệm thu ngày 03/12/2026.** Mỗi tài khoản FREE nhận 100 lượt tìm trong chu kỳ 30 ngày tính từ lúc bắt đầu subscription. Một truy vấn thành công dùng một lượt dù có bao nhiêu quảng cáo hoặc nguồn. Phân trang của cùng lượt tìm dùng lại khóa idempotency. Lỗi hệ thống giải phóng chỗ đã đặt. Bảng dưới giữ các đề xuất cho các tính năng khác và hai gói trả phí đang chờ phê duyệt.
+
+Trên `ads.toolnet.tech`, tài khoản đăng ký mới nhận FREE với 100 lượt, chu kỳ 30 ngày và không có giới hạn tìm theo ngày. “Webshare” tại Ba Lan hiển thị 8 quảng cáo khác Library ID từ dữ liệu có sẵn. Gửi lại cùng yêu cầu vẫn trả đủ 8 quảng cáo và tổng cộng chỉ ghi 1 lượt. “Dép nam” tại Việt Nam chưa có dữ liệu phù hợp trong kho hoặc cache. Gateway đã dùng 20/20 yêu cầu trong ngày UTC nên lần tìm này giữ nguyên số lượt của khách. Nghiệm thu thu thập mới thành công dùng kiểm thử offline. Chi tiết trong `docs/TASK_16_SUBSCRIPTIONS_AND_PAYMENTS.md`.
 
 | Hạn mức / tính năng | FREE (`free`) | PRO (`pro`) | BUSINESS (`business`) |
 |---|---:|---:|---:|

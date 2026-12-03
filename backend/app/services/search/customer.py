@@ -38,6 +38,16 @@ from backend.app.services.subscriptions.exceptions import (
 logger = get_logger(__name__)
 
 
+def search_submission_identity(
+    actor: AuthenticatedActor, query: LocalSearchQuery, idempotency_key: str,
+) -> tuple[str, str]:
+    """Identify one customer's submitted query across retries and cursor pages."""
+    first_page = query.model_copy(update={"cursor": None})
+    fingerprint = hashlib.sha256(first_page.model_dump_json().encode()).hexdigest()
+    key = hashlib.sha256(f"{actor.user_id}:{idempotency_key}:{fingerprint}".encode()).hexdigest()
+    return fingerprint, key
+
+
 class CustomerSearchService:
     def __init__(
         self,
@@ -88,10 +98,7 @@ class CustomerSearchService:
         idempotency_key: str,
         charge_search_unit: bool = True,
     ) -> LocalFirstSearchResponse:
-        fingerprint = hashlib.sha256(query.model_copy(update={"cursor": None}).model_dump_json().encode()).hexdigest()
-        submission_key = hashlib.sha256(
-            f"{actor.user_id}:{idempotency_key}:{fingerprint}".encode()
-        ).hexdigest()
+        fingerprint, submission_key = search_submission_identity(actor, query, idempotency_key)
         charged = None
         duplicate_replayed = False
         if charge_search_unit:
@@ -120,7 +127,7 @@ class CustomerSearchService:
         fingerprint: str, duplicate_replayed: bool, uses_cycle: bool,
     ) -> LocalFirstSearchResponse:
         local = await self.orchestrator.local_service.search(query, execution_mode="auto")
-        if duplicate_replayed:
+        if duplicate_replayed and query.keyword is None:
             await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
 
@@ -145,7 +152,7 @@ class CustomerSearchService:
             query=query,
             local=local,
             submission_key=submission_key,
-            fingerprint=fingerprint, uses_cycle=uses_cycle,
+            fingerprint=fingerprint, uses_cycle=uses_cycle, cache_only=duplicate_replayed,
         )
 
     async def supplement_after_recognition(
@@ -178,6 +185,7 @@ class CustomerSearchService:
         submission_key: str,
         fingerprint: str,
         uses_cycle: bool = False,
+        cache_only: bool = False,
     ) -> LocalFirstSearchResponse:
         request = LocalFirstSearchRequest(
             query=query,
@@ -207,6 +215,9 @@ class CustomerSearchService:
         if cached is not None and (cached.returned_count or cached.upstream_status.startswith("failed_")):
             await self._record_search_telemetry_best_effort(gateway_served=cached.gateway_requests_made)
             return cached
+        if cache_only:
+            await self._record_search_telemetry_best_effort(local_served=1)
+            return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
         if uses_cycle:
             result = await self.orchestrator.search(request, local_result=local)
             await self._record_search_telemetry_best_effort(gateway_served=result.gateway_requests_made)

@@ -949,12 +949,15 @@ async def test_collector_worker_timeout_cancels_and_finalizes_postgres(pg_env):
     tracker.idempotency_prefixes.append(idem_prefix)
     now = datetime(2026, 12, 2, 16, 0, tzinfo=UTC)
 
+    request_started = asyncio.Event()
+
     class _SlowTransport(httpx.MockTransport):
         def __init__(self) -> None:
             super().__init__(lambda _req: gateway_response([]))
 
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            await asyncio.sleep(2.0)
+            request_started.set()
+            await asyncio.Event().wait()
             return gateway_response([])
 
     gateway = GatewayClient(make_collector_settings(), _SlowTransport())
@@ -984,9 +987,11 @@ async def test_collector_worker_timeout_cancels_and_finalizes_postgres(pg_env):
                 idempotency_key=f"{idem_prefix}timeout1",
                 upstream_access=make_granted_upstream_access(),
             ),
-            timeout_seconds=0.1,
+            # Allow the real PostgreSQL job claim to commit before testing HTTP cancellation.
+            timeout_seconds=3.0,
         )
 
+    assert request_started.is_set()
     lifecycle = JobLifecycleService(session_factory=session_factory)
     desc = await lifecycle.get_by_idempotency_key(f"{idem_prefix}timeout1")
     assert desc is not None

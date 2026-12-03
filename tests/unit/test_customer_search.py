@@ -5,7 +5,10 @@ from uuid import uuid4
 
 import pytest
 
-from backend.app.services.search.customer import CustomerSearchService
+from backend.app.services.search.customer import (
+    CustomerSearchService,
+    search_submission_identity,
+)
 from backend.app.services.search.orchestration import LocalFirstSearchOrchestrator
 from backend.app.services.subscriptions.exceptions import (
     UpstreamRefreshQuotaExceededError,
@@ -115,8 +118,8 @@ def test_media_download_suffix_grant_and_analytics_missing_reasons():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("gateway_failure", [False, True])
-async def test_cycle_search_settles_once_and_does_not_reserve_a_refresh(gateway_failure):
+@pytest.mark.parametrize(("gateway_failure", "replay"), [(False, False), (True, False), (False, True), (True, True)])
+async def test_cycle_search_settles_once_and_does_not_reserve_a_refresh(gateway_failure, replay):
     query = make_local_query("Dép nam")
     local = make_local_first_response([], query=query, evaluated_at=datetime.now(UTC))
     ads = [] if gateway_failure else [make_local_search_ad("12345", last_seen_at=datetime.now(UTC))]
@@ -133,11 +136,25 @@ async def test_cycle_search_settles_once_and_does_not_reserve_a_refresh(gateway_
     key = uuid4()
     subscriptions = SimpleNamespace(
         consume_customer_quota=AsyncMock(return_value=SimpleNamespace(
-            reservation_id=key, uses_cycle=True, duplicate_replayed=False)),
+            reservation_id=None if replay else key, uses_cycle=True, duplicate_replayed=replay)),
         finish_search=AsyncMock(),
     )
     actor = SimpleNamespace(tenant_id=uuid4(), user_id=uuid4(), role="customer")
-    await CustomerSearchService(orchestrator, subscriptions, AsyncMock()).search(actor, query, idempotency_key="one")
+    result = await CustomerSearchService(orchestrator, subscriptions, AsyncMock()).search(actor, query, idempotency_key="one")
     subscriptions.consume_customer_quota.assert_awaited_once()
+    assert result.items == ads
+    if replay:
+        subscriptions.finish_search.assert_not_awaited()
+        orchestrator.search.assert_not_awaited()
+        return
     subscriptions.finish_search.assert_awaited_once_with(key, success=not gateway_failure)
     assert orchestrator.search.await_count == int(gateway_failure)
+
+
+def test_submission_identity_binds_quota_to_query_and_user_across_cursor_pages():
+    actor = SimpleNamespace(user_id=uuid4())
+    query = make_local_query("Dép nam")
+    key = search_submission_identity(actor, query, "submit")
+    assert key == search_submission_identity(actor, query.model_copy(update={"cursor": "next"}), "submit")
+    assert key != search_submission_identity(actor, make_local_query("Webshare"), "submit")
+    assert key != search_submission_identity(SimpleNamespace(user_id=uuid4()), query, "submit")
