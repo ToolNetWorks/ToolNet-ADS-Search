@@ -85,6 +85,7 @@ def _campaign_benchmarks() -> BenchmarkRegistry:
             ),
             make_metric_benchmark(
                 kind="conversation_rate",
+                conversion_basis="reach",
                 currency=None,
                 lower_bound=Decimal("0.01"),
                 base_value=Decimal("0.02"),
@@ -527,6 +528,7 @@ async def test_pg_v2_draft_saves_snapshot_and_reproduces_after_benchmark_change(
             ),
             MetricBenchmark(
                 kind="conversation_rate",
+                conversion_basis="reach",
                 geographic_scope="country:VN",
                 platform="meta",
                 lower_bound=Decimal("0.008"),

@@ -203,3 +203,45 @@ async def test_gateway_extra_analytics_cannot_claim_toolnet_calculations():
     assert len(calls) == 1
     assert response.data.items[0].analytics.estimated_metrics.estimated_total_spend.value is None
     assert response.data.items[0].analytics.data_quality == "INSUFFICIENT_DATA"
+
+
+@pytest.mark.parametrize(("basis", "expected"), [("clicks", 6), ("reach", 150), (None, None)])
+def test_v3_daily_budget_independent_of_source_impressions_and_conversion_definition(basis, expected):
+    def entry(kind, value, **kwargs):
+        return make_metric_benchmark(kind=kind, lower_bound=value, base_value=value, upper_bound=value, **kwargs)
+
+    registry = BenchmarkRegistry((
+        entry("daily_budget", 100), entry("cpm", 50), entry("frequency", 2, currency=None),
+        entry("ctr", 2, currency=None, rate_unit="percent"),
+        entry("conversation_rate", 5, currency=None, rate_unit="percent", conversion_basis=basis),
+    ))
+    result = calculate(source_metrics=(), benchmarks=registry, active_days=3)
+    assert result.estimated_metrics.estimated_total_spend.value == 300
+    assert result.estimated_metrics.estimated_impressions.value == 6000
+    assert result.estimated_metrics.estimated_reach.value == 3000
+    assert result.performance_metrics.estimated_clicks.value == 120
+    assert result.performance_metrics.estimated_conversations.value == expected
+    assert result.performance_metrics.estimated_conversation_rate.conversion_basis == basis
+    assert not result.source_metrics
+    without_duration = calculate(source_metrics=(), benchmarks=registry)
+    assert without_duration.estimated_metrics.estimated_total_spend.value is None
+    assert without_duration.estimated_metrics.estimated_daily_spend.value == 100
+
+
+def test_v3_explicit_budget_all_fifteen_metrics_with_and_without_creative_siblings():
+    from backend.app.services.analytics.estimation.simulator import (
+        AdSimulationRequest,
+        simulate_ad_analytics,
+    )
+
+    request = AdSimulationRequest(currency="VND", daily_budget=100000, running_days=3, cpm=50000,
+                                  frequency=2, ctr_percent=2, cvr_percent=5)
+    for size in (1, 3):
+        result = simulate_ad_analytics(simulation=request.model_copy(update={"observed_ads_in_group": size}),
+                                       context=make_metric_context(), benchmarks=BenchmarkRegistry(), calculated_at=ESTIMATION_NOW)
+        assert result.calculation_mode == "SIMULATED"
+        assert result.budget_projection.projected_budget.value * size == 300000
+        assert len(result.metric_values()) == 14
+        assert all(metric.calculation_mode == "SIMULATED" for metric in result.metric_values())
+        assert result.performance_metrics.estimated_conversations.value * size == 6
+        assert result.cost_metrics.estimated_cost_per_conversation.value == 50000

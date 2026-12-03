@@ -71,8 +71,12 @@ export interface AnalyticsMetric {
     | "SOURCE_REPORTED"
     | "SOURCE_ESTIMATED"
     | "TOOLNET_ESTIMATED"
+    | "BENCHMARK"
     | "SIMULATED_BUDGET"
     | null;
+  calculation_mode?: "SOURCE" | "ESTIMATED" | "SIMULATED" | "INSUFFICIENT_DATA";
+  conversion_basis?: "clicks" | "reach" | null;
+  is_benchmark?: boolean;
   reason_codes: string[];
   unit: string;
   currency: string | null;
@@ -108,6 +112,8 @@ export interface AdAnalytics {
     projected_budget: AnalyticsMetric;
     disclaimer: string;
   };
+  winning_product_score?: AnalyticsMetric;
+  data_quality_score?: AnalyticsMetric;
   burst_index: AnalyticsMetric;
   scaling_score: AnalyticsMetric;
   duplicate_statistics: {

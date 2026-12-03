@@ -103,7 +103,7 @@ def _scenario_triplet(
         if base_value is not None
         else (lower_bound + upper_bound) / Decimal(2)
     )
-    if kind in {"ctr", "conversation_rate"}:
+    if kind in {"ctr", "conversation_rate", "daily_budget"}:
         return lower_bound, effective_base, upper_bound
     return upper_bound, effective_base, lower_bound
 
@@ -134,6 +134,7 @@ def _benchmark_to_summary(row: BenchmarkRecordRow) -> BenchmarkSummary:
         benchmark_id=row.id,
         kind=cast(
             Literal[
+                "daily_budget",
                 "cpm",
                 "frequency",
                 "ctr",
@@ -149,6 +150,7 @@ def _benchmark_to_summary(row: BenchmarkRecordRow) -> BenchmarkSummary:
         currency=row.currency,
         industry=row.industry,
         ad_objective=row.ad_objective,
+        conversion_basis=cast(Literal["clicks", "reach"] | None, meta.get("conversion_basis")),
         publisher_platform=cast(str | None, meta.get("publisher_platform")),
         rate_unit=cast(Literal["fraction", "percent"], row.rate_unit),
         lower_bound=lower,
@@ -240,7 +242,8 @@ async def load_active_benchmark_registry(
                 currency=r.currency,
                 industry=r.industry,
                 ad_objective=r.ad_objective,
-                publisher_platform=cast(str | None, meta.get("publisher_platform")),
+                conversion_basis=cast(Literal["clicks", "reach"] | None, meta.get("conversion_basis")),
+        publisher_platform=cast(str | None, meta.get("publisher_platform")),
                 rate_unit=cast(Any, r.rate_unit),
                 lower_bound=Decimal(r.lower_bound),
                 upper_bound=Decimal(r.upper_bound),
@@ -483,6 +486,7 @@ class AdminService:
         now = self._clock().astimezone(UTC)
         encoded_methodology = encode_benchmark_metadata(
             payload.methodology,
+            conversion_basis=payload.conversion_basis,
             publisher_platform=payload.publisher_platform,
             data_source_type=payload.data_source_type,
             sample_size=payload.sample_size,
@@ -495,6 +499,7 @@ class AdminService:
             exclude={
                 "conservative_value",
                 "optimistic_value",
+                "conversion_basis",
                 "publisher_platform",
                 "data_source_type",
                 "sample_size",
@@ -548,7 +553,7 @@ class AdminService:
                 cons_val = Decimal(cons_in) if cons_in is not None else before.conservative_value
                 opt_val = Decimal(opt_in) if opt_in is not None else before.optimistic_value
                 assert cons_val is not None and opt_val is not None
-                if existing.kind in {"ctr", "conversation_rate"}:
+                if existing.kind in {"ctr", "conversation_rate", "daily_budget"}:
                     updates.setdefault("lower_bound", cons_val)
                     updates.setdefault("upper_bound", opt_val)
                 else:
@@ -557,6 +562,7 @@ class AdminService:
 
             meta_updates: dict[str, Any] = {}
             for meta_key in (
+                "conversion_basis",
                 "publisher_platform",
                 "data_source_type",
                 "sample_size",
@@ -575,6 +581,7 @@ class AdminService:
             ) or before.data_source_type != "ADMIN_CONFIGURED" or before.formula_version != "campaign-planner-v2.0":
                 updates["methodology"] = encode_benchmark_metadata(
                     clean_meth_base,
+                    conversion_basis=meta_updates.get("conversion_basis", before.conversion_basis),
                     publisher_platform=meta_updates.get("publisher_platform", before.publisher_platform),
                     data_source_type=meta_updates.get("data_source_type", before.data_source_type),
                     sample_size=meta_updates.get("sample_size", before.sample_size),
@@ -600,6 +607,7 @@ class AdminService:
                 "currency": updates.get("currency", existing.currency),
                 "industry": updates.get("industry", existing.industry) or None,
                 "ad_objective": updates.get("ad_objective", existing.ad_objective) or None,
+                "conversion_basis": meta_updates.get("conversion_basis", before.conversion_basis),
                 "publisher_platform": merged_pub,
                 "rate_unit": updates.get("rate_unit", existing.rate_unit),
                 "lower_bound": updates.get("lower_bound", Decimal(existing.lower_bound)),

@@ -47,7 +47,14 @@ export type BenchmarkConfidenceLevel = "high" | "medium" | "low" | "unavailable"
 
 export interface BenchmarkSummary {
   benchmark_id: string;
-  kind: "cpm" | "frequency" | "ctr" | "conversation_rate" | "cpc" | "cost_per_conversation";
+  kind:
+    | "daily_budget"
+    | "cpm"
+    | "frequency"
+    | "ctr"
+    | "conversation_rate"
+    | "cpc"
+    | "cost_per_conversation";
   geographic_scope: string;
   platform: string;
   media_type: string | null;
@@ -55,6 +62,7 @@ export interface BenchmarkSummary {
   industry: string | null;
   ad_objective: string | null;
   publisher_platform: string | null;
+  conversion_basis?: "reach" | "clicks" | null;
   rate_unit: "fraction" | "percent";
   lower_bound: string | number;
   upper_bound: string | number;

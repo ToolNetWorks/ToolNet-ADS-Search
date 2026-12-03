@@ -112,8 +112,8 @@ def test_media_download_suffix_grant_and_analytics_missing_reasons():
         query=make_local_query(),
         benchmarks=BenchmarkRegistry(),
     )
-    assert "missing_impressions_evidence" in ad.analytics.estimated_metrics.estimated_total_spend.reason_codes
-    assert "missing_verified_cpm_benchmark" in ad.analytics.estimated_metrics.estimated_total_spend.reason_codes
+    assert "missing_currency" in ad.analytics.estimated_metrics.estimated_total_spend.reason_codes
+    assert "missing_verified_cpm_benchmark" in ad.analytics.cost_metrics.estimated_cpm.reason_codes
     assert ad.analytics.burst_index.reason_codes == ("insufficient_baseline_window_coverage",)
 
 

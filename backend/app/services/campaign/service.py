@@ -190,6 +190,7 @@ class CampaignBuilderService:
         from decimal import Decimal
 
         unit_map = {
+            "daily_budget": ("currency_per_day", True),
             "cpm": ("currency_per_1000_impressions", True),
             "frequency": ("ratio", False),
             "ctr": ("fraction", False),
@@ -218,6 +219,7 @@ class CampaignBuilderService:
             out[kind] = BenchmarkSnapshotParameter(
                 parameter_name=kind,  # type: ignore[arg-type]
                 classification=bm.data_source_type,
+                conversion_basis=bm.conversion_basis,
                 unit=unit,
                 currency=curr,
                 conservative_value=(bm.conservative_value / divisor).quantize(Decimal("0.000001")),

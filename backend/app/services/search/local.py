@@ -36,14 +36,12 @@ from backend.app.schemas.ads import (
 from backend.app.schemas.analytics import (
     AdAnalytics,
     AnalyticsMetric,
-    CostMetrics,
     DuplicateStatistics,
-    EstimatedMetrics,
-    PerformanceMetrics,
     exact_metric,
 )
 from backend.app.schemas.metrics import metric_fingerprint
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
+from backend.app.services.analytics.estimation.presentation import observed_analytics
 from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.search.exceptions import (
     LocalSearchDisabledError,
@@ -415,7 +413,7 @@ def row_to_local_search_ad(
 
     facts = dict(row.latest_observation.ad_transparency) if row.latest_observation else {}
     copy_fields = {key: facts.pop(key, None) for key in ("title", "body", "description", "cta_text", "page_name")}
-    return LocalSearchAd(
+    ad = LocalSearchAd(
         **facts,
         details_checked_at=(row.latest_observation.details_checked_at if row.latest_observation else None),
         analytics=_row_analytics(row, benchmarks=benchmarks),
@@ -502,6 +500,19 @@ def row_to_local_search_ad(
             else "Chưa đủ lịch sử nhiều ngày hoặc dữ liệu chưa đủ điều kiện để tính Burst/Scaling."
         ),
     )
+    if query.filters.estimation_context is not None:
+        # Filter/sort projections belong to the exact requested measurement context.
+        return ad
+    return _with_observed_analytics(ad, benchmarks or BenchmarkRegistry(), _utc_now())
+
+
+def _with_observed_analytics(ad: LocalSearchAd, benchmarks: BenchmarkRegistry, now: datetime) -> LocalSearchAd:
+    analytics = observed_analytics(ad, benchmarks, now)
+    volume = analytics.estimated_metrics
+    return ad.model_copy(update={"analytics": analytics, "estimated_spend_min": volume.estimated_total_spend.lower_bound,
+                                "estimated_spend_max": volume.estimated_total_spend.upper_bound,
+                                "estimated_reach_min": volume.estimated_reach.lower_bound,
+                                "estimated_reach_max": volume.estimated_reach.upper_bound})
 
 
 def _with_unavailable_reasons(
@@ -510,51 +521,6 @@ def _with_unavailable_reasons(
     if metric.status == "AVAILABLE" or not reasons:
         return metric
     return metric.model_copy(update={"reason_codes": reasons})
-
-
-def _missing_benchmark_reason(
-    kind: str,
-    *,
-    row: LocalAdSearchRow,
-    benchmarks: BenchmarkRegistry | None,
-    now: datetime,
-) -> str | None:
-    if not row.country_code:
-        return "missing_country_scope"
-    if benchmarks is None:
-        return None
-    geo = f"country:{row.country_code}"
-    matched = [
-        item
-        for item in benchmarks.benchmarks
-        if (
-            item.kind == kind
-            and item.verified
-            and item.geographic_scope == geo
-            and item.platform == row.platform
-            and item.valid_from <= now < item.valid_until
-        )
-    ]
-    return None if matched else f"missing_verified_{kind}_benchmark"
-
-
-def _metric_reasons_for_kind(
-    *benchmark_kinds: str,
-    row: LocalAdSearchRow,
-    has_impressions: bool,
-    benchmarks: BenchmarkRegistry | None,
-    now: datetime,
-) -> tuple[str, ...]:
-    reasons: list[str] = []
-    if not has_impressions:
-        reasons.append("missing_impressions_evidence")
-    for kind in benchmark_kinds:
-        missing = _missing_benchmark_reason(kind, row=row, benchmarks=benchmarks, now=now)
-        if missing and missing not in reasons:
-            reasons.append(missing)
-    if not reasons:
-        reasons.append("analytics_not_yet_computed")
-    return tuple(reasons)
 
 
 def _row_analytics(
@@ -567,98 +533,7 @@ def _row_analytics(
         if row.analytics_payload is not None
         else AdAnalytics()
     )
-    now = _utc_now()
-    has_impressions = (
-        row.impressions_min is not None or row.impressions_max is not None
-    )
     updates: dict[str, object] = {}
-
-    if row.analytics_payload is None:
-        spend_reasons = _metric_reasons_for_kind(
-            "cpm", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
-        )
-        reach_reasons = _metric_reasons_for_kind(
-            "frequency", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
-        )
-        imp_reasons = (
-            ("analytics_not_yet_computed",)
-            if has_impressions
-            else ("missing_impressions_evidence",)
-        )
-        updates["estimated_metrics"] = EstimatedMetrics(
-            estimated_total_spend=_with_unavailable_reasons(
-                analytics.estimated_metrics.estimated_total_spend, spend_reasons
-            ),
-            estimated_daily_spend=_with_unavailable_reasons(
-                analytics.estimated_metrics.estimated_daily_spend, spend_reasons
-            ),
-            estimated_impressions=_with_unavailable_reasons(
-                analytics.estimated_metrics.estimated_impressions, imp_reasons
-            ),
-            estimated_reach=_with_unavailable_reasons(
-                analytics.estimated_metrics.estimated_reach, reach_reasons
-            ),
-            estimated_frequency=_with_unavailable_reasons(
-                analytics.estimated_metrics.estimated_frequency, reach_reasons
-            ),
-        )
-        cost_reach_reasons = _metric_reasons_for_kind(
-            "cpm", "frequency", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
-        )
-        cpc_reasons = _metric_reasons_for_kind(
-            "cpm", "ctr", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
-        )
-        cp_conv_reasons = _metric_reasons_for_kind(
-            "cpm",
-            "frequency",
-            "conversation_rate",
-            row=row,
-            has_impressions=has_impressions,
-            benchmarks=benchmarks,
-            now=now,
-        )
-        updates["cost_metrics"] = CostMetrics(
-            estimated_cpm=_with_unavailable_reasons(
-                analytics.cost_metrics.estimated_cpm, spend_reasons
-            ),
-            estimated_cost_per_reach=_with_unavailable_reasons(
-                analytics.cost_metrics.estimated_cost_per_reach, cost_reach_reasons
-            ),
-            estimated_cost_per_1000_reach=_with_unavailable_reasons(
-                analytics.cost_metrics.estimated_cost_per_1000_reach, cost_reach_reasons
-            ),
-            estimated_cpc=_with_unavailable_reasons(
-                analytics.cost_metrics.estimated_cpc, cpc_reasons
-            ),
-            estimated_cost_per_conversation=_with_unavailable_reasons(
-                analytics.cost_metrics.estimated_cost_per_conversation, cp_conv_reasons
-            ),
-        )
-        ctr_reasons = _metric_reasons_for_kind(
-            "ctr", row=row, has_impressions=has_impressions, benchmarks=benchmarks, now=now
-        )
-        conv_reasons = _metric_reasons_for_kind(
-            "frequency",
-            "conversation_rate",
-            row=row,
-            has_impressions=has_impressions,
-            benchmarks=benchmarks,
-            now=now,
-        )
-        updates["performance_metrics"] = PerformanceMetrics(
-            estimated_ctr=_with_unavailable_reasons(
-                analytics.performance_metrics.estimated_ctr, ctr_reasons
-            ),
-            estimated_clicks=_with_unavailable_reasons(
-                analytics.performance_metrics.estimated_clicks, ctr_reasons
-            ),
-            estimated_conversations=_with_unavailable_reasons(
-                analytics.performance_metrics.estimated_conversations, conv_reasons
-            ),
-            estimated_conversation_rate=_with_unavailable_reasons(
-                analytics.performance_metrics.estimated_conversation_rate, conv_reasons
-            ),
-        )
 
     for name in ("burst_index", "scaling_score"):
         value = getattr(row, name)
@@ -717,7 +592,7 @@ async def load_authorized_stored_ad(
             scoring_config_version=scoring.config_version,
         )
         if not rows:
-            return await _load_publication(session, platform, library_id, policies, now)
+            return await _load_publication(session, platform, library_id, policies, now, benchmarks)
         reach_history = (
             await AdDetailRepository(session).reach_history(rows[0].id, providers=permitted)
             if rows else []
@@ -732,7 +607,7 @@ async def load_authorized_stored_ad(
 
 
 async def _load_publication(
-    session: AsyncSession, platform: str, library_id: str, policies: SourcePolicyRegistry, now: datetime,
+    session: AsyncSession, platform: str, library_id: str, policies: SourcePolicyRegistry, now: datetime, benchmarks: BenchmarkRegistry,
 ) -> LocalSearchAd:
     publications = (
         (provider, grant) for provider in policies.displayable_providers()
@@ -749,13 +624,14 @@ async def _load_publication(
         facts = metadata.get("ad_transparency")
         if not facts or not metadata.get("details_checked_at"):
             continue
-        return LocalSearchAd.model_validate({
+        ad = LocalSearchAd.model_validate({
             **facts, "platform": platform, "library_id": library_id, "page_id": grant.page_id,
             "provider": provider, "providers": [provider], "advertisement_id": observation.advertisement_id,
             "country_code": grant.country, "first_seen_at": observation.observed_at,
             "last_seen_at": observation.observed_at, "status": "unknown",
             "details_checked_at": metadata["details_checked_at"],
         })
+        return _with_observed_analytics(ad, benchmarks, now)
     raise NotFoundError()
 
 

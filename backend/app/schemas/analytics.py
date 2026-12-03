@@ -3,7 +3,14 @@
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    model_validator,
+)
 
 from backend.app.schemas.metrics import (
     Currency,
@@ -12,7 +19,19 @@ from backend.app.schemas.metrics import (
     SourceMetric,
 )
 
-ANALYTICS_VERSION = "ads-intelligence-v1.0"
+ANALYTICS_VERSION = "ads-intelligence-v3.0"
+
+MetricCalculationMode = Literal["SOURCE", "ESTIMATED", "SIMULATED"]
+AnalyticsCalculationMode = Literal["SOURCE", "ESTIMATED", "SIMULATED", "INSUFFICIENT_DATA"]
+AnalyticsConfidence = Literal["high", "medium", "low", "unavailable"]
+BudgetAllocationAssumption = Literal["shared_budget", "independent_budget"]
+AnalyticsMetricClassification = Literal[
+    "SOURCE_REPORTED",
+    "SOURCE_ESTIMATED",
+    "TOOLNET_ESTIMATED",
+    "BENCHMARK",
+    "SIMULATED_BUDGET",
+]
 
 
 class ScenarioValues(BaseModel):
@@ -37,7 +56,12 @@ class AnalyticsMetric(BaseModel):
     upper_bound: MetricAmount | None = None
     scenarios: ScenarioValues | None = None
     status: Literal["AVAILABLE", "INSUFFICIENT_DATA", "STALE_DATA"] = "INSUFFICIENT_DATA"
-    classification: Literal["SOURCE_REPORTED", "SOURCE_ESTIMATED", "TOOLNET_ESTIMATED", "SIMULATED_BUDGET"] | None = None
+    classification: AnalyticsMetricClassification | None = None
+    calculation_mode: MetricCalculationMode | None = None
+    conversion_basis: Literal["clicks", "reach"] | None = None
+    is_benchmark: bool = False
+    confidence: AnalyticsConfidence | None = None
+    source_label: str | None = None
     reason_codes: tuple[str, ...] = ("analytics_missing_expired_or_incompatible",)
     unit: str = "unknown"
     currency: Currency | None = None
@@ -141,8 +165,16 @@ class AdAnalytics(BaseModel):
     budget_projection: BudgetProjection = Field(default_factory=BudgetProjection)
     burst_index: AnalyticsMetric = Field(default_factory=lambda: AnalyticsMetric(unit="score_0_100", reason_codes=("missing_valid_burst_history",)))
     scaling_score: AnalyticsMetric = Field(default_factory=lambda: AnalyticsMetric(unit="score_0_100", reason_codes=("missing_valid_scaling_history",)))
+    winning_product_score: AnalyticsMetric = Field(default_factory=lambda: AnalyticsMetric(unit="score_0_100"))
+    data_quality_score: AnalyticsMetric = Field(default_factory=lambda: AnalyticsMetric(unit="score_0_100"))
     duplicate_statistics: DuplicateStatistics = Field(default_factory=DuplicateStatistics)
     data_quality: Literal["AVAILABLE", "PARTIAL", "INSUFFICIENT_DATA"] = "INSUFFICIENT_DATA"
+    calculation_mode: AnalyticsCalculationMode = "INSUFFICIENT_DATA"
+    confidence: AnalyticsConfidence = "unavailable"
+    budget_allocation_assumption: BudgetAllocationAssumption | None = None
+    observed_ads_in_group: int | None = Field(default=None, ge=1)
+    running_days_used: int | None = Field(default=None, ge=1)
+    simulation_inputs: dict[str, JsonValue] | None = None
     evidence: tuple[str, ...] = ()
     calculation_methodology: tuple[str, ...] = ()
     updated_at: AwareDatetime | None = None

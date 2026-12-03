@@ -1,50 +1,18 @@
-"use client";
-
-import { formatAnalyticsMetric, formatNumeric, translateMissingReasons } from "@/lib/format";
+import { formatNumeric } from "@/lib/format";
 import type { AnalyticsMetric } from "@/types/api";
 
-interface AdDetailMetricRowProps {
-  label: string;
-  metric: AnalyticsMetric;
+export function metricAmount(value: string | number, metric: AnalyticsMetric) {
+  if (metric.unit === "fraction") return `${formatNumeric(Number(value) * 100)} %`;
+  return `${formatNumeric(value)}${metric.currency ? " " + metric.currency : ""}`;
 }
 
-export function AdDetailMetricRow({ label, metric }: AdDetailMetricRowProps) {
-  const unavailableReason =
-    metric.status !== "AVAILABLE"
-      ? translateMissingReasons(metric.reason_codes, "Chưa đủ dữ liệu nguồn hoặc benchmark")
-      : null;
-  const classificationLabel =
-    metric.classification === "TOOLNET_ESTIMATED"
-      ? "Ước tính ToolNet"
-      : metric.classification === "SOURCE_REPORTED"
-        ? "Từ nguồn"
-        : metric.classification === "SOURCE_ESTIMATED"
-          ? "Ước tính nguồn"
-          : metric.classification === "SIMULATED_BUDGET"
-            ? "Giả lập ngân sách"
-            : "Chưa đủ dữ liệu";
-  return (
-    <div className="flex flex-col gap-1 border-b border-zinc-100 py-2.5 last:border-0 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <div className="text-xs font-medium text-zinc-900">{label}</div>
-        <div className="text-[11px] text-zinc-500">
-          {classificationLabel}
-          {metric.methodology ? ` • ${metric.methodology}` : ""}
-          {unavailableReason ? ` • Lý do: ${unavailableReason}` : ""}
-        </div>
-      </div>
-      <div className="text-right">
-        <div className="text-xs font-semibold text-zinc-950 tabular-nums">
-          {formatAnalyticsMetric(metric)}
-        </div>
-        {metric.scenarios && (
-          <div className="text-[11px] text-zinc-500 tabular-nums">
-            Low {formatNumeric(metric.scenarios.low)} / Base{" "}
-            {formatNumeric(metric.scenarios.base)} / High{" "}
-            {formatNumeric(metric.scenarios.high)}
-          </div>
-        )}
-      </div>
-    </div>
-  );
+export function AdDetailMetricRow({label, metric}: {label: string; metric: AnalyticsMetric}) {
+  const values = metric.scenarios;
+  const source = metric.is_benchmark ? "Mốc tham chiếu" : metric.calculation_mode === "SOURCE" ? "Từ nguồn" :
+    metric.calculation_mode === "SIMULATED" ? "Mô phỏng" : "Ước tính";
+  return <div className="grid grid-cols-3 gap-x-2 border-b border-zinc-100 py-2 text-right text-xs tabular-nums sm:grid-cols-[minmax(10rem,2fr)_repeat(3,minmax(0,1fr))]">
+    <div className="col-span-3 mb-1 text-left font-medium text-zinc-900 sm:col-span-1">{label} {values && <small className="block font-normal text-zinc-500">{source}{label === "Tỷ lệ hội thoại" && (metric.conversion_basis === "clicks" ? " · trên lượt nhấp" : metric.conversion_basis === "reach" ? " · trên số người tiếp cận" : " · chưa rõ mẫu số")}</small>}</div>
+    {values ? (["low","base","high"] as const).map(k=><span className={k==="base"?"font-bold":""} key={k}>{metricAmount(values[k],metric)}</span>) :
+      <span className="col-span-3 text-zinc-500">Chưa đủ dữ liệu</span>}
+  </div>;
 }

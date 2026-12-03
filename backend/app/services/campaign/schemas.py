@@ -310,7 +310,9 @@ class BenchmarkSnapshotParameter(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    conversion_basis: Literal["clicks", "reach"] | None = None
     parameter_name: Literal[
+        "daily_budget",
         "cpm",
         "frequency",
         "ctr",
@@ -439,7 +441,9 @@ class ParameterProvenance(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    conversion_basis: Literal["clicks", "reach"] | None = None
     parameter_name: Literal[
+        "daily_budget",
         "cpm",
         "frequency",
         "ctr",

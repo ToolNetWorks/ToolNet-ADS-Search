@@ -1,4 +1,5 @@
 import type {
+  AdAnalytics,
   AdDownloadCapabilities,
   AdvertisementHistory,
   ApiErrorPayload,
@@ -502,6 +503,8 @@ export const customerApi = {
       body: JSON.stringify({ url, country }),
     }),
 
+  simulateAd: (id: string, platform: string, inputs: Record<string, FormDataEntryValue>) =>
+    apiRequest<AdAnalytics>(`/analytics/ads/${encodeURIComponent(id)}/simulate?platform=${encodeURIComponent(platform)}`, { method: "POST", body: JSON.stringify(inputs) }),
   getAdDetail: (libraryId: string, platform = "meta") =>
     apiRequest<LocalSearchAd>(
       `/search/ads/detail?platform=${encodeURIComponent(platform)}&library_id=${encodeURIComponent(libraryId)}`,

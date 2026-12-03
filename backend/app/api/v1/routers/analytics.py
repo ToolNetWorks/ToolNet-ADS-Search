@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -11,19 +11,28 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.api.v1.deps import (
     ActorEntitlementBundle,
+    get_active_benchmark_registry,
     get_actor_entitlements,
     get_current_actor,
     get_domain_analyzer_service,
     get_fanpage_analyzer_service,
     get_growth_history_service,
     get_related_ads_service,
+    get_source_policy_registry,
+    load_authorized_stored_ad,
 )
 from backend.app.core.exceptions import PermissionDeniedError
+from backend.app.schemas.analytics import AdAnalytics
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.services.analytics.domain import DomainAnalyzerService
 from backend.app.services.analytics.domain.schemas import (
     DomainAnalysisResult,
     DomainSearchPage,
+)
+from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
+from backend.app.services.analytics.estimation.simulator import (
+    AdSimulationRequest,
+    simulate_ad_analytics,
 )
 from backend.app.services.analytics.fanpage import FanpageAnalyzerService
 from backend.app.services.analytics.fanpage.schemas import (
@@ -41,6 +50,7 @@ from backend.app.services.analytics.history.schemas import (
 )
 from backend.app.services.analytics.related import RelatedAdsService
 from backend.app.services.analytics.schemas import RelatedAdsPage
+from backend.app.services.collector.policy import SourcePolicyRegistry
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -75,6 +85,21 @@ class RelatedAdsRequest(BaseModel):
 def _require_competitor_analytics(entitlements: ActorEntitlementBundle) -> None:
     if not entitlements.can_use_competitor_analytics:
         raise PermissionDeniedError()
+
+
+@router.post("/ads/{library_id}/simulate", response_model=AdAnalytics)
+async def simulate_stored_ad(
+    library_id: str, payload: AdSimulationRequest,
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
+    platform: str = "meta",
+) -> AdAnalytics:
+    """Use the same authorized stored record as the detail view. No upstream I/O."""
+    ad = await load_authorized_stored_ad(platform=platform, library_id=library_id, policies=policies, benchmarks=benchmarks)
+    return simulate_ad_analytics(simulation=payload, context=ad.analytics.comparison_context,
+                                 benchmarks=benchmarks, calculated_at=datetime.now(UTC),
+                                 publisher_platform=ad.publisher_platforms[0] if len(ad.publisher_platforms) == 1 else None)
 
 
 @router.get("/ads/{advertisement_id}/history", response_model=AdvertisementHistory)

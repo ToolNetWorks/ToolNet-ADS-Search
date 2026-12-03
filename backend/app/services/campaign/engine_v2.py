@@ -145,6 +145,14 @@ def _compute_single_scenario(
     cpc_s, _ = _validate_positive(_scenario_bound(resolved_params["cpc"], scenario))
     cpconv_s, _ = _validate_positive(_scenario_bound(resolved_params["cost_per_conversation"], scenario))
 
+    basis = provenance_map["conversation_rate"].conversion_basis
+
+    def conversations_for(clicks: Decimal | None, reach: Decimal | None) -> Decimal | None:
+        volume = clicks if basis == "clicks" else reach if basis == "reach" else None
+        if volume is None or cvr_s is None:
+            return None
+        return volume * cvr_s
+
     if cpm_err:
         reason_overrides["cpm"] = (cpm_err,)
     if freq_err:
@@ -173,13 +181,13 @@ def _compute_single_scenario(
                 i_raw = target
                 r_raw = (i_raw / freq_s) if freq_s is not None else None
                 c_raw = (i_raw * ctr_s) if ctr_s is not None else None
-                n_raw = (r_raw * cvr_s) if (r_raw is not None and cvr_s is not None) else None
+                n_raw = conversations_for(c_raw, r_raw)
                 b_raw = (i_raw * cpm_s / Decimal(1000)) if cpm_s is not None else None
             elif request.target_metric == "reach":
                 r_raw = target
                 i_raw = (r_raw * freq_s) if freq_s is not None else None
                 c_raw = (i_raw * ctr_s) if (i_raw is not None and ctr_s is not None) else None
-                n_raw = (r_raw * cvr_s) if cvr_s is not None else None
+                n_raw = conversations_for(c_raw, r_raw)
                 direct_val = _scenario_bound(direct_projected, scenario) if direct_projected is not None else None
                 if direct_val is not None:
                     b_raw = direct_val
@@ -193,7 +201,7 @@ def _compute_single_scenario(
                 c_raw = target
                 i_raw = (c_raw / ctr_s) if ctr_s is not None else None
                 r_raw = (i_raw / freq_s) if (i_raw is not None and freq_s is not None) else None
-                n_raw = (r_raw * cvr_s) if (r_raw is not None and cvr_s is not None) else None
+                n_raw = conversations_for(c_raw, r_raw)
                 direct_val = _scenario_bound(direct_projected, scenario) if direct_projected is not None else None
                 if direct_val is not None:
                     b_raw = direct_val
@@ -205,9 +213,14 @@ def _compute_single_scenario(
                     b_raw = c_raw * cpc_s
             else:  # conversations
                 n_raw = target
-                r_raw = (n_raw / cvr_s) if cvr_s is not None else None
-                i_raw = (r_raw * freq_s) if (r_raw is not None and freq_s is not None) else None
-                c_raw = (i_raw * ctr_s) if (i_raw is not None and ctr_s is not None) else None
+                if cvr_s is not None and basis == "clicks":
+                    c_raw = n_raw / cvr_s
+                    i_raw = c_raw / ctr_s if ctr_s is not None else None
+                    r_raw = i_raw / freq_s if i_raw is not None and freq_s is not None else None
+                elif cvr_s is not None and basis == "reach":
+                    r_raw = n_raw / cvr_s
+                    i_raw = r_raw * freq_s if freq_s is not None else None
+                    c_raw = i_raw * ctr_s if i_raw is not None and ctr_s is not None else None
                 direct_val = _scenario_bound(direct_projected, scenario) if direct_projected is not None else None
                 if direct_val is not None:
                     b_raw = direct_val
@@ -241,9 +254,9 @@ def _compute_single_scenario(
 
             if provenance_map["cost_per_conversation"].source_kind == "USER_ASSUMPTION" and not manual_has_cpm and cpconv_s is not None:
                 n_raw = b_raw / cpconv_s
-            elif r_raw is not None and cvr_s is not None:
-                n_raw = r_raw * cvr_s
-            elif cpconv_s is not None:
+            else:
+                n_raw = conversations_for(c_raw, r_raw)
+            if n_raw is None and cpconv_s is not None:
                 n_raw = b_raw / cpconv_s
 
         # Final output rounding ONLY (no intermediate rounding anywhere above)
@@ -279,8 +292,9 @@ def _compute_single_scenario(
         out_ctr_raw = ctr_s if ctr_s is not None else (
             (c_raw / i_raw) if (c_raw is not None and i_raw is not None and i_raw > 0) else None
         )
+        denominator = c_raw if basis == "clicks" else r_raw if basis == "reach" else None
         out_cvr_raw = cvr_s if cvr_s is not None else (
-            (n_raw / r_raw) if (n_raw is not None and r_raw is not None and r_raw > 0) else None
+            (n_raw / denominator) if n_raw is not None and denominator is not None and denominator > 0 else None
         )
 
         # Unit costs guard against zero denominator after count rounding (e.g. tiny budget -> 0 clicks)

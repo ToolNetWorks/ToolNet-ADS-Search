@@ -32,7 +32,7 @@ class BenchmarkRecordRow(UUIDPrimaryKey, TimestampMixin, Base):
     __tablename__ = "benchmark_records"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('cpm', 'frequency', 'ctr', 'conversation_rate', 'cpc', 'cost_per_conversation')",
+            "kind IN ('daily_budget', 'cpm', 'frequency', 'ctr', 'conversation_rate', 'cpc', 'cost_per_conversation')",
             name="valid_benchmark_kind",
         ),
         CheckConstraint("rate_unit IN ('fraction', 'percent')", name="valid_rate_unit"),

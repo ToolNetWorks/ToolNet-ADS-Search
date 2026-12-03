@@ -23,7 +23,7 @@ import {
 import { customerApi, ApiClientError } from "@/lib/api";
 import {
   formatNumeric,
-  formatRangeDisplay,
+  formatAnalyticsMetric,
   formatShortDate,
   safeExternalHref,
   translateMissingReasons,
@@ -68,12 +68,12 @@ export function AdCard({
   const safePrimaryUrl = safeExternalHref(primaryMedia?.url);
   const safeThumbUrl = safeExternalHref(primaryMedia?.thumbnail_url);
 
-  const spendReasons = ad.analytics.estimated_metrics.estimated_total_spend.reason_codes;
+  const volume = ad.analytics.estimated_metrics;
   const burstReasons = ad.analytics.burst_index.reason_codes;
   const dupReasons = ad.analytics.duplicate_statistics.reason_codes;
   const analyticsNote =
-    ad.estimated_spend_min == null
-      ? translateMissingReasons(spendReasons, "Thiếu impressions nguồn")
+    volume.estimated_total_spend.status !== "AVAILABLE"
+      ? "Chưa đủ dữ liệu chi tiêu"
       : null;
   const growthNote =
     ad.burst_index == null
@@ -299,17 +299,13 @@ export function AdCard({
           <div>
             <div className="text-[11px] text-zinc-500">Chi tiêu ước tính</div>
             <div className="font-semibold text-orange-700 tabular-nums truncate">
-              {formatRangeDisplay(
-                ad.estimated_spend_min,
-                ad.estimated_spend_max,
-                ad.analytics.comparison_context?.currency ?? "",
-              )}
+              {formatAnalyticsMetric(volume.estimated_total_spend)}
             </div>
           </div>
           <div>
             <div className="text-[11px] text-zinc-500">Tiếp cận ước tính</div>
             <div className="font-semibold text-emerald-700 tabular-nums truncate">
-              {formatRangeDisplay(ad.estimated_reach_min, ad.estimated_reach_max)}
+              {formatAnalyticsMetric(volume.estimated_reach)}
             </div>
           </div>
           <div>

@@ -15,6 +15,18 @@ BenchmarkDataSourceType = Literal[
     "UNAVAILABLE",
 ]
 BenchmarkConfidenceLevel = Literal["high", "medium", "low", "unavailable"]
+BenchmarkKind = Literal[
+    "daily_budget",
+    "cpm",
+    "frequency",
+    "ctr",
+    "conversation_rate",
+    "cpc",
+    "cost_per_conversation",
+]
+MONETARY_BENCHMARK_KINDS = frozenset(
+    {"daily_budget", "cpm", "cpc", "cost_per_conversation"}
+)
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -42,7 +54,7 @@ class MetricBenchmark(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
-    kind: Literal["cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"]
+    kind: BenchmarkKind
     geographic_scope: GeographicScope
     platform: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")
     media_type: Literal["image", "video", "mixed"] | None = None
@@ -50,6 +62,7 @@ class MetricBenchmark(BaseModel):
     industry: str | None = Field(default=None, min_length=1, max_length=120)
     ad_objective: str | None = Field(default=None, min_length=1, max_length=120)
     publisher_platform: str | None = Field(default=None, min_length=1, max_length=64)
+    conversion_basis: Literal["clicks", "reach"] | None = None
     rate_unit: Literal["fraction", "percent"] = "fraction"
     lower_bound: MetricAmount
     upper_bound: MetricAmount
@@ -83,8 +96,10 @@ class MetricBenchmark(BaseModel):
             raise ValueError("Observation period end cannot precede start.")
         if self.kind == "frequency" and (self.lower_bound < 1 or self.currency is not None):
             raise ValueError("Frequency must be >= 1 and has no currency.")
-        if self.kind in {"cpm", "cpc", "cost_per_conversation"} and self.currency is None:
-            raise ValueError("CPM requires a currency.")
+        if self.kind in MONETARY_BENCHMARK_KINDS and self.currency is None:
+            raise ValueError(f"{self.kind} requires a currency.")
+        if self.kind == "daily_budget" and self.upper_bound <= 0:
+            raise ValueError("Daily budget benchmark upper bound must be positive.")
         if self.base_value is not None and not self.lower_bound <= self.base_value <= self.upper_bound:
             raise ValueError("Base scenario must be within benchmark bounds.")
         if self.kind in {"ctr", "conversation_rate"}:
@@ -103,15 +118,15 @@ class MetricBenchmark(BaseModel):
 
     @property
     def conservative_value(self) -> Decimal:
-        """Conservative assumes weaker efficiency: lower CTR/CVR or higher cost/frequency."""
-        if self.kind in {"ctr", "conversation_rate"}:
+        """Conservative assumes weaker efficiency/volume: lower CTR/CVR/budget or higher cost/frequency."""
+        if self.kind in {"ctr", "conversation_rate", "daily_budget"}:
             return self.lower_bound
         return self.upper_bound
 
     @property
     def optimistic_value(self) -> Decimal:
-        """Optimistic assumes stronger efficiency: higher CTR/CVR or lower cost/frequency."""
-        if self.kind in {"ctr", "conversation_rate"}:
+        """Optimistic assumes stronger efficiency/volume: higher CTR/CVR/budget or lower cost/frequency."""
+        if self.kind in {"ctr", "conversation_rate", "daily_budget"}:
             return self.upper_bound
         return self.lower_bound
 

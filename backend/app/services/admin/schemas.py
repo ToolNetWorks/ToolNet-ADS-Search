@@ -14,6 +14,7 @@ from backend.app.schemas.metrics import Currency, GeographicScope, MetricAmount
 from backend.app.services.analytics.estimation.schemas import (
     BenchmarkConfidenceLevel,
     BenchmarkDataSourceType,
+    BenchmarkKind,
     MetricBenchmark,
 )
 
@@ -21,9 +22,7 @@ from backend.app.services.analytics.estimation.schemas import (
 class BenchmarkCreateRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
-    kind: Literal[
-        "cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"
-    ]
+    kind: BenchmarkKind
     geographic_scope: GeographicScope
     platform: str = Field(default="meta", pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")
     media_type: Literal["image", "video", "mixed"] | None = None
@@ -31,6 +30,7 @@ class BenchmarkCreateRequest(BaseModel):
     industry: str | None = Field(default=None, min_length=1, max_length=120)
     ad_objective: str | None = Field(default=None, min_length=1, max_length=120)
     publisher_platform: str | None = Field(default=None, min_length=1, max_length=64)
+    conversion_basis: Literal["clicks", "reach"] | None = None
     rate_unit: Literal["fraction", "percent"] = "fraction"
     lower_bound: MetricAmount | None = None
     upper_bound: MetricAmount | None = None
@@ -61,7 +61,7 @@ class BenchmarkCreateRequest(BaseModel):
         cons = copied.get("conservative_value")
         opt = copied.get("optimistic_value")
         if copied.get("lower_bound") is None and copied.get("upper_bound") is None and cons is not None and opt is not None:
-            if kind in {"ctr", "conversation_rate"}:
+            if kind in {"ctr", "conversation_rate", "daily_budget"}:
                 copied["lower_bound"] = cons
                 copied["upper_bound"] = opt
             else:
@@ -88,6 +88,7 @@ class BenchmarkUpdateRequest(BaseModel):
     industry: str | None = Field(default=None, max_length=120)
     ad_objective: str | None = Field(default=None, max_length=120)
     publisher_platform: str | None = Field(default=None, max_length=64)
+    conversion_basis: Literal["clicks", "reach"] | None = None
     rate_unit: Literal["fraction", "percent"] | None = None
     lower_bound: MetricAmount | None = None
     upper_bound: MetricAmount | None = None
@@ -119,9 +120,7 @@ class BenchmarkSummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     benchmark_id: UUID
-    kind: Literal[
-        "cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"
-    ]
+    kind: BenchmarkKind
     geographic_scope: str
     platform: str
     media_type: str | None = None
@@ -129,6 +128,7 @@ class BenchmarkSummary(BaseModel):
     industry: str | None = None
     ad_objective: str | None = None
     publisher_platform: str | None = None
+    conversion_basis: Literal["clicks", "reach"] | None = None
     rate_unit: Literal["fraction", "percent"]
     lower_bound: Decimal
     upper_bound: Decimal

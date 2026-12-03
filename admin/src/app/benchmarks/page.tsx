@@ -15,8 +15,17 @@ function isRateKind(kind: BenchmarkSummary["kind"]): boolean {
   return kind === "ctr" || kind === "conversation_rate";
 }
 
+function isLowConservativeKind(kind: BenchmarkSummary["kind"]): boolean {
+  return isRateKind(kind) || kind === "daily_budget";
+}
+
 function isCurrencyKind(kind: BenchmarkSummary["kind"]): boolean {
-  return kind === "cpm" || kind === "cpc" || kind === "cost_per_conversation";
+  return (
+    kind === "daily_budget" ||
+    kind === "cpm" ||
+    kind === "cpc" ||
+    kind === "cost_per_conversation"
+  );
 }
 
 export default function AdminBenchmarksPage() {
@@ -38,30 +47,33 @@ export default function AdminBenchmarksPage() {
   const [kind, setKind] = useState<BenchmarkSummary["kind"]>("cpm");
   const [geographicScope, setGeographicScope] = useState("country:VN");
   const [platform, setPlatform] = useState("meta");
+  const [rateUnit, setRateUnit] = useState<"percent" | "fraction">("fraction");
+  const [basis,setBasis]=useState<"clicks"|"reach"|"">("");
   const [publisherPlatform, setPublisherPlatform] = useState("facebook");
+  const [mediaType, setMediaType] = useState<"" | "image" | "video" | "mixed">("");
   const [industry, setIndustry] = useState("");
   const [adObjective, setAdObjective] = useState("messages");
   const [currency, setCurrency] = useState("VND");
-  const [conservativeVal, setConservativeVal] = useState("55000");
-  const [baseVal, setBaseVal] = useState("40000");
-  const [optimisticVal, setOptimisticVal] = useState("30000");
-  const [sampleSize, setSampleSize] = useState("100");
+  const [conservativeVal, setConservativeVal] = useState("");
+  const [baseVal, setBaseVal] = useState("");
+  const [optimisticVal, setOptimisticVal] = useState("");
+  const [sampleSize, setSampleSize] = useState("");
   const [dataSourceType, setDataSourceType] =
     useState<BenchmarkDataSourceType>("ADMIN_CONFIGURED");
   const [confidenceLevel, setConfidenceLevel] =
     useState<BenchmarkConfidenceLevel>("medium");
-  const [sourceRef, setSourceRef] = useState("admin:internal-verified-table");
+  const [sourceRef, setSourceRef] = useState("");
   const [methodology, setMethodology] = useState(
-    "Verified Admin Benchmark Configuration (Conservative / Base / Optimistic)",
+    "",
   );
-  const [obsStart, setObsStart] = useState("2026-11-01");
-  const [obsEnd, setObsEnd] = useState("2026-11-30");
-  const [validFromDate, setValidFromDate] = useState("2026-11-01");
-  const [validUntilDate, setValidUntilDate] = useState("2027-12-31");
+  const [obsStart, setObsStart] = useState("");
+  const [obsEnd, setObsEnd] = useState("");
+  const [validFromDate, setValidFromDate] = useState("");
+  const [validUntilDate, setValidUntilDate] = useState("");
   const [benchmarkVersion, setBenchmarkVersion] = useState("bm-v2.0");
   const [configVersion, setConfigVersion] = useState("cfg-v2.0");
   const [formulaVersion, setFormulaVersion] = useState("campaign-planner-v2.0");
-  const [verified, setVerified] = useState(true);
+  const [verified, setVerified] = useState(false);
   const [saving, setSaving] = useState(false);
   const [referenceNowMs, setReferenceNowMs] = useState<number>(() => Date.now());
 
@@ -95,43 +107,53 @@ export default function AdminBenchmarksPage() {
 
   const resetForm = () => {
     setEditingId(null);
+    setBasis("");
+    setRateUnit("fraction");
     setKind("cpm");
     setGeographicScope("country:VN");
     setPlatform("meta");
     setPublisherPlatform("facebook");
+    setMediaType("");
     setIndustry("");
     setAdObjective("messages");
     setCurrency("VND");
-    setConservativeVal("55000");
-    setBaseVal("40000");
-    setOptimisticVal("30000");
-    setSampleSize("100");
+    setConservativeVal("");
+    setBaseVal("");
+    setOptimisticVal("");
+    setSampleSize("");
     setDataSourceType("ADMIN_CONFIGURED");
     setConfidenceLevel("medium");
-    setSourceRef("admin:internal-verified-table");
-    setMethodology("Verified Admin Benchmark Configuration (Conservative / Base / Optimistic)");
-    setObsStart("2026-11-01");
-    setObsEnd("2026-11-30");
-    setValidFromDate("2026-11-01");
-    setValidUntilDate("2027-12-31");
+    setSourceRef("");
+    setMethodology("");
+    setObsStart("");
+    setObsEnd("");
+    setValidFromDate("");
+    setValidUntilDate("");
     setBenchmarkVersion("bm-v2.0");
     setConfigVersion("cfg-v2.0");
     setFormulaVersion("campaign-planner-v2.0");
-    setVerified(true);
+    setVerified(false);
   };
 
   const startEdit = (b: BenchmarkSummary) => {
     setEditingId(b.benchmark_id);
+    setRateUnit(b.rate_unit);
+    setBasis(b.conversion_basis||"");
     setKind(b.kind);
     setGeographicScope(b.geographic_scope);
     setPlatform(b.platform);
-    setPublisherPlatform(b.publisher_platform || "facebook");
+    setPublisherPlatform(b.publisher_platform || "");
+    setMediaType((b.media_type as "" | "image" | "video" | "mixed") || "");
     setIndustry(b.industry || "");
     setAdObjective(b.ad_objective || "");
     setCurrency(b.currency || "VND");
-    setConservativeVal(String(b.conservative_value ?? (isRateKind(b.kind) ? b.lower_bound : b.upper_bound)));
+    setConservativeVal(
+      String(b.conservative_value ?? (isLowConservativeKind(b.kind) ? b.lower_bound : b.upper_bound)),
+    );
     setBaseVal(String(b.base_value ?? b.effective_base_value ?? ""));
-    setOptimisticVal(String(b.optimistic_value ?? (isRateKind(b.kind) ? b.upper_bound : b.lower_bound)));
+    setOptimisticVal(
+      String(b.optimistic_value ?? (isLowConservativeKind(b.kind) ? b.upper_bound : b.lower_bound)),
+    );
     setSampleSize(b.sample_size ? String(b.sample_size) : "");
     setDataSourceType(b.data_source_type || "ADMIN_CONFIGURED");
     setConfidenceLevel(b.confidence_level || "medium");
@@ -163,7 +185,10 @@ export default function AdminBenchmarksPage() {
         const res = await adminApi.updateBenchmark(editingId, {
           geographic_scope: geographicScope.trim(),
           platform: platform.trim(),
+          rate_unit: rateMode ? rateUnit : "fraction",
+          conversion_basis: kind==="conversation_rate"?basis||null:null,
           publisher_platform: publisherPlatform.trim() || null,
+          media_type: mediaType || null,
           industry: industry.trim() || null,
           ad_objective: adObjective.trim() || null,
           currency: needsCurr ? currency.trim().toUpperCase() : null,
@@ -193,11 +218,13 @@ export default function AdminBenchmarksPage() {
           kind,
           geographic_scope: geographicScope.trim(),
           platform: platform.trim(),
+          rate_unit: rateMode ? rateUnit : "fraction",
+          conversion_basis: kind==="conversation_rate"?basis||null:null,
           publisher_platform: publisherPlatform.trim() || null,
+          media_type: mediaType || null,
           industry: industry.trim() || null,
           ad_objective: adObjective.trim() || null,
           currency: needsCurr ? currency.trim().toUpperCase() : null,
-          rate_unit: "fraction",
           conservative_value: conservativeVal.trim(),
           base_value: baseVal.trim() || null,
           optimistic_value: optimisticVal.trim(),
@@ -306,14 +333,23 @@ export default function AdminBenchmarksPage() {
                 onChange={(e) => setKind(e.target.value as BenchmarkSummary["kind"])}
                 className="w-full rounded-lg border border-zinc-300 px-2.5 py-2 disabled:bg-zinc-100"
               >
+                <option value="daily_budget">Ngân sách trung bình/ngày</option>
                 <option value="cpm">CPM</option>
                 <option value="frequency">Frequency (≥ 1)</option>
-                <option value="ctr">CTR (0..1)</option>
-                <option value="conversation_rate">CVR trên Reach (0..1)</option>
+                <option value="ctr">Tỷ lệ nhấp</option>
+                <option value="conversation_rate">Tỷ lệ hội thoại</option>
                 <option value="cpc">CPC</option>
                 <option value="cost_per_conversation">Cost Per Conversation</option>
               </select>
             </label>
+            {isRateKind(kind) && <label>Đơn vị tỷ lệ
+              <select value={rateUnit} onChange={event => setRateUnit(event.target.value as typeof rateUnit)}>
+                <option value="fraction">Hệ số (0–1)</option><option value="percent">Phần trăm (0–100)</option>
+              </select></label>}
+            {kind === "conversation_rate" && <label>Mẫu số của tỷ lệ hội thoại
+              <select value={basis} onChange={event => setBasis(event.target.value as typeof basis)}>
+                <option value="">Chưa xác định</option><option value="clicks">Lượt nhấp</option><option value="reach">Người tiếp cận</option>
+              </select></label>}
 
             <label className="space-y-1">
               <span className="font-medium text-zinc-600">Quốc gia / Phạm vi</span>
@@ -364,11 +400,25 @@ export default function AdminBenchmarksPage() {
             </label>
 
             <label className="space-y-1">
+              <span className="font-medium text-zinc-600">Định dạng Media</span>
+              <select
+                value={mediaType}
+                onChange={(e) => setMediaType(e.target.value as "" | "image" | "video" | "mixed")}
+                className="w-full rounded-lg border border-zinc-300 px-2.5 py-2"
+              >
+                <option value="">Tất cả định dạng</option>
+                <option value="image">Hình ảnh (image)</option>
+                <option value="video">Video (video)</option>
+                <option value="mixed">Hỗn hợp (mixed)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
               <span className="font-medium text-zinc-600">
-                Conservative ({isRateKind(kind) ? "Thấp" : "Cao"})
+                Conservative ({isLowConservativeKind(kind) ? "Thấp" : "Cao"})
               </span>
               <input
-                value={conservativeVal}
+                required value={conservativeVal}
                 onChange={(e) => setConservativeVal(e.target.value)}
                 className="w-full rounded-lg border border-zinc-300 px-2.5 py-2"
               />
@@ -385,10 +435,10 @@ export default function AdminBenchmarksPage() {
 
             <label className="space-y-1">
               <span className="font-medium text-zinc-600">
-                Optimistic ({isRateKind(kind) ? "Cao" : "Thấp"})
+                Optimistic ({isLowConservativeKind(kind) ? "Cao" : "Thấp"})
               </span>
               <input
-                value={optimisticVal}
+                required value={optimisticVal}
                 onChange={(e) => setOptimisticVal(e.target.value)}
                 className="w-full rounded-lg border border-zinc-300 px-2.5 py-2"
               />
@@ -465,13 +515,13 @@ export default function AdminBenchmarksPage() {
               <div className="flex gap-1.5">
                 <input
                   type="date"
-                  value={validFromDate}
+                  required value={validFromDate}
                   onChange={(e) => setValidFromDate(e.target.value)}
                   className="w-1/2 rounded-lg border border-zinc-300 px-1.5 py-2"
                 />
                 <input
                   type="date"
-                  value={validUntilDate}
+                  required value={validUntilDate}
                   onChange={(e) => setValidUntilDate(e.target.value)}
                   className="w-1/2 rounded-lg border border-zinc-300 px-1.5 py-2"
                 />
@@ -481,7 +531,7 @@ export default function AdminBenchmarksPage() {
             <label className="space-y-1 sm:col-span-2">
               <span className="font-medium text-zinc-600">Nguồn dữ liệu tham chiếu (Source Ref)</span>
               <input
-                value={sourceRef}
+                required value={sourceRef}
                 onChange={(e) => setSourceRef(e.target.value)}
                 className="w-full rounded-lg border border-zinc-300 px-2.5 py-2"
               />
@@ -517,7 +567,7 @@ export default function AdminBenchmarksPage() {
             <label className="space-y-1 sm:col-span-3">
               <span className="font-medium text-zinc-600">Phương pháp / Ghi chú</span>
               <input
-                value={methodology}
+                required value={methodology}
                 onChange={(e) => setMethodology(e.target.value)}
                 className="w-full rounded-lg border border-zinc-300 px-2.5 py-2"
               />
@@ -573,6 +623,7 @@ export default function AdminBenchmarksPage() {
             className="rounded-lg border border-zinc-300 px-2.5 py-1.5"
           >
             <option value="">Tất cả chỉ số</option>
+            <option value="daily_budget">Daily Budget</option>
             <option value="cpm">CPM</option>
             <option value="frequency">Frequency</option>
             <option value="ctr">CTR</option>
@@ -628,6 +679,7 @@ export default function AdminBenchmarksPage() {
                       </div>
                       <div className="text-[11px] text-zinc-500">
                         Ngành: {b.industry || "Chung"} • Mục tiêu: {b.ad_objective || "Chung"}
+                        {b.media_type ? ` • Media: ${b.media_type}` : ""}
                       </div>
                     </td>
                     <td className="px-3 py-2.5 font-mono tabular-nums">

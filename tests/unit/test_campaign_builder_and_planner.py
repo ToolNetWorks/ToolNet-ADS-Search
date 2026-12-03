@@ -113,6 +113,7 @@ def _full_benchmarks() -> BenchmarkRegistry:
             ),
             make_metric_benchmark(
                 kind="conversation_rate",
+                conversion_basis="reach",
                 currency=None,
                 lower_bound=Decimal("0.01"),
                 base_value=Decimal("0.02"),
@@ -1342,6 +1343,7 @@ async def test_snapshot_reproducibility_and_ad_handoff_routes(csrf_write_headers
             ),
             MetricBenchmark(
                 kind="conversation_rate",
+                conversion_basis="reach",
                 geographic_scope="country:VN",
                 platform="meta",
                 lower_bound=Decimal("0.005"),

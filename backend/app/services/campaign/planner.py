@@ -607,6 +607,7 @@ def _build_snapshot_param(
     return BenchmarkSnapshotParameter(
         parameter_name=param_name,
         classification=classification,
+        conversion_basis=prov.conversion_basis,
         unit=unit,
         currency=currency,
         conservative_value=cons_val,
@@ -685,6 +686,7 @@ def _provenance_from_snapshot(
         ParameterProvenance(
             parameter_name=param_name,
             source_kind=kind,
+            conversion_basis=snap.conversion_basis or ("reach" if param_name == "conversation_rate" and kind == "USER_ASSUMPTION" else None),
             metric=metric,
             is_user_assumption=(kind == "USER_ASSUMPTION"),
             reference=snap.data_source,
@@ -863,6 +865,7 @@ def _resolve_parameter(
             ParameterProvenance(
                 parameter_name=param_name,
                 source_kind="USER_ASSUMPTION",
+                conversion_basis="reach" if param_name == "conversation_rate" else None,
                 metric=manual_metric,
                 is_user_assumption=True,
                 reference=f"user_assumption:{param_name}",
@@ -892,6 +895,7 @@ def _resolve_parameter(
             ParameterProvenance(
                 parameter_name=param_name,
                 source_kind=verified_kind,
+                conversion_basis=(resolved_bm.conversion_basis if verified_kind == "VERIFIED_BENCHMARK" and resolved_bm else "reach") if param_name == "conversation_rate" else None,
                 metric=verified_metric,
                 is_user_assumption=False,
                 reference=ref,
@@ -934,6 +938,8 @@ def _classify_verified_metric(
         return "UNAVAILABLE"
     if verified_metric.classification in {"SOURCE_REPORTED", "SOURCE_ESTIMATED"}:
         return "VERIFIED_EVIDENCE"
+    if verified_metric.classification == "BENCHMARK" or verified_metric.is_benchmark:
+        return "VERIFIED_BENCHMARK"
     if (
         resolved_benchmark is not None
         and resolved_benchmark.source_reference in verified_metric.evidence_references

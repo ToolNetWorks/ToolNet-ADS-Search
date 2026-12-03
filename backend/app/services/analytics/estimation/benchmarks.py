@@ -2,12 +2,17 @@
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, time
-from typing import Any, Literal
+from typing import Any
 
 from backend.app.schemas.metrics import MetricComparisonContext, metric_fingerprint
-from backend.app.services.analytics.estimation.schemas import MetricBenchmark
+from backend.app.services.analytics.estimation.schemas import (
+    MONETARY_BENCHMARK_KINDS,
+    BenchmarkKind,
+    MetricBenchmark,
+)
 
 _OPTIONAL_FP_FIELDS = (
+    "conversion_basis",
     "publisher_platform",
     "sample_size",
     "confidence_level",
@@ -54,7 +59,7 @@ class BenchmarkRegistry:
     def resolve(
         self,
         *,
-        kind: Literal["cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"],
+        kind: BenchmarkKind,
         context: MetricComparisonContext,
         calculated_at: datetime,
         publisher_platform: str | None = None,
@@ -85,7 +90,7 @@ class BenchmarkRegistry:
         ]
         if not candidates:
             return None, "benchmark_scope_mismatch"
-        if kind in {"cpm", "cpc", "cost_per_conversation"}:
+        if kind in MONETARY_BENCHMARK_KINDS:
             candidates = [item for item in candidates if item.currency == context.currency]
             if not candidates:
                 return None, "benchmark_currency_mismatch"
@@ -106,6 +111,8 @@ class BenchmarkRegistry:
         if len(candidates) > 1:
             max_score = max(_specificity_score(item, norm_pub) for item in candidates)
             top = [item for item in candidates if _specificity_score(item, norm_pub) == max_score]
+            empirical = [item for item in top if item.data_source_type == "OBSERVED" and item.sample_size and item.observation_period_end]
+            top = empirical or top
             if len(top) != 1:
                 return None, "ambiguous_benchmark_configuration"
             return top[0], "verified_benchmark"
@@ -114,7 +121,7 @@ class BenchmarkRegistry:
     def resolve_for_planner(
         self,
         *,
-        kind: Literal["cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"],
+        kind: BenchmarkKind,
         context: MetricComparisonContext,
         evaluated_at: datetime,
         publisher_platform: str | None = None,
@@ -151,7 +158,7 @@ class BenchmarkRegistry:
                     or item.publisher_platform == "all"
                     or (norm_pub is not None and item.publisher_platform.casefold() == norm_pub)
                 )
-                and (kind not in {"cpm", "cpc", "cost_per_conversation"} or item.currency == context.currency)
+                and (kind not in MONETARY_BENCHMARK_KINDS or item.currency == context.currency)
                 and item.valid_from <= evaluated_at < item.valid_until
             )
         ]
@@ -173,7 +180,8 @@ class BenchmarkRegistry:
         publisher_platform: str | None = None,
     ) -> dict[str, tuple[MetricBenchmark | None, str]]:
         """Suggest active verified benchmarks per planning parameter without inventing missing values."""
-        kinds: tuple[Literal["cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"], ...] = (
+        kinds: tuple[BenchmarkKind, ...] = (
+            "daily_budget",
             "cpm",
             "frequency",
             "ctr",

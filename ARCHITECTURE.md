@@ -1,9 +1,17 @@
 # ToolNet ADS Search Architecture
 
-Updated: 2026-12-03 (UTC+7)
-Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality Fix + Shared ADS Discovery Feed Engine + **ADS Detail & Audience Intelligence Finalized**). Customer and Admin Next.js dashboards use the real FastAPI backend and dedicated Neon database at Alembic head `f2a9c4e1b803` (`e14a8f2c9b10 → f2a9c4e1b803`, adding Discovery Feed policy settings and `discovery_telemetry_daily` without database reset or data loss). Neon holds 7 real Gateway ads, 369 signed CDN creatives, and 1 persisted duplicate creative group. TASK 04 remains IN PROGRESS because external social-video URL contracts remain unverified (`VIDEO_URL_ENABLED=false`), and SePay remains DEFERRED. Earlier offline verification records below are historical; the deployment section describes current verified behavior.
+Updated: 2026-12-04 (UTC+7)
+Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality Fix + Shared ADS Discovery Feed Engine + **ADS Detail & Audience Intelligence Finalized**). Customer and Admin Next.js dashboards use the real FastAPI backend and dedicated Neon database at the earlier Discovery release revision `f2a9c4e1b803` (`e14a8f2c9b10 → f2a9c4e1b803`, adding Discovery Feed policy settings and `discovery_telemetry_daily` without database reset or data loss). Neon holds 7 real Gateway ads, 369 signed CDN creatives, and 1 persisted duplicate creative group. TASK 04 remains IN PROGRESS because external social-video URL contracts remain unverified (`VIDEO_URL_ENABLED=false`), and SePay remains DEFERRED. Earlier offline verification records below are historical; the deployment section describes current verified behavior.
 
 TASK 11.1 (`d4ca08fcb15b`), TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), TASK 16 (`661b47270aac`), TASK 18 (`c72a1fb32644`), and Media Fix (`e14a8f2c9b10`) retain their accepted migration chain, cleanly extended by lossless migration `f2a9c4e1b803`. The database now contains real production data and subscriptions.
+
+## Analytics V3 trên dữ liệu quảng cáo đã lưu
+
+Schema hiện hành trên Neon là `c3e8f1a4b902`. Admin quản lý loại `daily_budget` và định nghĩa CVR trong registry hiện có. Các bản ghi chưa biết mẫu số vẫn giữ nguyên giá trị đã lưu. Registry kiểm tra thị trường, nền tảng, vị trí phân phối, định dạng, ngành, mục tiêu, đồng tiền và thời gian hiệu lực. Khi có nhiều mốc ngang mức đặc hiệu, ưu tiên mẫu quan sát có nguồn và ngày đo. Các lựa chọn còn mơ hồ trả về thiếu dữ liệu.
+
+Danh sách và chi tiết đọc dữ liệu đã cấp quyền rồi dùng cùng hợp đồng Analytics. Engine ưu tiên bằng chứng nguồn trong cùng kỳ và địa lý. Tổng chi tiêu có thể suy từ ngân sách ngày nhân số ngày đã quan sát. Chi phí đơn vị và tỷ lệ dùng phép chia có kiểm tra mẫu số. Reach EU mang phạm vi riêng. Scaling và Burst đến từ điểm đã lưu. Với quảng cáo có nhóm mẫu đã xác minh, điểm sản phẩm tiềm năng là trung bình của hai điểm này. Điểm chất lượng đo độ phủ sáu trường quan sát. Lịch sử tăng trưởng đọc snapshot đã lưu.
+
+Khách hàng gửi ngân sách qua `POST /api/v1/analytics/ads/{library_id}/simulate`. Backend xác thực quyền hiển thị quảng cáo, lấy benchmark từ Neon và tính ba kịch bản bằng Decimal. Mỗi chỉ số trả nguồn, phương pháp, đơn vị và phạm vi giá trị. Ngân sách dùng chung được phân bổ một lần. Mô phỏng chỉ tồn tại trong kết quả của người dùng.
 
 ## Xử lý một truy vấn tìm kiếm
 

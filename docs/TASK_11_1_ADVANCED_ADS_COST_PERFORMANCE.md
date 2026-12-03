@@ -75,3 +75,7 @@ Các trách nhiệm trên đã được ghi bắt buộc vào `MASTER_PLAN.md` t
 ## Giới hạn triển khai
 
 **Neon schema đã nghiệm thu ở `d4ca08fcb15b`; dữ liệu/benchmark production vẫn rỗng.** Chưa hiệu chuẩn mô hình bằng dữ liệu live, chưa triển khai giao diện hoặc workflow TASK 12/13/17/18; giữ nguyên toàn bộ yêu cầu mở rộng của các TASK này trong `MASTER_PLAN.md`. Finalize chỉ ghi DDL/Alembic qua direct URL; smoke qua pooled chỉ đọc. Không reset Neon, tạo benchmark giả, gọi AI/ADS API, tiêu tốn credit, bật live requests, sửa ToolNet ADS API, deploy hoặc thực hiện TASK 12.
+
+## Analytics V3 ngày 04/12/2026
+
+Mỗi chỉ số có điều kiện tính, đơn vị và khoảng thấp, cơ sở, cao riêng. Ngân sách ngày đã xác minh hoặc chi tiêu nguồn có thể khởi đầu phép tính khi chưa có lượt hiển thị. Mô phỏng chạy theo ngân sách người dùng, CPM, tần suất, CTR và CVR có mẫu số xác định. Bảng trên trang chi tiết và thẻ quảng cáo đọc cùng hợp đồng. Kết quả nghiệm thu và giới hạn dữ liệu sản xuất được ghi trong mục Analytics V3 của [MASTER_PLAN](../MASTER_PLAN.md).

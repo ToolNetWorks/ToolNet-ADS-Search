@@ -1,5 +1,11 @@
 # ToolNet ADS Search — MASTER PLAN
 
+## Analytics Engine V3 ngày 04/12/2026
+
+Backend, Admin và giao diện khách hàng đã tích hợp 15 chỉ số với điều kiện dữ liệu riêng. Neon ADS Search ở revision `c3e8f1a4b902`. Registry hiện có 24 bản ghi, trong đó 4 benchmark VN/F&B đã xác minh còn hiệu lực, gồm CPM, tần suất, CTR và CVR. Chưa có mốc ngân sách ngày đã xác minh. CVR hiện tại thiếu mẫu số, nên cần giả định rõ ràng để tính hội thoại. Admin có thể khai báo ngân sách ngày, đơn vị tỷ lệ và mẫu số mỗi benchmark.
+
+Kiểm tra trước triển khai bằng API có xác thực ghi nhận Library ID `2601240798369841` trả 404. ID VN `2601240790369841` và ID PL `29359699450323156` trả 200, có 0 giá trị trong bảng hiệu suất cũ. Dữ liệu minh bạch riêng của quảng cáo PL có 78 người tiếp cận tại EU.
+
 ## Sự cố tìm “Ví da” ngày 03/12/2026
 
 Lúc 22:48 và 22:50 giờ Việt Nam, ADS Search trả HTTP 200 và ghi lịch sử 0 quảng cáo. Trang cache Gateway của truy vấn VN có 30 ID SerpApi, 10 ID ToolzerHub trùng với nguồn chính, 30 ID hợp nhất và 0 sản phẩm phù hợp. Sổ usage không ghi lượt provider mới trong khoảng báo lỗi. Hai request provider tạo trang cache trước đó đều thành công. Phản hồi HTTP thô của provider không được lưu.

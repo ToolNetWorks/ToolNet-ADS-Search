@@ -1,66 +1,9 @@
-"use client";
-
-import { Wallet, Users, MousePointerClick, MessageCircle } from "lucide-react";
-import { formatAnalyticsMetric } from "@/lib/format";
 import type { LocalSearchAd } from "@/types/api";
+import { formatAnalyticsMetric } from "@/lib/format";
 
-interface AdDetailEstimateOverviewProps {
-  ad: LocalSearchAd;
-}
-
-export function AdDetailEstimateOverview({ ad }: AdDetailEstimateOverviewProps) {
-  const estimatedSpend = ad.analytics.estimated_metrics.estimated_total_spend;
-  const estimatedReach = ad.analytics.estimated_metrics.estimated_reach;
-  const estimatedCtr = ad.analytics.performance_metrics.estimated_ctr;
-  const estimatedCostPerConv = ad.analytics.cost_metrics.estimated_cost_per_conversation;
-
-  return (
-    <div className="space-y-2.5">
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="rounded-lg border border-zinc-200 bg-white p-3">
-          <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-            <Wallet className="h-3.5 w-3.5" /> Chi tiêu ước tính (Spend)
-          </div>
-          <div className="mt-1 text-sm font-bold text-orange-700 tabular-nums">
-            {formatAnalyticsMetric(estimatedSpend)}
-          </div>
-        </div>
-        <div className="rounded-lg border border-zinc-200 bg-white p-3">
-          <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-            <Users className="h-3.5 w-3.5" /> Lượt tiếp cận (Reach)
-          </div>
-          <div className="mt-1 text-sm font-bold text-green-700 tabular-nums">
-            {formatAnalyticsMetric(estimatedReach)}
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-        <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
-          <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-            <MousePointerClick className="h-3 w-3 text-violet-600" /> CTR
-          </div>
-          <div className="mt-0.5 text-xs font-semibold text-zinc-950 tabular-nums">
-            {formatAnalyticsMetric(estimatedCtr)}
-          </div>
-        </div>
-        <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
-          <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-            <MessageCircle className="h-3 w-3 text-orange-600" /> Cost / Conv.
-          </div>
-          <div className="mt-0.5 text-xs font-semibold text-zinc-950 tabular-nums">
-            {formatAnalyticsMetric(estimatedCostPerConv)}
-          </div>
-        </div>
-        <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
-          <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-            <Users className="h-3 w-3" /> Cost / Reach
-          </div>
-          <div className="mt-0.5 text-xs font-semibold text-zinc-950 tabular-nums">
-            {formatAnalyticsMetric(ad.analytics.cost_metrics.estimated_cost_per_reach)}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+export function AdDetailEstimateOverview({ad}:{ad:LocalSearchAd}) {
+  const v=ad.analytics.estimated_metrics;
+  return <div className="my-3 grid grid-cols-2 gap-2">
+    {([["Tổng chi tiêu",v.estimated_total_spend],["Số người tiếp cận",v.estimated_reach]] as const).map(([name,metric])=>
+      <div key={name} className="min-w-0 rounded-lg border border-blue-100 bg-blue-50 p-3"><div className="text-xs text-zinc-700">{name}</div><strong className="text-base text-blue-950">{formatAnalyticsMetric(metric)}</strong></div>)}</div>;
 }

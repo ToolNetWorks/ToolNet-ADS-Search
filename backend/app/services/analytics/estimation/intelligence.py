@@ -24,12 +24,13 @@ from backend.app.services.analytics.estimation.arithmetic import (
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.analytics.estimation.calculator import estimate_metric
 
-BenchmarkKind = Literal["cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"]
+BenchmarkKind = Literal["daily_budget", "cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"]
 
 
 def estimate_intelligence(
     *, source_metrics: Sequence[SourceMetric], context: MetricComparisonContext,
     benchmarks: BenchmarkRegistry, calculated_at: datetime,
+    publisher_platform: str | None = None, active_days: int | None = None,
     retention_expires_at: datetime | None = None, target: BudgetTarget | None = None,
 ) -> AdAnalytics:
     if calculated_at.tzinfo is None or calculated_at.utcoffset() is None:
@@ -76,13 +77,14 @@ def estimate_intelligence(
 
     def benchmark(kind: BenchmarkKind, unit: str, *, money: bool = False) -> AnalyticsMetric:
         currency = context.currency if money else None
-        item, reason = benchmarks.resolve(kind=kind, context=context, calculated_at=now)
+        item, reason = benchmarks.resolve(kind=kind, context=context, calculated_at=now, publisher_platform=publisher_platform)
         if item is None:
             return unavailable(reason, unit=unit, currency=currency)
         divisor = Decimal(100) if item.rate_unit == "percent" else Decimal(1)
         expiry = min(item.valid_until, retention_expires_at) if retention_expires_at is not None else item.valid_until
         return available(item.lower_bound / divisor, item.scenario_base / divisor, item.upper_bound / divisor,
-            unit=unit, currency=currency, references=(item.source_reference,),
+            unit=unit, currency=currency, references=(item.source_reference,), is_benchmark=True,
+            source_label="Mốc tham chiếu đã xác minh",
             methodology=f"Evidenced {kind} benchmark {item.benchmark_version}/{item.configuration_version}; "
                 + ("Base supplied." if item.base_value is not None else "Base is range midpoint assumption."),
             expires_at=expiry)
@@ -111,6 +113,15 @@ def estimate_intelligence(
     impressions = choose(impressions, combine(reach, frequency, operation="multiply", unit="impressions",
         methodology="Impressions = Reach × Frequency; exact matching measurement scope."))
 
+    daily_reference = benchmark("daily_budget", "currency_per_day", money=True)
+    model_spend = source_spend
+    if active_days is not None and active_days > 0:
+        duration = available(Decimal(active_days), Decimal(active_days), Decimal(active_days), unit="days",
+                             references=("observed_active_duration",), methodology="Ngày chạy quan sát, tính cả hai đầu.")
+        model_spend = choose(source_spend, combine(daily_reference, duration, operation="multiply", unit="currency",
+                             currency=context.currency, methodology="Ngân sách ngày tham chiếu × số ngày chạy quan sát."))
+    impressions = choose(impressions, combine(model_spend, cpm, operation="divide", scale=Decimal(1000),
+                         unit="impressions", methodology="Chi tiêu / CPM × 1.000."))
     # Reuse the accepted spend/reach engine when its verified source-impressions port applies.
     original_impressions = source_by_name.get("impressions")
     legacy: dict[str, AnalyticsMetric] = {}
@@ -137,7 +148,7 @@ def estimate_intelligence(
 
     reach = choose(reach, legacy.get("reach", combine(impressions, frequency, operation="divide", unit="people",
         methodology="Reach = Impressions / Frequency; conservative interval division.")))
-    spend = choose(source_spend, legacy.get("spend", combine(impressions, cpm,
+    spend = choose(model_spend, legacy.get("spend", combine(impressions, cpm,
         operation="multiply", scale=Decimal("0.001"), unit="currency", currency=context.currency,
         methodology="Spend = Impressions × CPM / 1000.")))
     if context.currency is None:
@@ -155,6 +166,7 @@ def estimate_intelligence(
         methodology="Inclusive measurement dates; not ad running days or first seen.") if days > 0 else unavailable("missing_measurement_period")
     daily = combine(spend, days_metric, operation="divide", unit="currency_per_day", currency=context.currency,
         methodology="Daily Spend = Spend / Measurement Days (inclusive).")
+    daily = choose(daily, daily_reference)
     cost_reach = combine(spend, reach, operation="divide", unit="currency_per_person", currency=context.currency,
         methodology="Cost Per Reach = Spend / Reach.")
     cost_1000 = combine(spend, reach, operation="divide", scale=Decimal(1000), unit="currency_per_1000_people", currency=context.currency,
@@ -174,10 +186,14 @@ def estimate_intelligence(
     observed_conversion = combine(source_conversations, source_reach, operation="divide", unit="fraction",
         methodology="Conversation Conversion Rate = source Conversations / source Reach.")
     conversion = choose(source("conversation_rate", "fraction"), choose(observed_conversion, benchmark("conversation_rate", "fraction")))
-    conversations = choose(source_conversations, combine(reach, conversion, operation="multiply", unit="conversations",
-        methodology="Conversations = Reach × Conversation Conversion Rate (fraction)."))
+    rate_benchmark, _ = benchmarks.resolve(kind="conversation_rate", context=context, calculated_at=now, publisher_platform=publisher_platform)
+    basis = "reach" if source("conversation_rate", "fraction").status == "AVAILABLE" or observed_conversion.status == "AVAILABLE" else (rate_benchmark.conversion_basis if rate_benchmark else None)
+    conversion_volume = clicks if basis == "clicks" else reach if basis == "reach" else unavailable("missing_conversion_basis")
+    conversations = choose(source_conversations, combine(conversion_volume, conversion, operation="multiply", unit="conversations",
+        methodology=f"Conversions = {basis} × CVR."))
     conversion = choose(conversion, combine(conversations, reach, operation="divide", unit="fraction",
         methodology="Conversation Conversion Rate = Conversations / Reach."))
+    conversion = conversion.model_copy(update={"conversion_basis": basis})
     cpc = choose(source("cpc", "currency_per_click", money=True), choose(combine(spend, clicks, operation="divide", unit="currency_per_click",
         currency=context.currency, methodology="CPC = Spend / Clicks."), benchmark("cpc", "currency_per_click", money=True)))
     cost_conversation = choose(source("cost_per_conversation", "currency_per_conversation", money=True), choose(combine(spend, conversations,
@@ -212,6 +228,8 @@ def estimate_intelligence(
     available_values = [item for item in values if item.status == "AVAILABLE"]
     expiries = [item.expires_at for item in available_values if item.expires_at is not None]
     result = result.model_copy(update={
+        "running_days_used": active_days,
+        "calculation_mode": "ESTIMATED" if any(m.calculation_mode == "ESTIMATED" for m in available_values) else "SOURCE" if available_values else "INSUFFICIENT_DATA",
         "data_quality": "AVAILABLE" if len(available_values) == len(values) else "PARTIAL" if available_values else "INSUFFICIENT_DATA",
         "evidence": tuple(sorted({reference for item in available_values for reference in item.evidence_references})),
         "calculation_methodology": tuple(sorted({item.methodology for item in available_values if item.methodology})),
@@ -245,5 +263,5 @@ def project_budget(analytics: AdAnalytics, *, target: BudgetTarget | None, evalu
     budget = combine(amount, cost, operation="multiply", unit="currency", currency=cost.currency,
         methodology=f"Projected Budget = Target {target.metric.title()} × Cost Per {target.metric.title()}.")
     if budget.status == "AVAILABLE":
-        budget = budget.model_copy(update={"classification": "SIMULATED_BUDGET"})
+        budget = budget.model_copy(update={"classification": "SIMULATED_BUDGET", "calculation_mode": "SIMULATED"})
     return BudgetProjection(target=target, projected_budget=budget)

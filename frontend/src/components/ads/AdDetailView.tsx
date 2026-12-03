@@ -1,5 +1,6 @@
 "use client";
 
+import { AdDetailSimulation } from "./AdDetailSimulation";
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { customerApi } from "@/lib/api";
@@ -406,13 +407,14 @@ export function AdDetailView() {
             <AdvertiserTransparency ad={ad} />
           </>}
 
-          {!unverifiedPage && <details className="rounded-xl border border-zinc-200 bg-white p-5" open={Object.values(ad.analytics.estimated_metrics).some(metric => metric.value != null || metric.scenarios != null)}>
+          <details className="rounded-xl border border-zinc-200 bg-white p-5" open>
             <summary className="cursor-pointer text-sm font-semibold">Hiệu quả và ước tính</summary>
             <AdDetailKpiBentoTiles ad={ad} />
             <AdDetailEstimateDetailPanel ad={ad} initiallyOpen={false} />
-          </details>}
+            <AdDetailSimulation key={ad.library_id} ad={ad}/>
+          </details>
 
-          {!unverifiedPage && (history?.snapshots.length ?? 0) >= 2 && <AdDetailHistoryCard
+          {(history?.snapshots.length ?? 0) >= 2 && <AdDetailHistoryCard
             history={history}
             historyWindow={historyWindow}
             chartMetric={chartMetric}
@@ -421,6 +423,7 @@ export function AdDetailView() {
             isLoading={false}
           />}
 
+          {(history?.snapshots.length ?? 0) < 2 && <p className="text-sm text-zinc-600">Lịch sử tăng trưởng đang tích lũy dữ liệu quan sát.</p>}
           <AdDetailRelatedAdsSection
             relatedAds={relatedAds}
             relatedMode={relatedMode}
@@ -430,7 +433,7 @@ export function AdDetailView() {
             onLoadRelatedFromGateway={loadRelatedFromGateway}
           />
 
-          {!unverifiedPage && <AdDetailCampaignPlanCta ad={ad} />}
+          <AdDetailCampaignPlanCta ad={ad} />
         </div>
       </div>
 
