@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import cast
@@ -463,7 +463,18 @@ class SubscriptionService:
             duplicate_replayed=replayed,
         )
 
-    async def _meter_search(self, actor: AuthenticatedActor, key: str, reserve: bool) -> QuotaConsumptionResult:
+    @asynccontextmanager
+    async def metered_local_search(
+        self, actor: AuthenticatedActor, key: str,
+    ) -> AsyncIterator[AsyncSession]:
+        """Commit the successful local read and its charge together. No Gateway I/O occurs here."""
+        async with self._session_factory() as session:
+            await self._meter_search(actor, key, reserve=False, local_session=session)
+            yield session
+
+    async def _meter_search(
+        self, actor: AuthenticatedActor, key: str, reserve: bool, *, local_session: AsyncSession | None = None,
+    ) -> QuotaConsumptionResult:
         sub, self._search_subscription = self._search_subscription, None
         if sub is None or sub.tenant_id != actor.tenant_id or (
             sub.expires_at is not None and sub.expires_at <= self._clock().astimezone(UTC)
@@ -476,15 +487,17 @@ class SubscriptionService:
         cycle = sub.plan.cycle_search_limit is not None
         limit = sub.plan.cycle_search_limit if cycle else sub.plan.daily_search_limit
         used = None
-        if self._request_scoped and reserve:
-            async with self._read_session_factory() as session:
+        if self._request_scoped and (reserve or local_session is not None):
+            reader = nullcontext(local_session) if local_session is not None else self._read_session_factory()
+            async with reader as session:
                 used = await UsageMeteringRepository(session).charged_search_usage(
                     actor.tenant_id, actor.user_id, key, start, end,
                 )
         token = None
         status = "replay"
         if used is None:
-            async with self._session_factory() as session:
+            writer = nullcontext(local_session) if local_session is not None else self._session_factory()
+            async with writer as session:
                 repo = UsageMeteringRepository(session)
                 status, token, used = await repo.reserve_search(
                     actor.tenant_id, actor.user_id, key, start, end, now, limit,

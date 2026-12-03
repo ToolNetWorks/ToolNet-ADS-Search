@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, cast
@@ -110,6 +110,7 @@ class LocalSearchService:
         query: LocalSearchQuery,
         *,
         execution_mode: SearchExecutionMode = "local_only",
+        session: AsyncSession | None = None,
     ) -> LocalFirstSearchResponse:
         """Execute bounded local PostgreSQL search and evaluate freshness/coverage."""
 
@@ -168,7 +169,7 @@ class LocalSearchService:
             evaluated_at=evaluated_at,
             cursor_key=cursor_key,
         )
-        page = await self._execute_search_transaction(criteria)
+        page = await self._execute_search_transaction(criteria, session=session)
 
         items = [self._to_local_search_ad(row, query=query) for row in page.rows]
         if query.keyword and not (query.keyword.isdecimal() or "." in query.keyword):
@@ -328,7 +329,7 @@ class LocalSearchService:
             breakout_min_score=config.weekly_breakout_min_score)
 
     async def _execute_search_transaction(
-        self, criteria: LocalAdSearchCriteria
+        self, criteria: LocalAdSearchCriteria, *, session: AsyncSession | None = None,
     ) -> LocalAdSearchPage:
         timeout_seconds = max(
             0.05,
@@ -336,8 +337,9 @@ class LocalSearchService:
         )
         try:
             async with asyncio.timeout(timeout_seconds):
-                async with self._session_factory() as session:
-                    return await AdSearchRepository(session).search(criteria)
+                transaction = nullcontext(session) if session is not None else self._session_factory()
+                async with transaction as active:
+                    return await AdSearchRepository(active).search(criteria)
         except TimeoutError:
             raise LocalSearchTimeoutError() from None
         except SQLAlchemyError as exc:

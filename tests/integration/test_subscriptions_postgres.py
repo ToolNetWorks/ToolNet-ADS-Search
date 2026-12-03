@@ -790,6 +790,9 @@ async def test_free_cycle_reserves_last_slot_and_only_settles_success(pg_session
     async def reserve(key):
         return await service.consume_customer_quota(actor, operation_kind="search", idempotency_key=key, reserve_search=True)
 
+    with pytest.raises(RuntimeError, match="local read failed"):
+        async with service.metered_local_search(actor, "failed-local"):
+            raise RuntimeError("local read failed")
     first = await reserve("first")
     await service.finish_search(first.reservation_id, success=True)
     await service.finish_search(first.reservation_id, success=True)

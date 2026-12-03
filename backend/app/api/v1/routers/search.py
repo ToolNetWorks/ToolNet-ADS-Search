@@ -283,22 +283,8 @@ async def execute_local_search(
     """Execute strict local-only PostgreSQL search with atomic idempotent quota metering."""
     _enforce_advanced_filter_entitlement(query, entitlements)
     _, submission_key = search_submission_identity(actor, query, _resolve_idempotency_key(idempotency_key))
-    reservation = await subscriptions.consume_customer_quota(
-        actor,
-        reserve_search=True,
-        operation_kind="search",
-        idempotency_key=f"local:{submission_key}",
-        upstream_requests_made=0,
-        ai_requests_made=0,
-    )
-    success = False
-    try:
-        result = await local_search.search(query, execution_mode="local_only")
-        success = True
-        return result
-    finally:
-        if token := getattr(reservation, "reservation_id", None):
-            await subscriptions.finish_search(token, success=success)
+    async with subscriptions.metered_local_search(actor, f"local:{submission_key}") as session:
+        return await local_search.search(query, execution_mode="local_only", session=session)
 
 
 @search_router.post("/ads", response_model=LocalFirstSearchResponse)

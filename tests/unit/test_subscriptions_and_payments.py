@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock
@@ -229,6 +231,12 @@ def test_subscription_and_webhook_api_v1_routes_offline(csrf_write_headers) -> N
         # Webhook fails closed when SEPAY_WEBHOOK_SECRET is missing (500 CONFIGURATION_ERROR)
         # or 401 when mocked secret fails.
         mock_sub = AsyncMock()
+        @asynccontextmanager
+        async def local_quota(*_):
+            await mock_sub.consume_customer_quota()
+            yield None
+
+        mock_sub.metered_local_search = local_quota
         mock_sub.list_plans = AsyncMock(return_value=())
         mock_sub.consume_customer_quota = AsyncMock(
             side_effect=SearchQuotaExceededError()
