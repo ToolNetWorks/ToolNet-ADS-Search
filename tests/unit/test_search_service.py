@@ -337,14 +337,20 @@ async def test_details_not_found_does_not_retry():
 
 
 @pytest.mark.asyncio
-async def test_source_and_available_impressions_are_preserved(normalized_ads):
+@pytest.mark.parametrize("reported_spend", [None, {"lower": 0, "upper": 19}])
+async def test_source_and_available_impressions_are_preserved(normalized_ads, reported_spend):
     ad = {**normalized_ads[0], "impressions": {"lower": 100, "upper": 199}}
+    if reported_spend is not None:
+        ad.update(spend=reported_spend, currency="EUR")
     service, _ = make_service(lambda _: gateway_response([ad]))
     result = await service.search(SearchQuery(keyword="test"))
     saved = result.data.items[0].model_dump()
     assert saved["provider"] == ad["provider"]
     assert saved["impressions"] == ad["impressions"]
-    assert not {"views", "revenue", "spend", "ad_cost"} & saved.keys()
+    assert saved["spend"] == reported_spend
+    assert saved["spend_min"] == (reported_spend["lower"] if reported_spend else None)
+    assert saved["spend_max"] == (reported_spend["upper"] if reported_spend else None)
+    assert not {"views", "revenue", "ad_cost"} & saved.keys()
 
 
 @pytest.mark.asyncio
