@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     # ADS Gateway
     ads_api_base_url: str = "https://toolnet-ads-api.onrender.com"
     ads_api_internal_key: SecretStr | None = None
+    ads_api_expected_key_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     ads_api_timeout: int = Field(default=120, ge=1, le=300)
     ads_api_max_attempts: int = Field(default=1, ge=1, le=1)
 

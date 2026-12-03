@@ -34,7 +34,7 @@ export function CreativeVariants({ ad, onDownload }: { ad: LocalSearchAd; onDown
     <section className="min-w-0 space-y-4 rounded-xl border border-zinc-200 bg-white p-4">
       <div className="flex items-center gap-3">
         {avatar ? <img src={avatar} alt="" referrerPolicy="no-referrer" className="h-11 w-11 rounded-full object-cover" /> : <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-50 font-semibold text-[#0866FF]">{(ad.page_name || "AD").slice(0, 2)}</div>}
-        <div className="min-w-0"><h1 className="break-words text-base font-semibold">{ad.page_name || "Nguồn chưa cung cấp tên Fanpage"}</h1><p className="mt-0.5 break-all text-[11px] text-zinc-500">Fanpage ID: {ad.page_id || "Chưa có dữ liệu"}</p></div>
+        <div className="min-w-0"><h1 className="break-words text-base font-semibold">{ad.page_name || "Nguồn chưa cung cấp tên Fanpage"}</h1><p className="mt-0.5 break-all text-[11px] text-zinc-500">{ad.page_id && /^\d+$/.test(ad.page_id) ? `Fanpage ID · ${ad.page_id}` : "Chưa xác minh Fanpage"}</p></div>
       </div>
       <div className="flex flex-wrap gap-3 text-xs text-[#0866FF]">
         {page && <a href={page} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1">Xem Fanpage <ExternalLink className="h-3 w-3" /></a>}

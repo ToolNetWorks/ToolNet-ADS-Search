@@ -20,8 +20,8 @@ def bounded_transparency(value: object, *, depth: int = 0) -> Any:
         return value
     if isinstance(value, list) and len(value) <= 500:
         return [bounded_transparency(item, depth=depth + 1) for item in value]
-    if isinstance(value, dict) and len(value) <= 100:
-        if any(not isinstance(key, str) or len(key) > 100 for key in value):
+    if isinstance(value, dict) and len(value) <= (150 if depth == 0 else 500):
+        if any(not isinstance(key, str) or len(key) > (16384 if key.startswith("https://") else 100) for key in value):
             raise ValueError("Invalid transparency key.")
         result = {key: bounded_transparency(item, depth=depth + 1) for key, item in value.items()}
         if depth == 0 and len(json.dumps(result, allow_nan=False).encode()) > MAX_TRANSPARENCY_BYTES:

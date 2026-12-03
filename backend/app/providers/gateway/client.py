@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -73,7 +75,11 @@ class GatewayClient:
         if api_key is None or not self.settings.has_ads_api_internal_key:
             raise GatewayUnavailableError()
 
-        return api_key.get_secret_value().strip()
+        value = api_key.get_secret_value().strip()
+        expected = self.settings.ads_api_expected_key_sha256
+        if expected and not hmac.compare_digest(hashlib.sha256(value.encode()).hexdigest(), expected):
+            raise GatewayAuthenticationError()
+        return value
 
     @staticmethod
     def _error_code(response: httpx.Response) -> str | None:
@@ -211,6 +217,7 @@ class GatewayClient:
         page_id: str,
         country: str | None = None,
         provider: str = "toolzerhub",
+        cache_only: bool = False,
     ) -> dict[str, Any]:
         request = self._validate_request(
             DetailsRequest,
@@ -219,6 +226,8 @@ class GatewayClient:
             country=country,
             provider=provider,
         )
+        if cache_only:
+            request["cache_only"] = True
         return await self._request("POST", "/ads/details", request)
 
     async def get_page_ads(
@@ -231,6 +240,7 @@ class GatewayClient:
         cursor: str | None = None,
         provider: str = "toolzerhub",
         publisher_platforms: list[str] | str | None = None,
+        cache_only: bool = False,
     ) -> dict[str, Any]:
         request = self._validate_request(
             PageRequest,
@@ -243,6 +253,8 @@ class GatewayClient:
             provider=provider,
             publisher_platforms=publisher_platforms,
         )
+        if cache_only:
+            request["cache_only"] = True
         return await self._request("POST", "/ads/page", request)
 
     @staticmethod

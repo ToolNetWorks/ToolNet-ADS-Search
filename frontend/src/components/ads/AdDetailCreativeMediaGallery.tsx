@@ -165,7 +165,7 @@ export function AdDetailCreativeMediaGallery({
         )}
         {capsUnavailableReasons.length > 0 && (
           <div className="text-[11px] text-zinc-500">
-            Ghi chú tải: {capsUnavailableReasons.join(", ")}
+            Một số định dạng tải xuống hiện chưa khả dụng.
           </div>
         )}
       </div>

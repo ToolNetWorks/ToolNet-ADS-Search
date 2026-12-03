@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from decimal import Decimal
+from typing import Any, Literal
 
-from backend.app.schemas.ads import NormalizedAd
+from pydantic import ValidationError
+
+from backend.app.core.logging import get_logger
+from backend.app.schemas.ads import MetricRange, NormalizedAd
 from backend.app.schemas.metrics import (
     AdMetricEvidence,
     AudienceSizeRange,
     MetricScope,
 )
+
+logger = get_logger(__name__)
+
+
+def _validated_source_metrics(**values: Any) -> AdMetricEvidence | None:
+    try:
+        return AdMetricEvidence.model_validate(values)
+    except ValidationError as exc:
+        logger.warning("invalid_source_metric_evidence", invalid_fields=[error["loc"] for error in exc.errors(include_input=False)])
+        return None
 
 
 def _media_type(ad: NormalizedAd) -> Literal["image", "video", "mixed"] | None:
@@ -46,103 +60,48 @@ def build_source_metric_evidence(
     original source reference.
     """
 
+    if not country_code or len(country_code) != 2 or not country_code.isalpha():
+        return None
     period_start, period_end = _period(start_date, end_date, observed_at)
-    
-    # Build country-scoped evidence if we have a valid country code
-    country_evidence = None
-    if country_code and len(country_code) == 2 and country_code.isalpha():
-        scope = MetricScope(
-            geographic_scope=f"country:{country_code.upper()}",
-            platform=platform,
-            media_type=_media_type(ad),
-            period_start=period_start,
-            period_end=period_end,
-        )
-        if scope.is_comparable:
-            impressions_min = ad.impressions.lower if ad.impressions is not None else None
-            impressions_max = ad.impressions.upper if ad.impressions is not None else None
-            spend_min = ad.spend_min
-            spend_max = ad.spend_max
-            currency = ad.currency
-            if currency is None:
-                spend_min = spend_max = None
-            audience = None
-            if (
-                ad.estimated_audience_size_min is not None
-                or ad.estimated_audience_size_max is not None
-            ):
-                audience = AudienceSizeRange(
-                    lower=ad.estimated_audience_size_min, upper=ad.estimated_audience_size_max
-                )
-            if any(
-                value is not None
-                for value in (
-                    impressions_min,
-                    impressions_max,
-                    spend_min,
-                    spend_max,
-                    ad.total_reach,
-                    ad.eu_total_reach,
-                    audience,
-                )
-            ):
-                country_evidence = AdMetricEvidence(
-                    spend_min=spend_min,
-                    spend_max=spend_max,
-                    currency=currency if isinstance(currency, str) else None,
-                    impressions_min=impressions_min,
-                    impressions_max=impressions_max,
-                    reach_min=ad.total_reach,
-                    reach_max=ad.total_reach,
-                    eu_total_reach=None,  # EU reach is separate
-                    estimated_audience_size=audience,
-                    metric_scope=scope,
-                    source_provider=ad.provider,
-                    observed_at=observed_at,
-                    source_updated_at=observed_at,
-                    evidence_reference=f"gateway:{ad.provider}:{ad.library_id}:source_metrics",
-                    spend_classification="SOURCE_ESTIMATED",
-                    impressions_classification="SOURCE_ESTIMATED",
-                    reach_classification="SOURCE_ESTIMATED",
-                    performance_classification="SOURCE_ESTIMATED",
-                    data_quality="partial",
-                )
+    scope = MetricScope(geographic_scope=f"country:{country_code.upper()}", platform=platform,
+                        media_type=_media_type(ad), period_start=period_start, period_end=period_end)
+    if not scope.is_comparable:
+        return None
+    # In v2 the request market is not evidence that delivery was measured there.
+    def scoped(field: str) -> bool:
+        if not ad.field_provenance:
+            return True
+        return ad.field_provenance.get(field, {}).get("metric_scope") in (country_code, scope.geographic_scope)
 
-    # Build EU reach evidence if available (always created, independent of country_code)
-    eu_evidence = None
-    if ad.eu_total_reach is not None and ad.eu_total_reach > 0:
-        eu_scope = MetricScope(
-            geographic_scope="region:EU",
-            platform=platform,
-            media_type=_media_type(ad),
-            period_start=period_start,
-            period_end=period_end,
-        )
-        if eu_scope.is_comparable:
-            eu_evidence = AdMetricEvidence(
-                spend_min=None,
-                spend_max=None,
-                currency=None,
-                impressions_min=None,
-                impressions_max=None,
-                reach_min=None,
-                reach_max=None,
-                eu_total_reach=ad.eu_total_reach,
-                estimated_audience_size=None,
-                metric_scope=eu_scope,
-                source_provider=ad.provider,
-                observed_at=observed_at,
-                source_updated_at=observed_at,
-                evidence_reference=f"gateway:{ad.provider}:{ad.library_id}:eu_reach",
-                spend_classification="SOURCE_ESTIMATED",
-                impressions_classification="SOURCE_ESTIMATED",
-                reach_classification="SOURCE_ESTIMATED",
-                performance_classification="SOURCE_ESTIMATED",
-                data_quality="partial",
-            )
-
-    # Return country evidence if available, otherwise EU evidence
-    return country_evidence or eu_evidence
+    impressions = ad.impressions if scoped("impressions") else None
+    reach = ad.total_reach if scoped("total_reach") else None
+    spend_min = ad.spend_min if ad.currency and scoped("spend") else None
+    spend_max = ad.spend_max if ad.currency and scoped("spend") else None
+    cpm = Decimal(str(ad.cpm)) if ad.cpm is not None and ad.currency and scoped("cpm") else None
+    cpc = Decimal(str(ad.cpc)) if ad.cpc is not None and ad.currency and scoped("cpc") else None
+    clicks = ad.clicks if scoped("clicks") else None
+    frequency = ad.frequency if scoped("frequency") else None
+    audience = None
+    if scoped("estimated_audience_size") and (ad.estimated_audience_size_min is not None or ad.estimated_audience_size_max is not None):
+        audience = AudienceSizeRange(lower=ad.estimated_audience_size_min, upper=ad.estimated_audience_size_max)
+    low = frequency.lower if isinstance(frequency, MetricRange) else frequency
+    high = frequency.upper if isinstance(frequency, MetricRange) else frequency
+    if all(v is None for v in (impressions, reach, spend_min, spend_max, audience, clicks, frequency, cpm, cpc)):
+        return None
+    return _validated_source_metrics(
+        spend_min=spend_min, spend_max=spend_max, currency=ad.currency,
+        impressions_min=impressions.lower if impressions else None, impressions_max=impressions.upper if impressions else None,
+        reach_min=reach, reach_max=reach, estimated_audience_size=audience,
+        cpm_min=cpm, cpm_max=cpm, cpc_min=cpc, cpc_max=cpc,
+        clicks_min=clicks.lower if isinstance(clicks, MetricRange) else clicks,
+        clicks_max=clicks.upper if isinstance(clicks, MetricRange) else clicks,
+        frequency_min=Decimal(str(low)) if low is not None and low >= 1 else None,
+        frequency_max=Decimal(str(high)) if high is not None and high >= 1 else None,
+        metric_scope=scope, source_provider=ad.provider, observed_at=observed_at, source_updated_at=observed_at,
+        evidence_reference=f"gateway:{ad.provider}:{ad.library_id}:source_metrics",
+        spend_classification="SOURCE_ESTIMATED", impressions_classification="SOURCE_ESTIMATED",
+        reach_classification="SOURCE_ESTIMATED", performance_classification="SOURCE_ESTIMATED", data_quality="partial",
+    )
 
 
 def evidence_from_stored_transparency(

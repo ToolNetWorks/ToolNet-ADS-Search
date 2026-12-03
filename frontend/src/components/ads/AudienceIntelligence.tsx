@@ -22,8 +22,17 @@ function text(value: unknown): string {
 export function deliveryRows(ad: LocalSearchAd): DeliveryRow[] {
   const rows: DeliveryRow[] = [];
   const source = ad.age_country_gender_reach_breakdown ?? ad.eu_demographic_breakdown ?? [];
-  for (const country of source) {
-    if (!Array.isArray(country.age_gender_breakdowns)) continue;
+  const countries: RecordValue[] = Array.isArray(source) ? source : Object.entries(source).flatMap(([code, value]): RecordValue[] => {
+    if (Array.isArray(value)) return [{ country: code, age_gender_breakdowns: value }];
+    return record(value) ? [{ country: code, ...value }] : [];
+  });
+  for (const country of countries) {
+    if (!Array.isArray(country.age_gender_breakdowns)) {
+      if (count(country.reach) && text(country.country) && text(country.age_range) && text(country.gender)) {
+        rows.push({ country: text(country.country), age: text(country.age_range), gender: text(country.gender), reach: country.reach });
+      }
+      continue;
+    }
     for (const group of country.age_gender_breakdowns) {
       if (!record(group)) continue;
       for (const gender of ["male", "female", "unknown"] as const) {
@@ -44,10 +53,11 @@ function locationLabel(value: RecordValue | string): string {
 }
 
 function sourceSeries(value: unknown): { label: string; value: number }[] {
+  if (record(value)) return Object.entries(value).flatMap(([label, reach]) => count(reach) ? [{ label, value: reach }] : []);
   if (!Array.isArray(value)) return [];
   return value.flatMap((item: unknown) => {
     if (!record(item)) return [];
-    const label = text(item.location) || text(item.country) || text(item.key) || text(item.age) || text(item.gender);
+    const label = text(item.location) || text(item.country) || text(item.key) || text(item.age) || text(item.age_range) || text(item.gender);
     const reach = item.reach ?? item.value;
     return label && count(reach) ? [{ label, value: reach }] : [];
   });
@@ -78,7 +88,9 @@ function ReachChart({ title, data, note }: { title: string; data: { label: strin
 
 export function AudienceTargeting({ ad }: { ad: LocalSearchAd }) {
   const ages = ad.target_ages?.join(" – ") || [ad.target_age_min, ad.target_age_max].filter((age) => age != null).join(" – ");
-  const gender = ({ All: "Tất cả", Men: "Nam", Women: "Nữ" } as Record<string, string>)[ad.target_gender ?? ""] ?? ad.target_gender;
+  const gender = ({ all: "Tất cả", men: "Nam", women: "Nữ" } as Record<string, string>)[ad.target_gender?.toLowerCase() ?? ""] ?? ad.target_gender;
+  const locations = ad.target_locations?.length ? ad.target_locations : ad.included_locations;
+  if (!ages && !gender && !locations?.length && !ad.excluded_locations?.length && !ad.target_countries?.length && !ad.target_regions?.length) return null;
   return (
     <section className="space-y-3 rounded-xl border border-zinc-200 bg-white p-5">
       <h2 className="text-sm font-semibold text-zinc-950">Đối tượng nhắm mục tiêu</h2>
@@ -86,14 +98,15 @@ export function AudienceTargeting({ ad }: { ad: LocalSearchAd }) {
         <div><dt className="text-zinc-500">Độ tuổi mục tiêu</dt><dd className="mt-1 font-medium">{ages || "Nguồn chưa cung cấp"}</dd></div>
         <div><dt className="text-zinc-500">Giới tính mục tiêu</dt><dd className="mt-1 font-medium">{gender || "Nguồn chưa cung cấp"}</dd></div>
       </dl>
-      {!!ad.target_locations?.length && (
+      {ad.target_countries?.length ? <p>Quốc gia mục tiêu · {ad.target_countries.join(", ")}</p> : null}
+      {!!locations?.length && (
         <div className="overflow-x-auto"><table className="w-full text-left text-xs"><caption className="mb-2 text-left text-zinc-500">Vị trí nhắm mục tiêu do nguồn công bố</caption>
           <thead><tr className="border-b border-zinc-100"><th className="py-2 font-medium">Quốc gia / tỉnh, thành / khu vực</th><th className="py-2 font-medium">Phạm vi</th></tr></thead>
-          <tbody>{ad.target_locations.map((location, index) => <tr key={index} className="border-b border-zinc-100 last:border-0"><td className="py-2">{locationLabel(location)}</td><td>{typeof location === "object" && location.excluded === true ? "Loại trừ" : typeof location === "object" && location.excluded === false ? "Bao gồm" : "Nguồn không nêu"}</td></tr>)}</tbody>
+          <tbody>{locations.map((location, index) => <tr key={index} className="border-b border-zinc-100 last:border-0"><td className="py-2">{locationLabel(location)}</td><td>{typeof location === "object" && location.excluded === true ? "Loại trừ" : typeof location === "object" && location.excluded === false ? "Bao gồm" : "Nguồn không nêu"}</td></tr>)}</tbody>
         </table></div>
       )}
       {!!ad.excluded_locations?.length && <p className="text-xs text-zinc-600">Vị trí bị loại trừ: {ad.excluded_locations.map(locationLabel).join(", ")}</p>}
-      {!ad.target_locations?.length && <p className="text-xs text-zinc-500">Nguồn chưa cung cấp quốc gia hoặc khu vực nhắm mục tiêu.</p>}
+      {!!ad.target_regions?.length && <p>Khu vực mục tiêu · {ad.target_regions.map(locationLabel).join(", ")}</p>}
       {ad.regional_audience?.filter((region) => region.scope !== "EU").map((region) => <details key={region.scope} className="text-xs text-zinc-600"><summary>Targeting · {region.scope}</summary><p className="mt-2">Tuổi: {[region.target_age_min, region.target_age_max].filter((value) => value != null).join(" – ") || "Chưa có dữ liệu"} · Giới tính: {region.target_gender || "Chưa có dữ liệu"}</p><p className="mt-1">{region.target_locations?.map(locationLabel).join(", ") || "Chưa có vị trí mục tiêu"}</p></details>)}
       <p className="text-[11px] text-zinc-500">Targeting là đối tượng được chọn; không xác nhận những người đã xem quảng cáo.</p>
     </section>
@@ -103,7 +116,7 @@ export function AudienceTargeting({ ad }: { ad: LocalSearchAd }) {
 export function AdvertiserTransparency({ ad }: { ad: LocalSearchAd }) {
   const payers = Array.isArray(ad.beneficiary_payers) ? ad.beneficiary_payers : ad.beneficiary_payers ? [ad.beneficiary_payers] : [];
   const info = ad.advertiser_information;
-  if (!payers.length && !info && !ad.paid_for_by) return null;
+  if (!payers.length && !info && !ad.paid_for_by && !ad.beneficiary && !ad.payer && !ad.beneficiaries?.length && !ad.payers?.length) return null;
   return (
     <section className="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 text-xs">
       <h2 className="text-sm font-semibold text-zinc-950">Minh bạch nhà quảng cáo</h2>
@@ -111,6 +124,10 @@ export function AdvertiserTransparency({ ad }: { ad: LocalSearchAd }) {
         <div><dt className="text-zinc-500">Bên hưởng lợi</dt><dd className="mt-1 break-words">{text(payer.beneficiary) || "Nguồn chưa cung cấp"}</dd></div>
         <div><dt className="text-zinc-500">Bên thanh toán</dt><dd className="mt-1 break-words">{text(payer.payer) || "Nguồn chưa cung cấp"}</dd></div>
       </dl>)}
+      {!payers.length && <>
+        {(ad.beneficiaries?.length || ad.beneficiary) && <p>Bên hưởng lợi · {ad.beneficiaries?.join(", ") || ad.beneficiary}</p>}
+        {(ad.payers?.length || ad.payer) && <p>Bên thanh toán · {ad.payers?.join(", ") || ad.payer}</p>}
+      </>}
       {ad.paid_for_by && <p>Bên tài trợ: {ad.paid_for_by}</p>}
       {info && <dl className="space-y-1">{Object.entries(info).filter(([, value]) => typeof value === "string" || typeof value === "number").map(([key, value]) => <div key={key} className="flex flex-wrap justify-between gap-2"><dt className="text-zinc-500">{key.replaceAll("_", " ")}</dt><dd className="break-words">{text(value)}</dd></div>)}</dl>}
     </section>
@@ -125,7 +142,7 @@ export function AudienceDelivery({ ad }: { ad: LocalSearchAd }) {
   const [sort, setSort] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(0);
   const region = ad.regional_audience?.find((item) => item.scope === regionScope);
-  const rows = useMemo(() => deliveryRows(region ? { ...ad, age_country_gender_reach_breakdown: region.age_country_gender_reach_breakdown, eu_demographic_breakdown: null } : ad), [ad, region]);
+  const rows = useMemo(() => deliveryRows(region ? { ...ad, age_country_gender_reach_breakdown: region.age_country_gender_reach_breakdown, eu_demographic_breakdown: null } : regionScope === "EU" ? ad : { ...ad, age_country_gender_reach_breakdown: [], eu_demographic_breakdown: [] }), [ad, region, regionScope]);
   const countries = [...new Set(rows.map((row) => row.country))].sort();
   const ages = [...new Set(rows.map((row) => row.age))].sort();
   const filtered = rows.filter((row) => (!country || row.country === country) && (!gender || row.gender === gender) && (!age || row.age === age)).sort((a, b) => sort === "desc" ? b.reach - a.reach : a.reach - b.reach);
@@ -135,17 +152,22 @@ export function AudienceDelivery({ ad }: { ad: LocalSearchAd }) {
   const directCountries = regionScope === "EU" ? sourceSeries(ad.eu_country_breakdown ?? ad.reach_by_country) : [];
   const countryChart = directCountries.length ? directCountries : countries.map((label) => ({ label, value: rows.filter((row) => row.country === label).reduce((sum, row) => sum + row.reach, 0) }));
   // Aggregate mutually exclusive age/gender cells only within one selected country.
-  const chartCountry = country || countries[0];
+  const chartCountry = country;
   const countryRows = rows.filter((row) => row.country === chartCountry);
   const ageChart = [...new Set(countryRows.map((row) => row.age))].map((label) => ({ label, value: countryRows.filter((row) => row.age === label).reduce((sum, row) => sum + row.reach, 0) }));
   const genderChart = [...new Set(countryRows.map((row) => row.gender))].map((label) => ({ label, value: countryRows.filter((row) => row.gender === label).reduce((sum, row) => sum + row.reach, 0) }));
   const reachProvider = ad.field_sources?.eu_total_reach ?? ad.provider;
   const history = (ad.reach_history ?? []).filter((point) => point.provider === reachProvider && point.scope === "EU");
+  const aggregateAge = regionScope === "EU" && !country ? sourceSeries(ad.reach_by_age) : [];
+  const aggregateGender = regionScope === "EU" && !country ? sourceSeries(ad.reach_by_gender) : [];
+  const uk = ad.uk_total_reach ?? geographic.find((point) => point.label === "UK")?.value;
+  if (ad.eu_total_reach == null && uk == null && ad.global_reach == null && !rows.length && !geographic.length && !countryChart.length && !aggregateAge.length && !aggregateGender.length && !ad.regional_audience?.length) return null;
   return (
     <section className="min-w-0 space-y-4 rounded-xl border border-zinc-200 bg-white p-5">
       <div><h2 className="text-sm font-semibold text-zinc-950">Audience Intelligence · Phân phối thực tế</h2><p className="mt-1 text-[11px] text-zinc-500">Reach do Meta ước tính từ nguồn; tách biệt targeting và số liệu ToolNet ước tính.</p></div>
       <dl className="grid grid-cols-2 gap-3 text-xs">
         <div className="rounded-lg bg-blue-50 p-3"><dt className="text-blue-800">EU Total Reach</dt><dd className="mt-1 text-xl font-semibold text-[#0866FF]">{ad.eu_total_reach == null ? "Chưa có dữ liệu" : formatNumeric(ad.eu_total_reach)}</dd></div>
+        {uk != null && <div className="rounded-lg bg-blue-50 p-3"><dt className="text-blue-800">UK Total Reach</dt><dd className="mt-1 text-xl font-semibold">{formatNumeric(uk)}</dd></div>}
         {ad.global_reach != null && <div className="rounded-lg bg-zinc-50 p-3"><dt className="text-zinc-500">Global Reach do nguồn cung cấp</dt><dd className="mt-1 text-xl font-semibold">{formatNumeric(ad.global_reach)}</dd></div>}
       </dl>
       <p className="text-[11px] text-zinc-500">EU Reach chỉ phản ánh EU. Không cộng Reach các phiên bản và không suy ra Global Reach hoặc chi tiêu khi thiếu benchmark cùng phạm vi, thị trường và kỳ đo.</p>
@@ -171,6 +193,8 @@ export function AudienceDelivery({ ad }: { ad: LocalSearchAd }) {
       {!rows.length && <p className="text-xs text-zinc-500">Nguồn chưa cung cấp bảng Reach theo tổ hợp quốc gia, độ tuổi và giới tính.</p>}
       <div className="grid min-w-0 gap-3 xl:grid-cols-3">
         <ReachChart title="Reach theo quốc gia" data={countryChart} note={directCountries.length ? "Số liệu theo quốc gia từ nguồn." : "Tổng các ô nhân khẩu học từng quốc gia; không cộng thành tổng Reach EU."} />
+        <ReachChart title="Reach theo độ tuổi" data={aggregateAge} />
+        <ReachChart title="Reach theo giới tính" data={aggregateGender} />
         {!!countryRows.length && <ReachChart title={`Nhóm tuổi · ${chartCountry}`} data={ageChart} />}
         {!!countryRows.length && <ReachChart title={`Giới tính · ${chartCountry}`} data={genderChart} />}
       </div>

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend.app.providers.gateway.schemas import CacheState
 from backend.app.schemas.ads import NormalizedAd
 from backend.app.schemas.search import SearchQuery
-from backend.app.services.search.schemas import SearchResponse
+from backend.app.services.search.schemas import PageAdsQuery, SearchResponse
 
 CollectorJobStatus = Literal[
     "queued",
@@ -72,7 +72,7 @@ class IngestSearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     response: SearchResponse
-    query: SearchQuery | None = None
+    query: SearchQuery | PageAdsQuery | None = None
     platform: str = Field(default="meta", min_length=1, max_length=32)
     operation: str = Field(default="ingest_search", min_length=1, max_length=64)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=255)

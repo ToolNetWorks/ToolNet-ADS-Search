@@ -56,3 +56,20 @@ async def test_detail_facts_survive_later_sparse_search_and_feed_history(pg_sess
     assert result.global_reach is None
     assert result.details_checked_at is not None
     assert result.reach_history[-1]["reach"] == 78
+
+
+@pytest.mark.asyncio
+async def test_search_cannot_attach_another_pages_details_to_same_library_id(pg_session_factory):
+    policies = make_policy_registry(make_storable_policy())
+    tx = tx_factory(pg_session_factory)
+    collector = CollectorService(settings=make_collector_settings(), policy_registry=policies, session_factory=tx)
+    ad = NormalizedAd(provider="toolzerhub", library_id="2123444555", page_id="345",
+                      title="Original detail", uk_total_reach=0, creative_count=3)
+    await collector.ingest_ads(IngestAdsRequest(ads=[ad], provider=ad.provider, operation="ad_details_enrichment"))
+    conflict = ad.model_copy(update={"page_id": "678", "title": "Incorrect page", "uk_total_reach": 500})
+    result = await collector.ingest_ads(IngestAdsRequest(ads=[conflict], provider=ad.provider, operation="search"))
+    assert result.counts.records_failed == 1
+    assert result.counts.observations_inserted == 0
+    stored = await load_authorized_stored_ad(platform="meta", library_id=ad.library_id, policies=policies,
+                                             benchmarks=BenchmarkRegistry(), session_factory=tx)
+    assert (stored.page_id, stored.title, stored.uk_total_reach, stored.creative_count) == ("345", "Original detail", 0, 3)

@@ -228,3 +228,26 @@ async def test_unmocked_gateway_is_blocked_when_live_requests_are_disabled():
 
     with pytest.raises(LiveRequestsDisabledError):
         await GatewayClient(settings).search_ads("shoes")
+
+
+@pytest.mark.asyncio
+async def test_cache_only_details_and_page_use_auto_without_retry():
+    payloads = []
+
+    def handler(request):
+        payloads.append(json.loads(request.content))
+        return successful_response("miss")
+
+    client = make_client(handler)
+    await client.get_ad_details("123", "456", provider="auto", cache_only=True)
+    await client.get_page_ads("456", provider="auto", cache_only=True)
+    assert len(payloads) == 2
+    assert all(body["provider"] == "auto" and body["cache_only"] is True for body in payloads)
+
+
+@pytest.mark.asyncio
+async def test_wrong_issued_key_is_rejected_before_http():
+    client = make_client(lambda _: pytest.fail("Out-of-scope credential sent to Gateway"))
+    client.settings.ads_api_expected_key_sha256 = "0" * 64
+    with pytest.raises(GatewayAuthenticationError):
+        await client.get_ad_details("123", "456", provider="auto", cache_only=True)

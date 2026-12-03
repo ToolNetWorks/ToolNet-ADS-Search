@@ -100,7 +100,7 @@ async def test_pg_ingestion_automatically_persists_fourteen_metrics_and_search_o
     assert analytics.cost_metrics.estimated_cpc.value == Decimal("0.5")
     assert analytics.performance_metrics.estimated_conversation_rate.value == Decimal("0.01")
     assert analytics.data_quality == "AVAILABLE" and analytics.budget_projection.projected_budget.value is None
-    assert sum(operation == "SELECT" for operation in statements) == 12  # unchanged six queries per page
+    assert sum(operation in {"SELECT", "WITH"} for operation in statements) == 12  # unchanged six queries per page
     assert not {"INSERT","UPDATE","DELETE"}.intersection(statements)
     assert first.items[0].analytics == second.items[0].analytics
     async with factory.begin() as session:

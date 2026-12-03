@@ -17,6 +17,8 @@ import {
   AdDetailRelatedAdsSection,
   AdDetailCampaignPlanCta,
 } from "@/components/ads";
+import { CreativeVariants } from "./CreativeVariants";
+import { AdSourceFacts } from "./AdSourceFacts";
 import { AudienceTargeting, AdvertiserTransparency, AudienceDelivery } from "@/components/ads/AudienceIntelligence";
 import type {
   AdDownloadCapabilities,
@@ -228,8 +230,8 @@ export function AdDetailView() {
       if (!active) return;
       setAd(response.ad);
       setEnrichNote(response.message);
-    }).catch((error: unknown) => {
-      if (active) setEnrichNote(error instanceof ApiClientError ? error.message : "Chưa thể bổ sung chi tiết; đang hiển thị dữ liệu đã lưu.");
+    }).catch(() => {
+      if (active) setEnrichNote("Chưa thể bổ sung chi tiết. Đang hiển thị dữ liệu đã lưu.");
     }).finally(() => {
       if (active) setEnrichBusy(false);
     });
@@ -366,6 +368,7 @@ export function AdDetailView() {
     );
   }
 
+  const unverifiedPage = ad.platform === "meta" && !!ad.page_id && !/^\d+$/.test(ad.page_id);
   return (
     <div className="space-y-5">
       <AdDetailHeader
@@ -382,6 +385,7 @@ export function AdDetailView() {
 
       <div className="grid gap-5 lg:grid-cols-12">
         <div className="min-w-0 space-y-4 lg:col-span-5">
+          <CreativeVariants ad={ad} onDownload={triggerDownload} />
           <AdDetailCreativeMediaGallery
             ad={ad}
             selectedCreativeIdx={selectedCreativeIdx}
@@ -396,22 +400,26 @@ export function AdDetailView() {
         </div>
 
         <div className="min-w-0 space-y-4 lg:col-span-7">
-          <AudienceTargeting ad={ad} />
-          <AdvertiserTransparency ad={ad} />
+          {unverifiedPage ? <p className="rounded-lg border border-zinc-200 p-4 text-sm">Chưa xác minh được Fanpage của quảng cáo này. Thông tin đối tượng và số liệu phân phối đang chờ xác minh.</p> : <>
+            <AdSourceFacts ad={ad} />
+            <AudienceTargeting ad={ad} />
+            <AdvertiserTransparency ad={ad} />
+          </>}
 
-          <div className="rounded-xl border border-zinc-200 bg-white p-5">
+          {!unverifiedPage && <details className="rounded-xl border border-zinc-200 bg-white p-5" open={Object.values(ad.analytics.estimated_metrics).some(metric => metric.value != null || metric.scenarios != null)}>
+            <summary className="cursor-pointer text-sm font-semibold">Hiệu quả và ước tính</summary>
             <AdDetailKpiBentoTiles ad={ad} />
             <AdDetailEstimateDetailPanel ad={ad} initiallyOpen={false} />
-          </div>
+          </details>}
 
-          <AdDetailHistoryCard
+          {!unverifiedPage && (history?.snapshots.length ?? 0) >= 2 && <AdDetailHistoryCard
             history={history}
             historyWindow={historyWindow}
             chartMetric={chartMetric}
             onChangeHistoryWindow={setHistoryWindow}
             onChangeChartMetric={setChartMetric}
             isLoading={false}
-          />
+          />}
 
           <AdDetailRelatedAdsSection
             relatedAds={relatedAds}
@@ -422,11 +430,11 @@ export function AdDetailView() {
             onLoadRelatedFromGateway={loadRelatedFromGateway}
           />
 
-          <AdDetailCampaignPlanCta ad={ad} />
+          {!unverifiedPage && <AdDetailCampaignPlanCta ad={ad} />}
         </div>
       </div>
 
-      <AudienceDelivery ad={ad} />
+      {!unverifiedPage && <AudienceDelivery ad={ad} />}
     </div>
   );
 }

@@ -3,6 +3,14 @@
 Updated: 2026-12-03 (UTC+7) | Roadmap v0.3
 Repository: ToolNetWorks/ToolNet-ADS-Search
 
+## Unified ADS API v2 — nghiệm thu production còn mở (03/12/2026)
+
+- Đối chiếu trực tiếp hợp đồng với ToolNet ADS API `5f16348`. Backend nhận đủ 71/71 trường bắt buộc và 94/94 trường được thu thập. Bản sửa dùng các bảng Neon hiện có và giữ lịch sử tài khoản, quảng cáo và hạn mức.
+- Search, Details và Page đọc cache bằng quyền của ADS Search. Details kiểm tra cặp Library ID và Page ID, dùng single-flight và chỉ xét ngân sách thu thập sau cache miss. Giao diện chi tiết dùng chung cho cả trang và hộp thoại. Các số liệu còn thiếu được thu gọn. Benchmark và ước tính Low/Base/High dùng bằng chứng đủ điều kiện.
+- Trình duyệt đã mở trực tiếp `ads.toolnet.tech/ads/1611896450609872`. Trang trả HTTP 200, hiển thị Fanpage “Thịt Gác Bếp - Phương Hoàng”; phản hồi có hai media. Tài khoản nghiệm thu FREE giữ nguyên 0/100 lượt đã dùng sau khi mở cả hai trang, hạn mức ngày để trống.
+- Webshare `29359699450323156` trả HTTP 200 và hiển thị thông báo chưa xác minh Fanpage. Neon chứa Page ID phi số và thị trường VN. Dữ liệu mẫu chính thức trong source Gateway dùng Page ID `682924088585290` và có dữ liệu phân phối khác bản cũ. Chưa nghiệm thu số liệu Webshare trên website. Các ghi nhận Webshare trước đây chỉ áp dụng cho phiên bản và mẫu thử được mô tả tại thời điểm đó.
+- Đối chiếu metadata production cho thấy credential VPS thuộc key `Ali`. Key dành cho `ToolNet ADS Search` đang active. Bản ghi cache Details cho cặp ID đúng ở PL thuộc scope bootstrap. Chưa xác định được chủ sở hữu các bản ghi Search Việt Nam cũ từ các tổ hợp tham số và bản sửa hiện tại. Production đã chặn credential sai trước khi gửi HTTP. Cần cấp secret đúng trên VPS và xác minh lại cặp ID cùng dữ liệu từ phạm vi được phép trước khi đóng nghiệm thu.
+
 ## Mục tiêu
 
 Nền tảng ADS Intelligence cho khách hàng thuê theo tháng: tìm quảng cáo Meta theo từ khóa, ảnh, video, Fanpage; phân tích creative, đối thủ, domain, lịch sử tăng trưởng, sản phẩm tiềm năng và xây dựng mẫu chiến dịch. Tham chiếu chức năng từ bốn ảnh ads-spy-tool.tech do người dùng gửi, không sao chép thương hiệu hoặc khẳng định biết công thức/nguồn dữ liệu của đối thủ.

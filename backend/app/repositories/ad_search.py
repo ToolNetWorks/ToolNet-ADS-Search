@@ -58,7 +58,10 @@ from backend.app.repositories.discovery_scores import (
     discovery_score_predicate,
 )
 from backend.app.repositories.estimation_search import join_metric_estimates
-from backend.app.repositories.source_policy import advertisement_source_policy_predicate
+from backend.app.repositories.source_policy import (
+    advertisement_source_policy_predicate,
+    valid_source_row_predicate,
+)
 from backend.app.schemas.ads import MESSAGE_DESTINATION_APPS
 from backend.app.schemas.metrics import MetricComparisonContext, metric_fingerprint
 from backend.app.utils.domain_normalization import (
@@ -330,7 +333,7 @@ class AdSearchRepository:
         creatives_by_ad = await self._load_creatives(ad_ids)
         domains_by_ad = await self._load_verified_domains(ad_ids)
         sources_by_ad = await self._load_sources(ad_ids)
-        observations_by_ad = await self._load_latest_observations(ad_ids)
+        observations_by_ad = await self._load_latest_observations(ad_ids, criteria)
         dup_by_ad = await self._resolve_page_duplicate_summaries(
             page_rows, criteria=criteria
         )
@@ -771,64 +774,55 @@ class AdSearchRepository:
         return {ad_id: tuple(items) for ad_id, items in grouped.items()}
 
     async def _load_latest_observations(
-        self, ad_ids: Sequence[UUID]
+        self, ad_ids: Sequence[UUID], criteria: LocalAdSearchCriteria
     ) -> dict[UUID, LocalAdObservationSummary]:
         """Single query to load latest observations and detail transparency."""
         is_detail = AdvertisementObservation.source_metadata["details_checked_at"].as_string().is_not(None)
-        statement = (
-            select(
-                AdvertisementObservation.advertisement_id,
-                AdvertisementObservation.observed_at,
-                AdvertisementObservation.source_updated_at,
-                AdvertisementObservation.source_metadata,
-                is_detail.label("is_detail"),
-            )
-            .where(AdvertisementObservation.advertisement_id.in_(ad_ids))
-            .ext(distinct_on(AdvertisementObservation.advertisement_id, is_detail))
-            .order_by(
-                AdvertisementObservation.advertisement_id,
-                is_detail,
-                AdvertisementObservation.observed_at.desc(),
-                AdvertisementObservation.id.desc(),
-            )
-        )
-        all_rows = (await self.session.execute(statement)).all()
-
-        # Process detail rows first (is_detail=True) to build transparency merge map
-        detail_transparency: dict[UUID, dict] = {}
-        detail_checked_at: dict[UUID, str] = {}
-        for row in all_rows:
-            if row.is_detail and row.source_metadata:
-                meta = dict(row.source_metadata)
-                detail_transparency[row.advertisement_id] = meta.get("ad_transparency", {})
-                if "details_checked_at" in meta:
-                    detail_checked_at[row.advertisement_id] = meta["details_checked_at"]
-
-        # Merge creative variant fields from non-detail into detail transparency
-        for row in all_rows:
-            if not row.is_detail and row.source_metadata and row.advertisement_id in detail_transparency:
-                creative = (row.source_metadata.get("ad_transparency", {}) or {})
-                facts = dict(detail_transparency[row.advertisement_id])
-                for name in (
-                    "creative_variants",
-                    "ad_variant_count",
-                    "has_multiple_versions",
-                    "grouped_ad_ids",
-                    "active_duration_seconds",
-                    "cta_type",
-                    "page_avatar_url",
-                ):
-                    if name not in facts and name in creative:
-                        facts[name] = creative[name]
-                detail_transparency[row.advertisement_id] = facts
-
-        # Build result using latest observation per ad (is_detail=False preferred, but first row per ad)
+        obs = AdvertisementObservation
+        observations = select(
+            obs.advertisement_id, obs.observed_at, obs.id, obs.source_updated_at,
+            obs.source_metadata, is_detail.label("is_detail"),
+        ).join(Advertisement, Advertisement.id == obs.advertisement_id).join(
+            AdvertisementSource, and_(AdvertisementSource.advertisement_id == obs.advertisement_id,
+                                      AdvertisementSource.provider == obs.provider),
+        ).where(obs.advertisement_id.in_(ad_ids), valid_source_row_predicate(
+            permitted_providers=criteria.permitted_providers, evaluated_at=criteria.evaluated_at,
+            provider_allowed_countries=criteria.provider_allowed_countries,
+        )).cte("page_observations")
+        o = observations.c
+        latest = select(observations).ext(distinct_on(o.advertisement_id)).order_by(
+            o.advertisement_id, o.observed_at.desc(), o.id.desc(),
+        ).subquery()
+        # Select the newest supplied value per field. An absent field on a later
+        # search or a partial details response cannot erase previously observed facts.
+        facts = o.source_metadata["ad_transparency"]
+        entries = func.jsonb_each(facts).table_valued("key", "value").alias("fact")
+        chosen = select(
+            o.advertisement_id, entries.c.key, entries.c.value,
+            facts["field_sources"].op("->")(entries.c.key).label("owner"),
+            facts["field_provenance"].op("->")(entries.c.key).label("provenance"),
+        ).select_from(observations.join(entries, literal(True))).ext(
+            distinct_on(o.advertisement_id, entries.c.key)
+        ).order_by(o.advertisement_id, entries.c.key, o.is_detail.desc(), o.observed_at.desc(), o.id.desc()).subquery()
+        by_ad = select(
+            chosen.c.advertisement_id,
+            func.jsonb_object_agg(chosen.c.key, chosen.c.value).label("facts"),
+            func.jsonb_object_agg(chosen.c.key, chosen.c.owner).filter(chosen.c.owner.is_not(None)).label("owners"),
+            func.jsonb_object_agg(chosen.c.key, chosen.c.provenance).filter(chosen.c.provenance.is_not(None)).label("provenance"),
+        ).group_by(chosen.c.advertisement_id).subquery()
+        checked = select(
+            o.advertisement_id, func.max(o.source_metadata["details_checked_at"].as_string()).label("checked_at")
+        ).where(o.is_detail).group_by(o.advertisement_id).subquery()
+        statement = select(latest, by_ad.c.facts, by_ad.c.owners, by_ad.c.provenance, checked.c.checked_at).outerjoin(
+            by_ad, by_ad.c.advertisement_id == latest.c.advertisement_id
+        ).outerjoin(checked, checked.c.advertisement_id == latest.c.advertisement_id)
         result: dict[UUID, LocalAdObservationSummary] = {}
-        seen_ads: set[UUID] = set()
-        for row in all_rows:
-            if row.advertisement_id in seen_ads:
-                continue
-            seen_ads.add(row.advertisement_id)
+        for row in (await self.session.execute(statement)).all():
+            stored = dict(row.facts or {})
+            if row.owners:
+                stored["field_sources"] = row.owners
+            if row.provenance:
+                stored["field_provenance"] = row.provenance
 
             observed_scope: str | None = None
             dest_app: str | None = None
@@ -856,8 +850,8 @@ class AdSearchRepository:
                 observed_scope=observed_scope,
                 message_destination_app=dest_app,
                 messaging_destinations=messaging_destinations,
-                ad_transparency=detail_transparency.get(row.advertisement_id, {}),
-                details_checked_at=detail_checked_at.get(row.advertisement_id),
+                ad_transparency=stored,
+                details_checked_at=row.checked_at,
             )
         return result
 

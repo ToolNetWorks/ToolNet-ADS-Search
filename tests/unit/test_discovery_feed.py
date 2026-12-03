@@ -275,6 +275,7 @@ async def test_customer_search_supplement_after_recognition_and_targeted_fanpage
             ),
         ),
     )
+    orchestrator.search_service.cached_page = AsyncMock(return_value=None)
     orchestrator.search_service.get_page_ads = AsyncMock(return_value=dummy_search_resp)
     orchestrator.collector_service.ingest_search_response = AsyncMock()
     local.search = AsyncMock(side_effect=[fanpage_empty, fanpage_empty])
@@ -290,7 +291,8 @@ async def test_customer_search_supplement_after_recognition_and_targeted_fanpage
     svc_fp = CustomerSearchService(orchestrator, subscriptions_fp, limiter)
     fp_res = await svc_fp.search(actor, fanpage_query, idempotency_key="fp-sub-1")
     assert orchestrator.search_service.get_page_ads.await_count == 1
-    assert orchestrator.collector_service.ingest_search_response.await_count == 1
+    orchestrator.search_service.cached_page.assert_awaited_once()
+    orchestrator.collector_service.ingest_search_response.assert_not_awaited()  # Empty page has no records to ingest.
     assert fp_res.upstream_attempted is True
     assert fp_res.upstream_status == "succeeded"
 

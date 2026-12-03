@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import ToolNetError
-from backend.app.schemas.ads import AdMedia
+from backend.app.schemas.ads import AdMedia, NormalizedAd
 from backend.app.schemas.search import SearchQuery
 from backend.app.services.collector.exceptions import (
     InvalidAdvertisementError,
@@ -15,6 +15,7 @@ from backend.app.services.collector.exceptions import (
 from backend.app.services.collector.policy import SourceStoragePolicy
 from backend.app.services.collector.schemas import IngestSearchRequest
 from backend.app.services.collector.service import CollectorService
+from backend.app.services.collector.transparency import transparency_for_storage
 from backend.app.services.search.local import LocalSearchService
 from backend.app.services.search.local_schemas import (
     DataSource,
@@ -25,7 +26,7 @@ from backend.app.services.search.local_schemas import (
     SearchExecutionMode,
 )
 from backend.app.services.search.relevance import matches_product
-from backend.app.services.search.schemas import SearchAd, SearchResponse
+from backend.app.services.search.schemas import PageAdsQuery, SearchAd, SearchResponse
 from backend.app.services.search.service import SearchService
 from backend.app.services.search.strategy import LocalFirstStrategy
 from backend.app.utils.url_safety import (
@@ -138,9 +139,19 @@ class LocalFirstSearchOrchestrator:
             return None
         return await self._merge_pages(request, local, "auto", query, [page], 1)
 
+    async def merge_page_results(
+        self, query: LocalSearchQuery, local: LocalFirstSearchResponse, page: SearchResponse,
+        submission_key: str, *, page_id: str,
+    ) -> LocalFirstSearchResponse:
+        matching = [item for item in page.data.items if item.page_id == page_id]
+        filtered = page.model_copy(update={"data": page.data.model_copy(update={"items": matching, "count": len(matching)})})
+        request = LocalFirstSearchRequest(query=query, execution_mode="auto", idempotency_key=submission_key)
+        page_query = PageAdsQuery(page_id=page_id, provider="auto", country=query.filters.country or self.settings.default_country)
+        return await self._merge_pages(request, local, "auto", page_query, [filtered], 1)
+
     async def _merge_pages(
         self, request: LocalFirstSearchRequest, local_result: LocalFirstSearchResponse,
-        mode: SearchExecutionMode, gateway_query: SearchQuery, responses: list[SearchResponse],
+        mode: SearchExecutionMode, gateway_query: SearchQuery | PageAdsQuery, responses: list[SearchResponse],
         gateway_requests_made: int,
     ) -> LocalFirstSearchResponse:
         assert self.collector_service is not None
@@ -149,7 +160,7 @@ class LocalFirstSearchOrchestrator:
         for index, response in enumerate(responses):
             relevant = [
                 ad for ad in response.data.items
-                if matches_product(ad, request.query.keyword or "")
+                if not request.query.keyword or matches_product(ad, request.query.keyword)
             ]
             responses[index] = response.model_copy(update={
                 "data": response.data.model_copy(update={"items": relevant, "count": len(relevant)})
@@ -330,26 +341,53 @@ def _storage_pages(response: SearchResponse, permitted: frozenset[str]) -> list[
         return []
     groups: dict[str, list[SearchAd]] = {}
     for ad in response.data.items:
-        source = ad.field_sources.get("library_id")
-        if source is None or source not in permitted:
-            continue
-        fields = {field for field, owner in ad.field_sources.items() if owner == source}
-        payload = ad.model_dump(include=fields & SearchAd.model_fields.keys())
-        extra = ad.model_extra or {}
-        owners = extra.get("media_sources", {})
-        provenance = extra.get("field_provenance", {})
-        if not isinstance(owners, dict) or not isinstance(provenance, dict):
-            continue
-        payload["media"] = [m for m in ad.media if owners.get(m.url) == source]
-        identity = provenance.get("library_id", {})
-        observed = identity.get("observed_at") if isinstance(identity, dict) else None
-        groups.setdefault(source, []).append(SearchAd.model_validate({
-            **payload, "provider": source, "observed_at": observed,
-            "field_sources": {field: source for field in fields},
-        }))
+        for part in storage_records(ad, permitted):
+            groups.setdefault(part.provider, []).append(part)
     return [response.model_copy(update={"provider": source, "data": response.data.model_copy(
         update={"provider": source, "items": items, "count": len(items)},
     )}) for source, items in sorted(groups.items())]
+
+
+def storage_records(ad: SearchAd, permitted: frozenset[str]) -> list[SearchAd]:
+    """Separate a unified result by field ownership before applying storage grants."""
+    if ad.provider != "auto":
+        return [ad] if ad.provider in permitted else []
+    if not ad.page_id or not ad.field_sources.get("library_id"):
+        return []
+    records = []
+    owners = set(ad.field_sources.values()) | set(ad.media_sources.values())
+    for source in sorted(permitted.intersection(owners)):
+        fields = {key for key, owner in ad.field_sources.items() if owner == source and key in NormalizedAd.model_fields}
+        payload = ad.model_dump(include=fields)
+        provenance = {k: v for k, v in ad.field_provenance.items() if k in fields}
+        media = [m for m in ad.media if ad.media_sources.get(m.url, ad.field_sources.get("media")) == source]
+        timestamps = {info["observed_at"] for info in provenance.values() if isinstance(info.get("observed_at"), str)}
+        if owners == {source}:
+            payload.update(ad.model_dump(include={"data_completeness", "enrichment_status", "missing_fields"}))
+        records.append(SearchAd.model_validate({
+            **payload, "library_id": ad.library_id, "page_id": ad.page_id,
+            "provider": source, "media": media, "data_sources": [source],
+            "observed_at": next(iter(timestamps)) if len(timestamps) == 1 else None,
+            "field_sources": dict.fromkeys(fields, source), "field_provenance": provenance,
+            "field_status": {k: v for k, v in ad.field_status.items() if k in fields},
+            "media_sources": {m.url: source for m in media},
+        }))
+    return records
+
+
+def overlay_display_detail(current: LocalSearchAd, part: SearchAd, policy: SourceStoragePolicy) -> LocalSearchAd:
+    """Include ephemeral source facts in this response only."""
+    if not policy.allow_display or (part.library_id, part.page_id) != (current.library_id, current.page_id):
+        return current
+    supplied = transparency_for_storage(part, policy)
+    updates = {key: value for key, value in supplied.items() if key not in {
+        "field_sources", "field_status", "field_provenance", "data_sources", "media_sources",
+        "data_completeness", "enrichment_status", "missing_fields", "observed_at",
+    } and value is not None and getattr(current, key, None) in (None, [], {})}
+    media = _permitted_temporary_media(part.media, policy)
+    if media:
+        updates["media"] = list({m.url: m for m in [*media, *current.media]}.values())
+    return LocalSearchAd.model_validate({**current.model_dump(), **updates})
 
 
 def _temporary_gateway_ads(

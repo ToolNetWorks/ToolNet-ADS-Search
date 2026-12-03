@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -240,6 +241,12 @@ class BatchIngestionCoordinator:
         ad_id_by_key = {
             (row.platform, row.library_id): row.id for row in ad_results
         }
+        conflicts = [SkippedRecord(index=index, library_id=ad.library_id, reason="page_identity_conflict")
+                     for index, ad in enumerate(prepared.ads) if (ad.platform, ad.library_id) not in ad_id_by_key]
+        if conflicts:
+            prepared = replace(prepared,
+                ads=[ad for ad in prepared.ads if (ad.platform, ad.library_id) in ad_id_by_key],
+                creatives=[cr for cr in prepared.creatives if (cr.platform, cr.library_id) in ad_id_by_key])
         inserted = sum(1 for row in ad_results if row.was_inserted)
         updated = sum(1 for row in ad_results if row.was_updated)
         unchanged_skipped: list[SkippedRecord] = []
@@ -384,21 +391,21 @@ class BatchIngestionCoordinator:
                 benchmarks=self.benchmarks, evaluated_at=reference_time)
 
         total_skipped = (
-            prepared.invalid_count + prepared.duplicate_count + len(unchanged_skipped)
+            len(conflicts) + prepared.invalid_count + prepared.duplicate_count + len(unchanged_skipped)
         )
         counts = IngestionCounts(
             records_received=prepared.records_received,
             records_inserted=inserted,
             records_updated=updated,
             records_skipped=total_skipped,
-            records_failed=prepared.invalid_count,
+            records_failed=prepared.invalid_count + len(conflicts),
             observations_inserted=observations_inserted,
             fanpages_upserted=len(fanpages),
             creatives_upserted=creatives_upserted,
             domains_upserted=len(domains),
             verified_domain_links=verified_domain_links,
         )
-        return counts, unchanged_skipped
+        return counts, [*unchanged_skipped, *conflicts]
 
     async def _record_tracking_snapshots(
         self,

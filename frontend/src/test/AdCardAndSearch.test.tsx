@@ -1,6 +1,8 @@
 import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AdSourceFacts } from "@/components/ads/AdSourceFacts";
+import { AudienceDelivery, deliveryRows } from "@/components/ads/AudienceIntelligence";
 import { AdCard } from "@/components/ads/AdCard";
 import { SearchWorkspace } from "@/components/search/SearchWorkspace";
 import * as AuthContext from "@/context/AuthContext";
@@ -259,4 +261,16 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
     render(<AdCard ad={adWithoutMedia} />);
     expect(screen.getByText(/Nguồn không cung cấp media/i)).toBeInTheDocument();
   });
+});
+
+
+it("renders reported UK zero, preserves missing demographic cells, and labels potential audience", () => {
+  const ad = makeAd({ uk_total_reach: 0, eu_total_reach: 31, estimated_audience_size: { lower: 400, upper: 800 },
+    age_country_gender_reach_breakdown: { PL: [{ age_range: "25-34", male: 4, female: null, unknown: 0 }] } });
+  expect(deliveryRows(ad)).toEqual([{ country: "PL", age: "25-34", gender: "male", reach: 4 },
+    { country: "PL", age: "25-34", gender: "unknown", reach: 0 }]);
+  render(<><AdSourceFacts ad={ad}/><AudienceDelivery ad={ad}/></>);
+  expect(screen.getByText("UK Total Reach").nextElementSibling).toHaveTextContent("0");
+  expect(screen.getByText("EU Total Reach").nextElementSibling).toHaveTextContent("31");
+  expect(screen.getByText("Quy mô đối tượng tiềm năng")).toBeInTheDocument();
 });

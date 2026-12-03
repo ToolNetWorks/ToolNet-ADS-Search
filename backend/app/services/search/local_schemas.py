@@ -389,6 +389,7 @@ class LocalSearchAd(SearchAd):
     advertisement_id: UUID | None = None
     reach_history: list[dict[str, Any]] = Field(default_factory=list)
     details_checked_at: str | None = None
+    detail_contract: str | None = None
     platform: str
     status: LocalAdStatus
     country_code: str | None = None

@@ -1,6 +1,6 @@
 """Optional source transparency facts; targeting and delivered reach stay separate."""
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -12,9 +12,73 @@ from backend.app.utils.metric_ranges import (
 )
 
 
+class MetricRange(BaseModel):
+    """A source-provided lower/upper range; missing bounds remain unknown."""
+
+    model_config = ConfigDict(extra="allow", strict=True)
+
+    lower: int | None = Field(default=None, ge=0)
+    upper: int | None = Field(default=None, ge=0)
+
+
 class AdTransparency(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
+    # Normalized unified-ad-v2 facts stored in the existing observation JSON.
+    page_likes: int | None = Field(default=None, ge=0)
+    page_categories: list[str] | None = None
+    domain: str | None = None
+    country: str | None = None
+    countries: list[str] | None = None
+    languages: list[str] | None = None
+    creation_time: str | None = None
+    display_format: str | None = None
+    categories: list[str] | None = None
+    gated_type: str | None = None
+    ad_library_url: str | None = None
+    snapshot_url: str | None = None
+    images: list[str] | None = None
+    videos: list[str] | None = None
+    thumbnails: list[str] | None = None
+    creative_count: int | None = Field(default=None, ge=0)
+    creative_bodies: list[str] | None = None
+    creative_titles: list[str] | None = None
+    creative_descriptions: list[str] | None = None
+    creative_captions: list[str] | None = None
+    extra_texts: list[str] | None = None
+    extra_links: list[str] | None = None
+    collation_id: str | None = None
+    target_countries: list[str] | None = None
+    included_locations: list[dict[str, Any]] | None = None
+    target_regions: list[dict[str, Any] | str] | None = None
+    uk_total_reach: int | None = Field(default=None, ge=0)
+    delivery_by_region: list[dict[str, Any]] | None = None
+    demographic_distribution: list[dict[str, Any]] | None = None
+    beneficiary: str | None = None
+    beneficiaries: list[str] | None = None
+    payer: str | None = None
+    payers: list[str] | None = None
+    branded_content: dict[str, Any] | None = None
+    regional_regulation_data: dict[str, Any] | None = None
+    spend: MetricRange | str | None = None
+    estimated_audience_size: MetricRange | int | str | None = None
+    spend_text: str | None = None
+    impressions_text: str | None = None
+    estimated_audience_size_text: str | None = None
+    frequency: float | MetricRange | None = None
+    clicks: int | MetricRange | None = None
+    ctr: float | None = None
+    cpm: float | None = None
+    cpc: float | None = None
+    engagement: dict[str, Any] | None = None
+    video_views: int | None = None
+    field_provenance: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    field_status: dict[str, str] = Field(default_factory=dict)
+    data_sources: list[str] = Field(default_factory=list)
+    media_sources: dict[str, str] = Field(default_factory=dict)
+    data_completeness: dict[str, Any] | None = None
+    missing_fields: list[str] = Field(default_factory=list)
+    enrichment_status: str | None = None
     page_avatar_url: str | None = None
     cta_type: str | None = None
     active_duration_seconds: int | None = Field(default=None, ge=0)
@@ -41,7 +105,7 @@ class AdTransparency(BaseModel):
     eu_total_reach: int | None = Field(default=None, ge=0)
     global_reach: int | None = Field(default=None, ge=0)
     total_reach_by_location: list[dict[str, Any]] | None = None
-    age_country_gender_reach_breakdown: list[dict[str, Any]] | None = None
+    age_country_gender_reach_breakdown: list[dict[str, Any]] | dict[str, Any] | None = None
     eu_demographic_breakdown: list[dict[str, Any]] | None = None
     eu_country_breakdown: list[dict[str, Any]] | None = None
     audience_delivery_scope: str | None = None
@@ -73,15 +137,12 @@ class AdTransparency(BaseModel):
                 payload["spend_min"] = lower
                 payload["spend_max"] = upper
                 payload["currency"] = payload.get("currency") or currency
-        if payload.get("total_reach") is None:
-            parsed_reach = parse_count_range(payload.get("reach_estimate"))
-            if parsed_reach is not None:
-                payload["total_reach"] = parsed_reach[1] or parsed_reach[0]
         if (
             payload.get("estimated_audience_size_min") is None
             and payload.get("estimated_audience_size_max") is None
         ):
-            parsed_audience = parse_count_range(payload.get("estimated_audience_size"))
+            audience = payload.get("estimated_audience_size")
+            parsed_audience = parse_count_range(payload.get("reach_estimate") if audience is None else audience)
             if parsed_audience is not None:
                 payload["estimated_audience_size_min"] = parsed_audience[0]
                 payload["estimated_audience_size_max"] = parsed_audience[1]
@@ -94,6 +155,16 @@ class AdTransparency(BaseModel):
             if parsed_collation is not None:
                 payload["collation_count"] = parsed_collation[1] or parsed_collation[0]
         return payload
+
+    @field_validator("spend_min", "spend_max", mode="before")
+    @classmethod
+    def read_stored_decimal(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            try:
+                return Decimal(value)
+            except InvalidOperation as exc:
+                raise ValueError("Invalid spend amount.") from exc
+        return value
 
     @field_validator("currency", mode="before")
     @classmethod

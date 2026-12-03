@@ -162,7 +162,7 @@ class ProviderInfo(BaseModel):
 class GatewayPageMetadata(BaseModel):
     model_config = ConfigDict(extra="allow", strict=True)
 
-    schema_version: Literal["1.0"] = "1.0"
+    schema_version: Literal["1.0", "unified-response-v2"] = "1.0"
     provider: str
     count: int = Field(default=0, ge=0)
     skipped_count: int = Field(default=0, ge=0)

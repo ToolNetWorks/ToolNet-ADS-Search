@@ -23,7 +23,10 @@ from backend.app.services.collector.provenance import (
 )
 from backend.app.services.collector.schemas import SkippedRecord
 from backend.app.services.collector.source_metrics import build_source_metric_evidence
-from backend.app.services.collector.transparency import transparency_for_storage
+from backend.app.services.collector.transparency import (
+    regional_reach_evidence,
+    transparency_for_storage,
+)
 from backend.app.utils.domain_normalization import normalize_product_domain
 from backend.app.utils.url_safety import (
     cdn_media_url_for_storage,
@@ -228,6 +231,11 @@ def prepare_batch(
         prepared_ad, prepared_fanpage, prepared_creatives, prepared_domain = validated
         ad_key = (prepared_ad.platform, prepared_ad.library_id)
         if ad_key in ads_by_key:
+            previous_page = ads_by_key[ad_key].page_id
+            if previous_page and prepared_ad.page_id and previous_page != prepared_ad.page_id:
+                invalid_count += 1
+                skipped.append(SkippedRecord(index=item_index, library_id=prepared_ad.library_id, reason="page_identity_conflict"))
+                continue
             duplicate_count += 1
             skipped.append(
                 SkippedRecord(
@@ -366,7 +374,7 @@ def _validate_and_normalize_ad(
         return "invalid_metric_evidence"
     if any(item.source_provider != expected_provider or item.metric_scope.platform != platform for item in metrics):
         return "metric_provider_or_platform_mismatch"
-    country_code = _resolve_country(extras.get("country_code"), default_country_code)
+    country_code = _resolve_country(extras.get("country_code") or (ad.country if ad.country != "ALL" else None), default_country_code)
     if country_code == "__INVALID__":
         return "invalid_country_code"
     if (
@@ -418,6 +426,7 @@ def _validate_and_normalize_ad(
         if source_evidence is not None:
             metrics = (*metrics, source_evidence)
 
+        metrics = (*metrics, *regional_reach_evidence(ad, platform=platform, observed_at=observed_at))
     page_id = ad.page_id.strip() if isinstance(ad.page_id, str) else None
     if page_id == "":
         page_id = None
@@ -461,8 +470,8 @@ def _validate_and_normalize_ad(
     messaging_destinations = sorted(
         {p.strip().casefold() for p in ad.messaging_destinations if isinstance(p, str) and p.strip()}
     )
-    language = _clean_short_str(extras.get("language"), max_len=35)
-    category = _clean_short_str(extras.get("category"), max_len=255)
+    language = _clean_short_str(extras.get("language") or next(iter(ad.languages or []), None), max_len=35)
+    category = _clean_short_str(extras.get("category") or next(iter(ad.categories or []), None), max_len=255)
 
     obs_fp = build_observation_fingerprint(
         platform=platform,
@@ -492,6 +501,8 @@ def _validate_and_normalize_ad(
         messaging_destinations=messaging_destinations,
     )
     transparency = transparency_for_storage(ad, policy)
+    if transparency and operation == "ad_details_enrichment":
+        transparency["detail_contract"] = "unified-ad-v2"
     if transparency:
         obs_metadata["ad_transparency"] = transparency
         # A changed reach/targeting payload must not collide with an older cached observation.
@@ -531,7 +542,7 @@ def _validate_and_normalize_ad(
         source_metadata=obs_metadata,
         observation_fingerprint=obs_fp,
         is_verified_observation=is_verified_obs,
-        creative_count=len(prepared_creatives),
+        creative_count=ad.creative_count if ad.creative_count is not None else len(prepared_creatives),
         creative_signature=creative_sig,
         observed_scope=observed_scope,
         data_quality=data_quality,
@@ -691,7 +702,7 @@ def _build_fanpage(
     page_name = source_name if source_name is not None else page_id[:500]
 
     followers = _nonnegative_int(extras.get("followers"))
-    likes = _nonnegative_int(extras.get("likes"))
+    likes = ad.page_likes if ad.page_likes is not None else _nonnegative_int(extras.get("likes"))
     avatar_raw = extras.get("avatar_url") or extras.get("page_avatar_url")
     safe_avatar = (
         _safe_optional_url(avatar_raw)

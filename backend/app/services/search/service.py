@@ -70,6 +70,30 @@ class SearchService:
             raise GatewayResponseError()
         return self._search_response(response, query, frozenset())
 
+    async def cached_page(self, query: PageAdsQuery) -> SearchResponse | None:
+        self.filters.validate(query, "page")
+        response = await self.gateway.get_page_ads(**query.model_dump(), cache_only=True)
+        if not self._has_cached_data(response):
+            return None
+        return self._search_response(response, query, frozenset())
+
+    @staticmethod
+    def _has_cached_data(response: dict[str, Any]) -> bool:
+        if response.get("cache") == "miss" and response.get("data") is None:
+            return False
+        if response.get("cache") not in {"hit", "stale"}:
+            raise GatewayResponseError()
+        return True
+
+    async def cached_details(self, query: AdDetailsQuery) -> AdDetailsResponse | None:
+        self.filters.validate(query, "details")
+        if query.page_id is None:
+            raise PageContextRequiredError()
+        response = await self.gateway.get_ad_details(**query.model_dump(), cache_only=True)
+        if not self._has_cached_data(response):
+            return None
+        return self._detail_response(response, query, query.page_id)
+
     async def get_page_ads(
         self,
         query: PageAdsQuery,
@@ -114,6 +138,11 @@ class SearchService:
         response = await self.gateway.get_ad_details(
             **{**query.model_dump(), "page_id": page_id},
         )
+        return self._detail_response(response, query, page_id)
+
+    def _detail_response(
+        self, response: dict[str, Any], query: AdDetailsQuery, page_id: str,
+    ) -> AdDetailsResponse:
         self._validate_provider(response, query.provider)
         if response.get("data") is None:
             raise AdNotFoundError()

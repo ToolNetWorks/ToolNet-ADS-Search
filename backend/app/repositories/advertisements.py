@@ -244,6 +244,8 @@ class AdvertisementRepository(BaseRepository[Advertisement]):
         statement: Any = insert_stmt.on_conflict_do_update(
             index_elements=["platform", "library_id"],
             set_=set_clause,
+            where=or_(Advertisement.page_id.is_(None), excluded.page_id.is_(None),
+                      Advertisement.page_id == excluded.page_id),
         ).returning(
             Advertisement.id,
             Advertisement.platform,

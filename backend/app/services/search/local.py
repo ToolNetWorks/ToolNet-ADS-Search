@@ -407,20 +407,22 @@ def row_to_local_search_ad(
             row=row, primary_provider=primary_provider, query=query
         )
 
+    facts = dict(row.latest_observation.ad_transparency) if row.latest_observation else {}
+    copy_fields = {key: facts.pop(key, None) for key in ("title", "body", "description", "cta_text", "page_name")}
     return LocalSearchAd(
-        **(row.latest_observation.ad_transparency if row.latest_observation is not None else {}),
+        **facts,
         details_checked_at=(row.latest_observation.details_checked_at if row.latest_observation else None),
         analytics=_row_analytics(row, benchmarks=benchmarks),
         advertisement_id=row.id,
         provider=primary_provider,
         library_id=row.library_id,
         page_id=row.page_id,
-        page_name=row.page_name,
+        page_name=copy_fields["page_name"] or row.page_name,
         page_url=row.page_url,
-        title=row.title,
-        body=row.body,
-        description=row.description,
-        cta_text=row.cta,
+        title=copy_fields["title"] or row.title,
+        body=copy_fields["body"] or row.body,
+        description=copy_fields["description"] or row.description,
+        cta_text=copy_fields["cta_text"] or row.cta,
         message_destination_app=(
             cast(MessageDestinationApp, row.latest_observation.message_destination_app)
             if row.latest_observation is not None

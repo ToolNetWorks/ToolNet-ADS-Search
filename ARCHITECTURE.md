@@ -5,6 +5,16 @@ Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality 
 
 TASK 11.1 (`d4ca08fcb15b`), TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), TASK 16 (`661b47270aac`), TASK 18 (`c72a1fb32644`), and Media Fix (`e14a8f2c9b10`) retain their accepted migration chain, cleanly extended by lossless migration `f2a9c4e1b803`. The database now contains real production data and subscriptions.
 
+## Unified ADS API v2 and customer detail enrichment
+
+The integration targets ToolNet ADS API commit `5f16348`. Its cache revisions are `unified-ad-v2` and `unified-response-v2`. The published search envelope also uses schema version `1.0`. The Search models accept all 71 required and 94 collected field names, including nullable values, metric ranges, regional breakdowns and per-field provenance.
+
+Search, Details and Page requests use the existing backend client and server-side credential. Cache-only reads precede fresh-request budgets. On the VPS, `/var/lib/ads-search/gateway.env` (root, mode 0600) can supply the issued `ADS_API_INTERNAL_KEY` and the independently verified `ADS_API_EXPECTED_KEY_SHA256` to backend, collector and tracker. A mismatched credential stops the outbound request. Gateway cache visibility belongs to the issuing key and query scope.
+
+Opening a detail reads the authorized stored ad, checks missing field groups and shares the existing refresh lease across users. A successful detail requires the same Library ID and Page ID. Collector writes the normalized source-owned fields under the existing source grants in observation JSON. The repository selects the most recent supplied field from authorized Details observations first, then Search observations. It preserves older Neon records with absent v2 fields. Temporary display grants apply to the current response. Detail reads do not consume a customer's search allowance.
+
+The customer modal and standalone route share `AdDetailView`. Targeting, measured delivery and potential audience have separate groups. Country, age and gender charts use supplied cells and keep missing cells distinct from zero. UK and EU evidence retain their own geography. Comparable source evidence feeds the existing Benchmark Registry and Campaign Planner V2 scenario engine. Creative and collation counts describe creatives and grouped ads. Estimates require matching scope and qualifying inputs.
+
 ## Current VPS deployment — 2026-12-03
 
 - Compose project `ads-search` runs `backend`, `frontend`, `admin`, `nginx`, `collector` and `tracker`, with healthchecks, bounded resources/logs, non-root application images and `restart: unless-stopped`. Neon and the ADS Gateway remain external. Only nginx loopback ports 8080/8081 are published.

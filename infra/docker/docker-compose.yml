@@ -13,6 +13,8 @@ services:
     env_file:
       - path: ../../.env
         required: true
+      - path: /var/lib/ads-search/gateway.env
+        required: false
     environment:
       APP_ENV: production
       API_HOST: 0.0.0.0
@@ -169,7 +171,11 @@ services:
     restart: unless-stopped
     init: true
     command: [python, -m, backend.app.worker_main, collector]
-    env_file: ../../.env
+    env_file:
+      - path: ../../.env
+        required: true
+      - path: /var/lib/ads-search/gateway.env
+        required: false
     environment:
       APP_ENV: production
       SEARCH_DB_POOL_SIZE: "1"
@@ -204,7 +210,11 @@ services:
     restart: unless-stopped
     init: true
     command: [python, -m, backend.app.worker_main, tracker]
-    env_file: ../../.env
+    env_file:
+      - path: ../../.env
+        required: true
+      - path: /var/lib/ads-search/gateway.env
+        required: false
     environment:
       APP_ENV: production
       SEARCH_DB_POOL_SIZE: "1"

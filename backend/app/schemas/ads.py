@@ -9,7 +9,7 @@ from pydantic import (
     model_validator,
 )
 
-from backend.app.schemas.ad_transparency import AdTransparency
+from backend.app.schemas.ad_transparency import AdTransparency, MetricRange
 from backend.app.utils.metric_ranges import parse_count_range
 
 # Official Meta publisher platforms (lowercase) - matches ADS API contract
@@ -63,15 +63,6 @@ class AdMedia(BaseModel):
     type: Literal["image", "video"]
     url: str
     thumbnail_url: str | None = None
-
-
-class MetricRange(BaseModel):
-    """A source-provided lower/upper range; missing bounds remain unknown."""
-
-    model_config = ConfigDict(extra="allow", strict=True)
-
-    lower: int | None = None
-    upper: int | None = None
 
 
 class NormalizedAd(AdTransparency):
