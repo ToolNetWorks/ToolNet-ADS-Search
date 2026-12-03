@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, LogIn } from "lucide-react";
-import { useAuth } from "@/context/AuthContext";
+import { safeInternalPath, useAuth } from "@/context/AuthContext";
 import { ApiClientError } from "@/lib/api";
 
 export default function LoginPage() {
@@ -21,7 +21,8 @@ export default function LoginPage() {
     setErrorMsg(null);
     try {
       await login(email.trim(), password);
-      router.push("/");
+      const requested = new URLSearchParams(window.location.search).get("next");
+      router.push(safeInternalPath(requested) ?? "/");
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Đăng nhập thất bại.",

@@ -28,6 +28,21 @@ def offline_only(monkeypatch):
 
 
 @pytest.fixture
+def csrf_write_headers(monkeypatch):
+    """Deterministic browser-origin + double-submit CSRF headers for write routes."""
+    from backend.app.core.config import get_settings
+
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
+    get_settings.cache_clear()
+    csrf_token = "valid-offline-csrf-test-value"
+    return {
+        "Origin": "http://localhost:3000",
+        "X-CSRF-Token": csrf_token,
+        "Cookie": f"__Host-toolnet-customer-csrf={csrf_token}",
+    }
+
+
+@pytest.fixture
 def raw_ads():
     path = Path(__file__).resolve().parents[1] / "data" / "raw" / "test_ads.json"
     return json.loads(path.read_text(encoding="utf-8"))["data"]["items"]

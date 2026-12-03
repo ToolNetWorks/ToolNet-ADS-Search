@@ -1294,7 +1294,7 @@ def test_weighted_benchmark_calibration_rejects_daily_reach_summing_and_warns_ea
 
 
 @pytest.mark.asyncio
-async def test_snapshot_reproducibility_and_ad_handoff_routes():
+async def test_snapshot_reproducibility_and_ad_handoff_routes(csrf_write_headers):
     from fastapi.testclient import TestClient
 
     from backend.app.api.v1 import deps
@@ -1418,7 +1418,7 @@ async def test_snapshot_reproducibility_and_ad_handoff_routes():
     app.dependency_overrides[deps.get_active_benchmark_registry] = lambda: bm_v1
     app.dependency_overrides[deps.get_campaign_builder_service] = lambda: builder
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=csrf_write_headers) as client:
             sug = client.post(
                 "/api/v1/campaigns/benchmarks/suggest",
                 json={

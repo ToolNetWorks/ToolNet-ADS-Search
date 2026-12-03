@@ -46,7 +46,9 @@ pg_engine = postgres_fixtures.pg_engine
 pg_session_factory = postgres_fixtures.pg_session_factory
 
 
-def test_six_platform_allowlist_validation_and_offline_search_endpoints() -> None:
+def test_six_platform_allowlist_validation_and_offline_search_endpoints(
+    csrf_write_headers,
+) -> None:
     # Reject unknown / fabricated publisher platform filter names fail-closed.
     with pytest.raises(PydanticValidationError):
         LocalSearchFilters(publisher_platforms=["facebook", "unsupported_network"])
@@ -73,9 +75,14 @@ def test_six_platform_allowlist_validation_and_offline_search_endpoints() -> Non
         email="dash@example.com",
         full_name="Dash User",
     )
+    from backend.app.services.analytics.estimation import BenchmarkRegistry
+
     app.dependency_overrides[deps.get_current_actor] = lambda: actor
     app.dependency_overrides[deps.get_actor_entitlements] = (
         lambda: deps.ActorEntitlementBundle(plan_code="pro")
+    )
+    app.dependency_overrides[deps.get_active_benchmark_registry] = (
+        lambda: BenchmarkRegistry()
     )
     mock_sub = AsyncMock()
     mock_sub.ensure_quota_available = AsyncMock(return_value=None)
@@ -83,7 +90,7 @@ def test_six_platform_allowlist_validation_and_offline_search_endpoints() -> Non
     app.dependency_overrides[deps.get_subscription_service] = lambda: mock_sub
 
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=csrf_write_headers) as client:
             plat_resp = client.get("/api/v1/search/platforms")
             assert plat_resp.status_code == 200
             assert tuple(plat_resp.json()) == META_PUBLISHER_PLATFORMS

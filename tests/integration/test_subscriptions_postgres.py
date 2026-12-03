@@ -473,6 +473,7 @@ async def test_pg_media_download_ledger_quota_and_admin_stats(pg_session_factory
 @pytest.mark.asyncio
 async def test_pg_ai_search_routes_reserve_quota_and_reject_duplicate_idempotency(
     pg_session_factory,
+    csrf_write_headers,
 ) -> None:
     """Verify limit=2 cannot be bypassed by sending the same Idempotency-Key 20 times."""
     from backend.app.services.vision import (
@@ -662,6 +663,7 @@ async def test_pg_ai_search_routes_reserve_quota_and_reject_duplicate_idempotenc
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://testserver",
+            headers=csrf_write_headers,
         ) as client:
             # 1. Image search: 20 calls with identical Idempotency-Key -> 1 HTTP 200, 19 HTTP 409, 1 AI call
             statuses = []

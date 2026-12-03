@@ -132,7 +132,7 @@ def test_access_and_refresh_cookie_attributes_are_secure_and_surface_specific():
             refresh_max_age=14 * 24 * 60 * 60,
         )
         cookies = response.headers.getlist("set-cookie")
-        assert len(cookies) == 2
+        assert len(cookies) == 3
         assert cookies[0].startswith(f"__Host-toolnet-{surface}-access=")
         assert "Secure" in cookies[0]
         assert "HttpOnly" in cookies[0]
@@ -143,12 +143,18 @@ def test_access_and_refresh_cookie_attributes_are_secure_and_surface_specific():
         assert "Secure" in cookies[1]
         assert "HttpOnly" in cookies[1]
         assert "SameSite=lax" in cookies[1]
+        assert cookies[2].startswith(f"__Host-toolnet-{surface}-auth-hint=")
+        assert "Path=/" in cookies[2]
+        assert "Secure" in cookies[2]
+        assert "HttpOnly" not in cookies[2]
+        assert "SameSite=lax" in cookies[2]
 
         deleted = Response()
         clear_auth_cookies(deleted, surface=surface)
         delete_headers = deleted.headers.getlist("set-cookie")
         assert any(cookie.startswith(f"__Host-toolnet-{surface}-access=") for cookie in delete_headers)
         assert any(cookie.startswith(f"__Secure-toolnet-{surface}-refresh=") for cookie in delete_headers)
+        assert any(cookie.startswith(f"__Host-toolnet-{surface}-auth-hint=") for cookie in delete_headers)
 
 
 def test_browser_auth_response_schema_excludes_jwt_values():

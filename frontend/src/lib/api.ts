@@ -38,6 +38,20 @@ const CSRF_ENDPOINT = "/auth/csrf";
 const CSRF_HEADER = "X-CSRF-Token";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
 
+export const API_TIMEOUTS = {
+  standard: 30_000,
+  enrichment: 120_000,
+} as const;
+
+export type ApiErrorKind = "http" | "network" | "timeout" | "csrf" | "session";
+
+export const SESSION_INVALID_EVENT = "toolnet:session-invalid";
+
+export interface SessionInvalidDetail {
+  code: string;
+  message: string;
+}
+
 function removeLegacyTokenStorage(): void {
   if (typeof window === "undefined") return;
   try {
@@ -54,46 +68,141 @@ export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
   readonly requestId?: string;
+  readonly kind: ApiErrorKind;
 
-  constructor(status: number, code: string, message: string, requestId?: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    requestId?: string,
+    kind: ApiErrorKind = "http",
+  ) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
     this.requestId = requestId;
+    this.kind = kind;
+  }
+}
+
+export function isSessionInvalidError(error: unknown): error is ApiClientError {
+  return error instanceof ApiClientError && error.kind === "session";
+}
+
+function toApiClientError(error: unknown): ApiClientError {
+  if (error instanceof ApiClientError) return error;
+  if (error instanceof DOMException && error.name === "AbortError") {
+    return new ApiClientError(0, "REQUEST_ABORTED", "Yêu cầu đã bị hủy.", undefined, "network");
+  }
+  return new ApiClientError(
+    0,
+    "NETWORK_ERROR",
+    "Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng và thử lại.",
+    undefined,
+    "network",
+  );
+}
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  let timedOut = false;
+
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", abortFromCaller, { once: true });
+  }
+
+  const timeoutId = setTimeout(
+    () => {
+      timedOut = true;
+      controller.abort();
+    },
+    Math.max(timeoutMs, 1),
+  );
+
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) {
+      throw new ApiClientError(
+        0,
+        "REQUEST_TIMEOUT",
+        `Yêu cầu vượt quá ${Math.round(timeoutMs / 1000)} giây.`,
+        undefined,
+        "timeout",
+      );
+    }
+    if (externalSignal?.aborted) {
+      throw new ApiClientError(0, "REQUEST_ABORTED", "Yêu cầu đã bị hủy.", undefined, "network");
+    }
+    throw toApiClientError(error);
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", abortFromCaller);
   }
 }
 
 let csrfTokenCache: string | null = null;
-let csrfTokenPromise: Promise<string | null> | null = null;
+let csrfTokenPromise: Promise<string> | null = null;
 
 export function clearCsrfToken(): void {
   csrfTokenCache = null;
 }
 
-async function getCsrfToken(): Promise<string | null> {
-  if (csrfTokenCache) return csrfTokenCache;
+async function fetchCsrfToken(): Promise<string> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}${CSRF_ENDPOINT}`,
+    {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    },
+    API_TIMEOUTS.standard,
+  );
+
+  if (!res.ok) {
+    const error = await parseErrorResponse(res);
+    throw new ApiClientError(
+      error.status,
+      error.code,
+      error.message,
+      error.requestId,
+      error.status === 403 ? "csrf" : "http",
+    );
+  }
+
+  const data = (await res.json()) as { csrf_token?: string } | null;
+  if (!data?.csrf_token) {
+    throw new ApiClientError(
+      500,
+      "CSRF_TOKEN_MISSING",
+      "Máy chủ không cấp được mã bảo vệ yêu cầu.",
+      undefined,
+      "csrf",
+    );
+  }
+  csrfTokenCache = data.csrf_token;
+  return csrfTokenCache;
+}
+
+function getCsrfToken(): Promise<string> {
+  if (csrfTokenCache) return Promise.resolve(csrfTokenCache);
   if (csrfTokenPromise) return csrfTokenPromise;
 
-  csrfTokenPromise = (async () => {
-    try {
-      const res = await fetch(`${API_BASE}${CSRF_ENDPOINT}`, {
-        method: "GET",
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as { csrf_token?: string };
-      csrfTokenCache = data.csrf_token || null;
-      return csrfTokenCache;
-    } catch {
-      return null;
-    } finally {
-      csrfTokenPromise = null;
-    }
-  })();
-
-  return csrfTokenPromise;
+  const pending = fetchCsrfToken();
+  csrfTokenPromise = pending;
+  const clearPending = () => {
+    if (csrfTokenPromise === pending) csrfTokenPromise = null;
+  };
+  void pending.then(clearPending, clearPending);
+  return pending;
 }
 
 async function parseErrorResponse(res: Response): Promise<ApiClientError> {
@@ -117,36 +226,89 @@ async function parseErrorResponse(res: Response): Promise<ApiClientError> {
   );
 }
 
-let refreshPromise: Promise<boolean> | null = null;
+interface RefreshResult {
+  ok: boolean;
+  error?: ApiClientError;
+}
 
-async function refreshSession(): Promise<boolean> {
-  if (refreshPromise) return refreshPromise;
+let refreshPromise: Promise<RefreshResult> | null = null;
+let sessionInvalidNotified = false;
 
-  refreshPromise = (async () => {
-    try {
-      const csrfToken = await getCsrfToken();
-      if (!csrfToken) return false;
-      const res = await fetch(`${API_BASE}/auth/refresh`, {
+function notifySessionInvalid(error: ApiClientError): void {
+  if (typeof window === "undefined" || sessionInvalidNotified) return;
+  sessionInvalidNotified = true;
+  window.dispatchEvent(
+    new CustomEvent<SessionInvalidDetail>(SESSION_INVALID_EVENT, {
+      detail: { code: error.code, message: error.message },
+    }),
+  );
+}
+
+async function requestRefresh(): Promise<RefreshResult> {
+  try {
+    const csrfToken = await getCsrfToken();
+    const res = await fetchWithTimeout(
+      `${API_BASE}/auth/refresh`,
+      {
         method: "POST",
         credentials: "include",
         headers: { [CSRF_HEADER]: csrfToken },
-      });
-      return res.ok;
-    } catch {
-      return false;
-    } finally {
-      refreshPromise = null;
+      },
+      API_TIMEOUTS.standard,
+    );
+
+    if (res.ok) {
+      sessionInvalidNotified = false;
+      return { ok: true };
     }
+
+    const parsed = await parseErrorResponse(res);
+    const kind: ApiErrorKind = parsed.code.startsWith("CSRF_")
+      ? "csrf"
+      : res.status === 401
+        ? "session"
+        : "http";
+    return {
+      ok: false,
+      error: new ApiClientError(
+        parsed.status,
+        parsed.code,
+        parsed.message,
+        parsed.requestId,
+        kind,
+      ),
+    };
+  } catch (error) {
+    return { ok: false, error: toApiClientError(error) };
+  }
+}
+
+function refreshSession(): Promise<RefreshResult> {
+  if (refreshPromise) return refreshPromise;
+
+  const pending = (async (): Promise<RefreshResult> => {
+    let result = await requestRefresh();
+    if (!result.ok && result.error?.kind === "csrf") {
+      // A stale cached token must not be reported as an expired session.
+      clearCsrfToken();
+      result = await requestRefresh();
+    }
+    return result;
   })();
 
-  return refreshPromise;
+  refreshPromise = pending;
+  const clearPending = () => {
+    if (refreshPromise === pending) refreshPromise = null;
+  };
+  void pending.then(clearPending, clearPending);
+  return pending;
 }
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { auth?: boolean } = {},
+  options: RequestInit & { auth?: boolean; timeoutMs?: number } = {},
 ): Promise<T> {
-  const { auth = true, headers, ...init } = options;
+  const { auth = true, headers, timeoutMs = API_TIMEOUTS.standard, ...init } = options;
   const reqHeaders = new Headers(headers);
 
   if (!(init.body instanceof FormData) && !reqHeaders.has("Content-Type")) {
@@ -156,9 +318,6 @@ export async function apiRequest<T>(
   const method = (init.method ?? "GET").toUpperCase();
   if (!SAFE_METHODS.has(method)) {
     const csrfToken = await getCsrfToken();
-    if (!csrfToken) {
-      throw new ApiClientError(403, "CSRF_VALIDATION_FAILED", "Yêu cầu bảo mật không hợp lệ.");
-    }
     reqHeaders.set(CSRF_HEADER, csrfToken);
   }
 
@@ -167,17 +326,44 @@ export async function apiRequest<T>(
     headers: reqHeaders,
     credentials: "include",
   };
-  let res = await fetch(`${API_BASE}${path}`, requestInit);
+  const perform = () => fetchWithTimeout(`${API_BASE}${path}`, requestInit, timeoutMs);
+
+  let res = await perform();
   if (res.status === 401 && auth) {
     const refreshed = await refreshSession();
-    if (refreshed) {
-      res = await fetch(`${API_BASE}${path}`, requestInit);
+    if (!refreshed.ok) {
+      const refreshError =
+        refreshed.error ??
+        new ApiClientError(
+          401,
+          "SESSION_REVOKED",
+          "Phiên đăng nhập đã hết hạn hoặc bị thu hồi.",
+          undefined,
+          "session",
+        );
+      if (refreshError.kind === "session") notifySessionInvalid(refreshError);
+      throw refreshError;
+    }
+
+    res = await perform();
+    if (res.status === 401) {
+      const retryError = await parseErrorResponse(res);
+      const sessionError = new ApiClientError(
+        401,
+        retryError.code,
+        retryError.message,
+        retryError.requestId,
+        "session",
+      );
+      notifySessionInvalid(sessionError);
+      throw sessionError;
     }
   }
 
   if (!res.ok) {
     throw await parseErrorResponse(res);
   }
+  sessionInvalidNotified = false;
   return (await res.json()) as T;
 }
 
@@ -330,6 +516,7 @@ export const customerApi = {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify({ library_id: libraryId, platform, source }),
+      timeoutMs: API_TIMEOUTS.enrichment,
     }),
 
   getAdHistory: (advertisementId: string, window = "30d") =>

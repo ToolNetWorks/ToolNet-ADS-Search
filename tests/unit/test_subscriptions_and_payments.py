@@ -214,9 +214,9 @@ async def test_checkout_and_webhook_are_disabled_without_payment_secret() -> Non
     assert configured.payment_enabled is True
 
 
-def test_subscription_and_webhook_api_v1_routes_offline() -> None:
+def test_subscription_and_webhook_api_v1_routes_offline(csrf_write_headers) -> None:
     app = create_app()
-    with TestClient(app) as client:
+    with TestClient(app, headers=csrf_write_headers) as client:
         for method, path in [
             ("GET", "/api/v1/subscriptions/me"),
             ("GET", "/api/v1/subscriptions/usage"),

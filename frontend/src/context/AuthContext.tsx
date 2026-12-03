@@ -1,13 +1,43 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { clearCsrfToken, customerApi } from "@/lib/api";
+import { useRouter } from "next/navigation";
+import {
+  SESSION_INVALID_EVENT,
+  clearCsrfToken,
+  customerApi,
+  isSessionInvalidError,
+} from "@/lib/api";
 import type {
   TenantSubscriptionSummary,
   TenantSummary,
   UserSummary,
   WorkspaceUsageSummary,
 } from "@/types/api";
+
+const AUTH_HINT_COOKIE = "__Host-toolnet-customer-auth-hint";
+
+export function safeInternalPath(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const path = value.trim();
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return null;
+  if (/[\u0000-\u001f\u007f]/.test(path)) return null;
+
+  try {
+    const parsed = new URL(path, "https://toolnet.invalid");
+    if (parsed.origin !== "https://toolnet.invalid") return null;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+function hasCustomerSessionHint(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.cookie
+    .split(";")
+    .some((cookie) => cookie.trim().startsWith(`${AUTH_HINT_COOKIE}=`));
+}
 
 interface AuthContextValue {
   loading: boolean;
@@ -30,11 +60,20 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<UserSummary | null>(null);
   const [tenant, setTenant] = useState<TenantSummary | null>(null);
   const [subscription, setSubscription] = useState<TenantSubscriptionSummary | null>(null);
   const [usage, setUsage] = useState<WorkspaceUsageSummary | null>(null);
+
+  const clearAuthState = useCallback(() => {
+    clearCsrfToken();
+    setUser(null);
+    setTenant(null);
+    setSubscription(null);
+    setUsage(null);
+  }, []);
 
   const refreshWorkspace = useCallback(async () => {
     try {
@@ -47,15 +86,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setTenant(profile.tenant);
       setSubscription(sub);
       setUsage(usg);
-    } catch {
-      setUser(null);
-      setTenant(null);
-      setSubscription(null);
-      setUsage(null);
+    } catch (error) {
+      if (isSessionInvalidError(error)) {
+        clearAuthState();
+      }
+      // Network/timeout/5xx errors keep the last known workspace state. They are
+      // not evidence that the refresh token was revoked.
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [clearAuthState]);
+
+  useEffect(() => {
+    const handleSessionInvalid = () => {
+      clearAuthState();
+      if (typeof window === "undefined") return;
+      if (window.location.pathname === "/login") return;
+      if (!hasCustomerSessionHint()) return;
+
+      const returnTo = safeInternalPath(
+        `${window.location.pathname}${window.location.search}${window.location.hash}`,
+      );
+      router.replace(returnTo ? `/login?next=${encodeURIComponent(returnTo)}` : "/login");
+    };
+
+    window.addEventListener(SESSION_INVALID_EVENT, handleSessionInvalid);
+    return () => {
+      window.removeEventListener(SESSION_INVALID_EVENT, handleSessionInvalid);
+    };
+  }, [clearAuthState, router]);
 
   useEffect(() => {
     void refreshWorkspace();

@@ -25,6 +25,7 @@ import {
   Zap,
 } from "lucide-react";
 import { ApiClientError, customerApi } from "@/lib/api";
+import { safeInternalPath } from "@/context/AuthContext";
 import {
   formatAnalyticsMetric,
   formatNumeric,
@@ -43,6 +44,108 @@ import type {
   LocalSearchAd,
   RelatedAdsPage,
 } from "@/types/api";
+
+type DetailErrorAction = "login" | "retry";
+
+interface DetailErrorState {
+  title: string;
+  description: string;
+  code?: string;
+  action: DetailErrorAction;
+}
+
+function loginHrefForCurrentPage(): string {
+  if (typeof window === "undefined") return "/login";
+  const returnTo = safeInternalPath(
+    `${window.location.pathname}${window.location.search}${window.location.hash}`,
+  );
+  return returnTo ? `/login?next=${encodeURIComponent(returnTo)}` : "/login";
+}
+
+function describeDetailError(error: unknown): DetailErrorState {
+  if (!(error instanceof ApiClientError)) {
+    return {
+      title: "Không thể tải chi tiết quảng cáo",
+      description: "Đã xảy ra lỗi không xác định. Vui lòng thử lại.",
+      action: "retry",
+    };
+  }
+
+  if (error.kind === "session" || error.status === 401) {
+    return {
+      title: "Phiên đăng nhập đã hết hạn",
+      description: "Vui lòng đăng nhập lại để xem chi tiết quảng cáo này.",
+      code: error.code,
+      action: "login",
+    };
+  }
+
+  if (error.kind === "timeout" || error.code === "REQUEST_TIMEOUT") {
+    return {
+      title: "Hết thời gian kết nối",
+      description:
+        "Máy chủ phản hồi quá lâu. Kết nối có thể chậm hoặc tác vụ bổ sung dữ liệu đang mất nhiều thời gian.",
+      code: error.code,
+      action: "retry",
+    };
+  }
+
+  if (error.kind === "network") {
+    return {
+      title: "Không thể kết nối dịch vụ",
+      description: "Kết nối mạng bị gián đoạn. Vui lòng kiểm tra mạng và thử lại.",
+      code: error.code,
+      action: "retry",
+    };
+  }
+
+  if (error.status === 403) {
+    return {
+      title: "Không có quyền xem quảng cáo",
+      description:
+        "Tài khoản hiện tại không được phép truy cập quảng cáo này. Liên hệ quản trị viên workspace nếu cần cấp quyền.",
+      code: error.code,
+      action: "retry",
+    };
+  }
+
+  if (error.status === 404) {
+    return {
+      title: "Quảng cáo không tồn tại",
+      description:
+        "Không tìm thấy quảng cáo với Library ID này trong kho dữ liệu. Kiểm tra lại đường dẫn hoặc quay về thư viện.",
+      code: error.code,
+      action: "retry",
+    };
+  }
+
+  if (error.status === 429) {
+    return {
+      title: "Đã hết hạn mức sử dụng",
+      description:
+        "Workspace đã dùng hết hạn mức hiện tại. Vui lòng thử lại sau hoặc nâng cấp gói dịch vụ.",
+      code: error.code,
+      action: "retry",
+    };
+  }
+
+  if (error.status >= 500) {
+    return {
+      title: "Dịch vụ tạm thời không khả dụng",
+      description:
+        "Máy chủ đang gặp sự cố tạm thời. Dữ liệu quảng cáo chưa bị coi là không tồn tại.",
+      code: error.code,
+      action: "retry",
+    };
+  }
+
+  return {
+    title: "Không thể tải chi tiết quảng cáo",
+    description: error.message,
+    code: error.code,
+    action: "retry",
+  };
+}
 
 function MetricRow({ label, metric }: { label: string; metric: AnalyticsMetric }) {
   const unavailableReason =
@@ -190,7 +293,8 @@ export function AdDetailContent() {
   const [playingVideo, setPlayingVideo] = useState(false);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<DetailErrorState | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [dlMessage, setDlMessage] = useState<string | null>(null);
   const [enrichBusy, setEnrichBusy] = useState(false);
   const [enrichNote, setEnrichNote] = useState<string | null>(null);
@@ -203,7 +307,7 @@ export function AdDetailContent() {
     let active = true;
     async function load() {
       setLoading(true);
-      setErrorMsg(null);
+      setDetailError(null);
       try {
         const detail = await customerApi.getAdDetail(libraryId, platform);
         if (!active) return;
@@ -222,11 +326,7 @@ export function AdDetailContent() {
         }
       } catch (err) {
         if (!active) return;
-        setErrorMsg(
-          err instanceof ApiClientError
-            ? `${err.code}: ${err.message}`
-            : "Không thể tải chi tiết quảng cáo.",
-        );
+        setDetailError(describeDetailError(err));
       } finally {
         if (active) setLoading(false);
       }
@@ -235,7 +335,7 @@ export function AdDetailContent() {
     return () => {
       active = false;
     };
-  }, [libraryId, platform, historyWindow]);
+  }, [libraryId, platform, historyWindow, retryNonce]);
 
   useEffect(() => {
     if (!ad) return;
@@ -404,14 +504,55 @@ export function AdDetailContent() {
     );
   }
 
-  if (errorMsg || !ad) {
+  if (detailError || !ad) {
+    const resolvedError =
+      detailError ??
+      ({
+        title: "Không thể tải chi tiết quảng cáo",
+        description: "Dữ liệu quảng cáo chưa sẵn sàng. Vui lòng thử lại.",
+        action: "retry",
+      } satisfies DetailErrorState);
+
     return (
       <div className="space-y-4">
         <Link href="/" className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-950">
           <ArrowLeft className="h-3.5 w-3.5" /> Quay lại thư viện
         </Link>
-        <div className="rounded-xl border border-zinc-200 bg-white p-6 text-sm text-zinc-800">
-          {errorMsg ?? "Không tìm thấy quảng cáo hoặc dữ liệu đã hết quyền truy cập."}
+        <div className="rounded-xl border border-zinc-200 bg-white p-6">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div className="min-w-0 space-y-1.5">
+              <div className="text-sm font-semibold text-zinc-950">{resolvedError.title}</div>
+              <p className="text-xs text-zinc-600">{resolvedError.description}</p>
+              {resolvedError.code && (
+                <p className="font-mono text-[11px] text-zinc-500">Mã: {resolvedError.code}</p>
+              )}
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {resolvedError.action === "login" ? (
+              <Link
+                href={loginHrefForCurrentPage()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+              >
+                Đăng nhập lại
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setRetryNonce((value) => value + 1)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Thử lại
+              </button>
+            )}
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-zinc-50"
+            >
+              Quay lại thư viện
+            </Link>
+          </div>
         </div>
       </div>
     );
