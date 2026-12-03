@@ -23,6 +23,23 @@ FREE có 100 lượt/kỳ tháng, không có trần ngày. Gateway trên Render 
 Updated: 2026-12-03 (UTC+7) | Roadmap v0.3
 Repository: ToolNetWorks/ToolNet-ADS-Search
 
+### Nghiệm thu production, 03/12/2026
+
+Render chạy `3eb753a`. VPS chạy backend `76a97fa` và frontend tìm kiếm từ `9fa9324`. Chromium gửi tìm kiếm thường tại ads.toolnet.tech, dùng lại khóa của một lượt đã quyết toán để chỉ đọc cache. Gateway trả HTTP 200, `provider=auto`, `cache=hit`, không có mã lỗi, 10 quảng cáo từ dữ liệu SerpApi và ToolzerHub. API khách hàng trả HTTP 200 và 4 quảng cáo. Bốn Library ID hiển thị trên DOM trùng với API, quảng cáo 1440685301449255 đứng đầu. Không có quảng cáo nào chứa toàn bộ cụm “Váy body nữ” nguyên văn trong tiêu đề hoặc nội dung.
+
+| Phép đo | Kết quả |
+| --- | --- |
+| Gateway thực, VPS → Render, toàn bộ trang 10 quảng cáo | 2,95 giây lần đầu sau triển khai, 0,94 và 0,76 giây hai lần sau |
+| HTTPS công khai, chỉ Neon, tìm Library ID 1440685301449255 | Cùng lượt đã quyết toán, có 1 quảng cáo, 0,731 / 0,722 / 0,791 giây sau làm nóng |
+| HTTPS công khai, tìm lại “Váy body nữ” | 1,806 / 1,879 / 1,872 giây sau làm nóng, 4 quảng cáo. Chromium riêng nhận byte đầu sau 2,23 giây |
+| HTTPS công khai, lượt local mới có ghi sổ | 1,053 / 2,139 / 1,760 giây. Mục tiêu dưới 1 giây chưa đạt cho lượt mới |
+| Lượt mới qua API khách hàng dùng cache | 2,403 giây trong tiến trình đo trên VPS, dùng Neon và Render thật, chặn mọi lời gọi quảng cáo ngoài cache-only |
+| Số dư hai kết nối chính trước và sau | SerpApi 241 → 241, ToolzerHub 67 → 67. Ledger Gateway ghi nhận 0 lần gọi upstream từ 14:00 đến khi kết thúc phép đo. Tài khoản FREE nghiệm thu từ 1/100 lên 10/100 do các lượt gửi mới |
+
+Phân rã trên cùng mã production và cùng dữ liệu cache ở tiến trình đo VPS. Trong lượt nóng, phần truy vấn local Neon mất khoảng 219–225 ms. Gateway HTTPS mất 899–960 ms. Chuẩn hóa và xếp điểm phía Search mất 20–21 ms. Lọc sản phẩm và xếp hạng khi hợp nhất mất 14–15 ms. Collector đọc lại lần ghi đã hoàn tất mất 48–99 ms. Serialization API khách hàng khoảng 0,7 ms. Trên lượt mới, ghi nhận quota mất 334 ms, quyết toán mất 186 ms. Khi phát lại cache production bằng mã Gateway trên VPS, giải mã cache mất 1,2 ms, 10 lần hợp nhất mất 22 ms và mã hóa JSON mất 45 ms. Số đo ở các tiến trình khác nhau có phần lồng nhau. Lần ghi đầu tiên của Collector cho bốn mục mất khoảng 1,9 giây, thêm ba bản ghi và cập nhật một bản ghi ToolzerHub.
+
+Đường Gateway nóng và đường local phát lại đạt mục tiêu trong loạt đo trên. Các lượt gửi mới và khởi động lạnh còn vượt mục tiêu. Độ trễ provider LIVE chưa được đo lại trong đợt tối ưu này.
+
 ## P0 — Tìm kiếm LIVE “Váy body nữ” trên production, 03/12/2026
 
 - Lịch sử Search ghi nhận 5 lần thất bại, 0 quảng cáo, từ 13:27 đến 13:31 UTC. Gateway cache miss và đã dùng hết trần nội bộ 20 request/ngày. Render đã triển khai commit `8767722` với trần 35/ngày UTC. Lúc sự cố, ENV đặt tối đa 3 request/job. Lúc 13:55 UTC, Render chạy deploy `dep-dc8n5ouq1p3s738kkmig` của cùng commit, với `MAX_REQUESTS_PER_JOB=100` trong ENV và `3` trong `render.yaml`. Trần ngày vẫn là 35, paid overage tắt. Gói FREE đang hoạt động có 100 lượt/30 ngày và không có trần tìm kiếm theo ngày.
