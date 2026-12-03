@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime
@@ -19,7 +21,7 @@ from backend.app.core.exceptions import (
     ToolNetError,
 )
 from backend.app.core.logging import get_logger
-from backend.app.db.session import session_transaction
+from backend.app.db.session import session_transaction, single_statement_read
 from backend.app.models import CollectorJob
 from backend.app.providers.gateway import GatewayClient, GatewayResponseError
 from backend.app.providers.gateway.schemas import CacheState
@@ -77,6 +79,7 @@ class CollectorService:
         self.search_service = search_service
         self.policy_registry = policy_registry or SourcePolicyRegistry()
         self._session_factory: SessionFactory = session_factory or session_transaction
+        self._read_session_factory = session_factory or single_statement_read
         self.coordinator = coordinator or BatchIngestionCoordinator(policy_registry=self.policy_registry, benchmarks=benchmarks)
         self._semaphores: WeakKeyDictionary[
             asyncio.AbstractEventLoop, asyncio.Semaphore
@@ -157,7 +160,7 @@ class CollectorService:
             or f"{provider}:{request.operation}:{uuid4().hex}"
         )
 
-        async with self._semaphore():
+        async def ingest(key: str) -> CollectionResult:
             return await self._run_ingest_records(
                 raw_records=request.response.data.items,
                 provider=provider,
@@ -169,11 +172,33 @@ class CollectorService:
                 cache_state=request.response.cache,
                 response_received_at=received_at,
                 source_observed_at=request.source_observed_at,
-                job_key=job_key,
+                job_key=key,
                 batch_size=batch_size,
                 on_duplicate=request.on_duplicate,
                 gateway_requests_made=0,
             )
+
+        async with self._semaphore():
+            if request.operation != "local_first_search" or request.response.cache not in {"hit", "stale"}:
+                return await ingest(job_key)
+            items = request.response.data.items
+            if not items:
+                return await ingest(job_key)
+            # Only an attested observation can be shared by separate submissions.
+            material = [provider, request.platform, country_hint, q_fp, policy.model_dump(mode="json"),
+                        [ad.model_dump(mode="json", exclude_none=True) for ad in items]]
+            content = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+            retry_key = hashlib.sha256(f"{job_key}:{content}".encode()).hexdigest()
+            if request.on_duplicate != "return_existing" or not all(ad.observed_at for ad in items):
+                return await ingest(retry_key)
+            try:
+                result = await ingest(f"search-cache:{content}")
+            except DuplicateCollectorJobError:
+                # A pending or failed job cannot certify that these records were stored.
+                return await ingest(retry_key)
+            if result.idempotent_replay and result.status == "partial":
+                return await ingest(retry_key)
+            return result
 
     async def ingest_ads(self, request: IngestAdsRequest) -> CollectionResult:
         """Mode A: ingest ad records directly without generating Gateway requests."""
@@ -422,15 +447,17 @@ class CollectorService:
         on_duplicate: str,
     ) -> tuple[CollectorJob, CollectionResult | None]:
         try:
-            async with self._session_factory() as session:
-                job_repo = CollectorJobRepository(session)
-                job, created = await job_repo.claim_or_get(
-                    provider=provider,
-                    operation=operation,
-                    idempotency_key=idempotency_key,
-                    query_fingerprint=query_fingerprint,
-                    started_at=started_at,
-                )
+            job = None
+            created = False
+            if idempotency_key.startswith("search-cache:") and on_duplicate == "return_existing":
+                async with self._read_session_factory() as session:
+                    job = await CollectorJobRepository(session).get_by_idempotency_key(idempotency_key)
+            if job is None:
+                async with self._session_factory() as session:
+                    job, created = await CollectorJobRepository(session).claim_or_get(
+                        provider=provider, operation=operation, idempotency_key=idempotency_key,
+                        query_fingerprint=query_fingerprint, started_at=started_at,
+                    )
         except SQLAlchemyError:
             raise DatabaseError() from None
 

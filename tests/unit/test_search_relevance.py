@@ -7,6 +7,7 @@ from backend.app.services.search.relevance import (
     matches_exact_phrase,
     matches_product,
     normalize_text,
+    product_match_tier,
     rank_ads,
     score_ad,
 )
@@ -101,3 +102,15 @@ def test_featured_product_can_have_a_qualifier_later_in_the_copy(query):
 def test_late_outfit_suggestion_does_not_make_a_bag_a_dress():
     copy = "Túi xách nữ. " + "Mẫu túi mới về cửa hàng. " * 12
     assert not matches_product(ad(body=copy + "Có thể phối với váy body."), "Váy body nữ")
+
+@pytest.mark.parametrize("title,body,tier", [
+    ("Thời trang nữ", "Váy body dự tiệc", 2),
+    ("Thời trang nữ", "Bộ sưu tập mới.\n\nT-Mie https://example.com/dam\nĐầm ôm khoe body", 1),
+    ("Túi nữ", "Chiếc túi phối với váy body khi xuống phố", 0),
+    ("Thời trang nữ", "Áo thun ôm body", 0),
+    ("Thời trang nữ", "Đầm suông thoải mái", 0),
+])
+def test_fitted_dress_requires_a_product_offer(title, body, tier):
+    item = ad(title, body)
+    assert product_match_tier(item, "Váy body nữ") == tier
+    assert not matches_exact_phrase(item, "Váy body nữ")

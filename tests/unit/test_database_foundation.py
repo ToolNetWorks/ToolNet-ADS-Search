@@ -133,7 +133,7 @@ def test_database_pool_settings_are_bounded():
 
 
 @pytest.mark.asyncio
-async def test_neon_asyncpg_engine_disables_prepared_statement_caches_and_requires_tls():
+async def test_neon_pool_uses_driver_protocol_prepares_and_requires_tls():
     engine = _create_search_engine(_settings())
     try:
         url = engine.url
@@ -142,8 +142,8 @@ async def test_neon_asyncpg_engine_disables_prepared_statement_caches_and_requir
         assert "channel_binding" not in url.query
         assert "sslmode" not in url.query
         assert "ssl" not in url.query
-        assert url.query["prepared_statement_cache_size"] == "0"
-        assert connect_args["prepared_statement_cache_size"] == 0
+        assert "prepared_statement_cache_size" not in url.query
+        assert "prepared_statement_cache_size" not in connect_args
         assert engine.dialect.driver == "asyncpg"
         assert engine.sync_engine.dialect.dbapi.asyncpg is not None
         assert engine.pool.size() == 3

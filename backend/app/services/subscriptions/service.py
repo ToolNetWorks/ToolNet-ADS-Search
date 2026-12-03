@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import Settings, get_settings
-from backend.app.db.session import session_transaction
+from backend.app.db.session import session_transaction, single_statement_read
 from backend.app.models.subscription import SubscriptionPlanRow, TenantSubscriptionRow
 from backend.app.models.user import Tenant, User
 from backend.app.repositories.subscriptions import (
@@ -219,10 +219,14 @@ class SubscriptionService:
         *,
         settings: Settings | None = None,
         session_factory: SessionFactory | None = None,
+        request_scoped: bool = False,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self._session_factory: SessionFactory = session_factory or session_transaction
+        self._request_scoped = request_scoped
+        self._read_session_factory = single_statement_read if request_scoped and session_factory in (None, session_transaction) else self._session_factory
+        self._search_subscription: TenantSubscriptionSummary | None = None
         self._clock = clock or _utc_now
 
     async def list_plans(
@@ -329,31 +333,34 @@ class SubscriptionService:
         self, tenant_id: UUID
     ) -> TenantSubscriptionSummary | None:
         now = self._clock().astimezone(UTC)
-        async with self._session_factory() as session:
-            repo = SubscriptionRepository(session)
-            pair = await repo.get_latest_effective_subscription(tenant_id)
-            if pair is None:
-                return None
-            sub, plan = pair
-            status = cast(SubscriptionStatus, sub.status)
-            if status == "active" and sub.expires_at is not None and sub.expires_at <= now:
-                await repo.expire_or_cancel_previous(
-                    tenant_id=tenant_id, new_status="expired", now=now
-                )
-                status = "expired"
-            return TenantSubscriptionSummary(
-                subscription_id=sub.id,
-                tenant_id=tenant_id,
-                status=status,
-                starts_at=sub.starts_at,
-                expires_at=sub.expires_at,
-                plan=_plan_row_to_summary(plan),
-            )
+        async with self._read_session_factory() as session:
+            pair = await SubscriptionRepository(session).get_latest_effective_subscription(tenant_id)
+        if pair is None:
+            return None
+        sub, plan = pair
+        status = cast(SubscriptionStatus, sub.status)
+        if status == "active" and sub.expires_at is not None and sub.expires_at <= now:
+            async with self._session_factory() as session:
+                repo = SubscriptionRepository(session)
+                current = await repo.get_latest_effective_subscription(tenant_id)
+                if current is None:
+                    return None
+                sub, plan = current
+                status = cast(SubscriptionStatus, sub.status)
+                if status == "active" and sub.expires_at is not None and sub.expires_at <= now:
+                    await repo.expire_or_cancel_previous(tenant_id=tenant_id, new_status="expired", now=now)
+                    status = "expired"
+        return TenantSubscriptionSummary(
+            subscription_id=sub.id, tenant_id=tenant_id, status=status, starts_at=sub.starts_at,
+            expires_at=sub.expires_at, plan=_plan_row_to_summary(plan),
+        )
 
     async def resolve_entitlements(
         self, tenant_id: UUID
     ) -> ResolvedEntitlementSnapshot:
         sub = await self.get_tenant_subscription(tenant_id)
+        if self._request_scoped:
+            self._search_subscription = sub
         if sub is None:
             return _fail_closed_entitlements()
         return _plan_to_entitlements(sub.plan, status=sub.status)
@@ -457,26 +464,39 @@ class SubscriptionService:
         )
 
     async def _meter_search(self, actor: AuthenticatedActor, key: str, reserve: bool) -> QuotaConsumptionResult:
-        sub = await self.get_tenant_subscription(actor.tenant_id)
+        sub, self._search_subscription = self._search_subscription, None
+        if sub is None or sub.tenant_id != actor.tenant_id or (
+            sub.expires_at is not None and sub.expires_at <= self._clock().astimezone(UTC)
+        ):
+            sub = await self.get_tenant_subscription(actor.tenant_id)
         if sub is None or sub.status != "active":
             raise SubscriptionExpiredError()
         now = self._clock().astimezone(UTC)
         start, end = _search_period(sub, now)
         cycle = sub.plan.cycle_search_limit is not None
         limit = sub.plan.cycle_search_limit if cycle else sub.plan.daily_search_limit
-        async with self._session_factory() as session:
-            repo = UsageMeteringRepository(session)
-            status, token, used = await repo.reserve_search(
-                actor.tenant_id, actor.user_id, key, start, end, now, limit,
-            )
-            if status == "pending":
-                raise DuplicateIdempotencyKeyError()
-            if status == "exhausted":
-                error = SearchQuotaExceededError()
-                error.message = f"Còn 0 lượt tìm kiếm. Hạn mức được cấp lại lúc {end:%H:%M ngày %d/%m/%Y} UTC."
-                raise error
-            if token is not None and not reserve:
-                await repo.finish_search(token, success=True)
+        used = None
+        if self._request_scoped and reserve:
+            async with self._read_session_factory() as session:
+                used = await UsageMeteringRepository(session).charged_search_usage(
+                    actor.tenant_id, actor.user_id, key, start, end,
+                )
+        token = None
+        status = "replay"
+        if used is None:
+            async with self._session_factory() as session:
+                repo = UsageMeteringRepository(session)
+                status, token, used = await repo.reserve_search(
+                    actor.tenant_id, actor.user_id, key, start, end, now, limit,
+                )
+                if status == "pending":
+                    raise DuplicateIdempotencyKeyError()
+                if status == "exhausted":
+                    error = SearchQuotaExceededError()
+                    error.message = f"Còn 0 lượt tìm kiếm. Hạn mức được cấp lại lúc {end:%H:%M ngày %d/%m/%Y} UTC."
+                    raise error
+                if token is not None and not reserve:
+                    await repo.finish_search(token, success=True)
         return QuotaConsumptionResult(operation_kind="search", usage_day_utc=now.date(),
             used_today=used, remaining_today=max(0, limit - used) if limit is not None else None,
             daily_limit=sub.plan.daily_search_limit, duplicate_replayed=status == "replay",

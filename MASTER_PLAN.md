@@ -1,5 +1,25 @@
 # ToolNet ADS Search — MASTER PLAN
 
+## Chất lượng tìm kiếm tiếng Việt và ngân sách Gateway, 03/12/2026
+
+Đã kiểm tra cache của truy vấn **Váy body nữ** tại VN. Gateway trả 10 Library ID riêng biệt. Quy tắc trước đây yêu cầu các từ khóa tập trung ở phần mở đầu nên chỉ giữ một quảng cáo. Trang kết quả ưu tiên sản phẩm chính, tiếp theo là biến thể được chào bán rõ ràng trong danh mục. Khớp chính xác vẫn yêu cầu cụm từ nguyên văn theo ranh giới từ.
+
+| Library ID | Sản phẩm được quảng cáo | Quyết định |
+| --- | --- | --- |
+| 1440685301449255 | Giúp bạn có gu hơn giới thiệu và dẫn link mua váy body | Khớp trực tiếp, xếp đầu |
+| 1517970646341019 | Bí kíp phối đồ, danh mục đồ bầu có link T-Mie và mô tả đầm ôm | Liên quan, khôi phục |
+| 1468538674606262 | Tủ đồ thanh lịch, mục đầm ôm của T-Mie trong danh sách cửa hàng đồ bầu | Liên quan, khôi phục |
+| 1689419542306615 | Bí kíp phối đồ, tuyển chọn thương hiệu đồ bầu có mục bán đầm ôm | Liên quan, khôi phục |
+| 556042335613522 | Kho Sách Việt thanh lý sách | Loại |
+| 906437175232665 | Lynn Times Thanh Thủy quảng bá khoáng nóng, chữ body xuất hiện trong ngữ cảnh chăm sóc cơ thể | Loại |
+| 1298556925669055 | Thailand Mart thanh lý hàng tạp hóa | Loại |
+| 3480942975391497 | Thiên Di Spa Dưỡng Sinh bán dịch vụ massage body | Loại |
+| 1251529713001774 | BAMA bán túi FUNKY BAG, váy được nhắc trong gợi ý phối đồ | Loại |
+| 1027265483560130 | Essen Việt Nam bán áo thun nữ ôm body | Loại |
+
+FREE có 100 lượt/kỳ tháng, không có trần ngày. Gateway trên Render chạy chế độ `provider_quota`. Tại thời điểm kiểm tra, ngân sách khả dụng cho hai nguồn chính là 241 lượt SerpApi và 67 lượt ToolzerHub. Một lần tìm kiếm có thể dùng nhiều nguồn. SerpApi gia hạn ngày 02/01/2027. ToolzerHub chỉ cung cấp thời điểm bắt đầu kỳ, ngày 01/12. Ngân sách mua thêm bằng 0. Nghiệm thu dùng dữ liệu có sẵn qua Gateway.
+
+
 Updated: 2026-12-03 (UTC+7) | Roadmap v0.3
 Repository: ToolNetWorks/ToolNet-ADS-Search
 

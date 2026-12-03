@@ -332,10 +332,11 @@ async def test_storage_restriction_does_not_block_gateway_display(upstream_title
     result = await orchestrator.search(LocalFirstSearchRequest(query=query, execution_mode="auto", upstream_access=make_granted_upstream_access()))
     assert result.upstream_status == expected_status
     assert result.returned_count == (2 if upstream_title == "Dép nam" else 1)
-    assert result.items[0].library_id == "100001"
     if upstream_title == "Dép nam":
-        assert result.items[1].library_id == "100002"
-        assert result.items[1].media == []
+        assert [item.library_id for item in result.items] == ["100002", "100001"]
+        assert result.items[0].media == []
+    else:
+        assert result.items[0].library_id == "100001"
     assert result.gateway_cache_state == "hit"
     if upstream_title == "Dép nam":
         collector.ingest_search_response.assert_awaited_once()

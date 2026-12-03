@@ -97,7 +97,7 @@ export function SearchWorkspace() {
   // Results & Discovery session state
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>("discovery");
   const [tab, setTab] = useState<DiscoveryTab>("all");
-  const [sortBy, setSortBy] = useState<LocalSortField>("last_seen_at");
+  const [sortBy, setSortBy] = useState<LocalSortField>("relevance");
   const [sortDirection, setSortDirection] = useState<LocalSortDirection>("desc");
   const [items, setItems] = useState<LocalSearchAd[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -989,7 +989,7 @@ export function SearchWorkspace() {
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
                   <select
-                    value={sortBy}
+                    value={sortBy === "relevance" && !keyword.trim() ? "last_seen_at" : sortBy}
                     onChange={(e) => {
                       const chosen = e.target.value as LocalSortField;
                       setSortBy(chosen);

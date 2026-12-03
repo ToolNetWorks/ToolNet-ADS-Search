@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from sqlalchemy import event, exc
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -23,31 +24,45 @@ def _create_search_engine(settings: Settings) -> AsyncEngine:
         raise RuntimeError("The ADS Search database is not configured.")
 
     # AsyncPG does not implement libpq's channel_binding URL argument. Enforce
-    # SSL independently and disable driver prepared-statement caches for Neon.
+    # TLS is supplied to asyncpg directly. Neon poolers support protocol-level prepares.
     url = (
         make_url(database_url.get_secret_value())
         .set(drivername="postgresql+asyncpg")
         .difference_update_query(
             ["channel_binding", "sslmode", "ssl", "prepared_statement_cache_size"]
         )
-        .update_query_dict({"prepared_statement_cache_size": "0"})
     )
 
-    return create_async_engine(
+    host = url.host or ""
+    connect_args = {"ssl": True, "command_timeout": settings.search_db_query_timeout}
+    neon_pool = host.endswith(".neon.tech") and host.split(".")[0].endswith("-pooler")
+    if not neon_pool:
+        url = url.update_query_dict({"prepared_statement_cache_size": "0"})
+        connect_args["statement_cache_size"] = 0
+
+    engine = create_async_engine(
         url,
         echo=False,
         hide_parameters=True,
-        pool_pre_ping=True,
+        pool_pre_ping=not neon_pool,
         pool_size=settings.search_db_pool_size,
         max_overflow=settings.search_db_max_overflow,
         pool_timeout=settings.search_db_pool_timeout,
         pool_recycle=settings.search_db_pool_recycle,
-        connect_args={
-            "ssl": True,
-            "command_timeout": settings.search_db_query_timeout,
-            "statement_cache_size": 0,
-        },
+        connect_args=connect_args,
     )
+
+    if neon_pool:
+        # Ping the idle driver directly. A health probe needs no BEGIN/ROLLBACK.
+        @event.listens_for(engine.sync_engine, "checkout")
+        def ping_driver(connection, record, proxy):
+            try:
+                connection.run_async(lambda driver: driver.fetchval("SELECT 1"))
+            except Exception as error:
+                if connection.driver_connection.is_closed() or isinstance(error, (OSError, TimeoutError)) or engine.dialect.is_disconnect(error, connection, None):
+                    raise exc.DisconnectionError() from error
+                raise
+    return engine
 
 
 def get_search_engine() -> AsyncEngine:
@@ -68,6 +83,14 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
             get_search_engine(), expire_on_commit=False, autoflush=False
         )
     return _session_factory
+
+
+@asynccontextmanager
+async def single_statement_read() -> AsyncIterator[AsyncSession]:
+    """Execute an independent SELECT without a separate transaction round trip."""
+    engine = get_search_engine().execution_options(isolation_level="AUTOCOMMIT")
+    async with AsyncSession(engine) as session:
+        yield session
 
 
 @asynccontextmanager

@@ -5,6 +5,15 @@ Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality 
 
 TASK 11.1 (`d4ca08fcb15b`), TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), TASK 16 (`661b47270aac`), TASK 18 (`c72a1fb32644`), and Media Fix (`e14a8f2c9b10`) retain their accepted migration chain, cleanly extended by lossless migration `f2a9c4e1b803`. The database now contains real production data and subscriptions.
 
+## Xử lý một truy vấn tìm kiếm
+
+ADS Search xác thực phiên, kiểm tra quyền theo gói và đo lượt tìm theo khóa idempotency. Lượt mới vẫn được đặt chỗ và quyết toán trong PostgreSQL. Với lượt đã quyết toán, một phép đọc theo tenant, người dùng và khóa xác nhận kết quả trước đó. Các tra cứu đơn câu lệnh có thể dùng autocommit. Giao dịch cập nhật và giới hạn khóa vẫn áp dụng cho lượt mới. Neon pooler tái sử dụng prepared statement của asyncpg và kiểm tra kết nối bằng một phép đọc.
+
+Search kiểm tra dữ liệu có quyền hiển thị trong Neon, sau đó hỏi Gateway Cache khi cần. Cache miss mới đi tiếp sang đường LIVE có kiểm tra ngân sách. Kết nối HTTPS tới Gateway được tái sử dụng trong vòng đời ứng dụng. Search hiển thị dữ liệu tổng hợp được phép và chỉ giao cho Collector các trường được cấp quyền lưu theo từng nguồn. Với trang cache có thời điểm quan sát, Collector nhận diện nội dung, nguồn, truy vấn, thị trường và chính sách lưu để dùng lại lần ghi đã hoàn tất. Yêu cầu Details thuộc màn hình chi tiết.
+
+Tìm từ khóa ưu tiên độ phù hợp theo mặc định. Với nhóm váy body, Search nhận các tên váy body, đầm body, váy ôm và đầm ôm khi có bằng chứng sản phẩm được chào bán. Cụm xuất hiện trong gợi ý phối phụ kiện không đủ điều kiện. Chế độ khớp chính xác giữ nguyên yêu cầu cụm từ. Truy vấn SQL giữ ranh giới cursor và điều kiện quyền nguồn. Các trường creative và tên miền đã xác minh được lấy cùng trang kết quả.
+
+
 ## Unified ADS API v2 and customer detail enrichment
 
 The integration targets ToolNet ADS API commit `5f16348`. Its cache revisions are `unified-ad-v2` and `unified-response-v2`. The published search envelope also uses schema version `1.0`. The Search models accept all 71 required and 94 collected field names, including nullable values, metric ranges, regional breakdowns and per-field provenance.

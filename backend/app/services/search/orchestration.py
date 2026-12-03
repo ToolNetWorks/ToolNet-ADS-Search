@@ -25,7 +25,7 @@ from backend.app.services.search.local_schemas import (
     LocalSearchQuery,
     SearchExecutionMode,
 )
-from backend.app.services.search.relevance import matches_product
+from backend.app.services.search.relevance import matches_product, product_match_tier
 from backend.app.services.search.schemas import PageAdsQuery, SearchAd, SearchResponse
 from backend.app.services.search.service import SearchService
 from backend.app.services.search.strategy import LocalFirstStrategy
@@ -182,6 +182,7 @@ class LocalFirstSearchOrchestrator:
         total_inserted = 0
         total_updated = 0
         temporary_ads: list[LocalSearchAd] = []
+        local_data_changed = False
         has_persistable_response = False
         restricted_response_count = 0
         existing_ids = {
@@ -219,6 +220,13 @@ class LocalFirstSearchOrchestrator:
                     )
                 )
                 has_persistable_response = True
+                if ingest_result.idempotent_replay is not True or any(
+                    ad.library_id not in existing_ids and (
+                        not request.query.keyword or matches_product(ad, request.query.keyword)
+                    ) for ad in resp.data.items
+                ):
+                    # A concurrent Collector may have finished after our initial local read.
+                    local_data_changed = True
             except SourceStorageDeniedError as exc:
                 if exc.reason == "country_out_of_scope":
                     restricted_response_count += 1
@@ -249,7 +257,7 @@ class LocalFirstSearchOrchestrator:
 
         refreshed = (
             await self.local_service.search(request.query, execution_mode=mode)
-            if has_persistable_response
+            if local_data_changed
             else local_result
         )
         if temporary_ads:
@@ -260,6 +268,12 @@ class LocalFirstSearchOrchestrator:
                 if item.library_id not in existing
             ]
         result_items = [*refreshed.items, *temporary_ads]
+        keyword = request.query.keyword
+        if keyword and request.query.resolved_sort_by == "relevance" and temporary_ads:
+            result_items.sort(key=lambda ad: (
+                product_match_tier(ad, keyword),
+                ad.relevance.total if ad.relevance is not None else 0,
+            ), reverse=request.query.sort_direction == "desc")
         data_source = _resolve_data_source(
             local_before_count=local_result.returned_count,
             refreshed_count=len(result_items),

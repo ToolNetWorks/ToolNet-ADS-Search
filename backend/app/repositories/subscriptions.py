@@ -116,9 +116,6 @@ class SubscriptionRepository:
     async def get_latest_effective_subscription(
         self, tenant_id: UUID
     ) -> tuple[TenantSubscriptionRow, SubscriptionPlanRow] | None:
-        active = await self.get_active_subscription(tenant_id)
-        if active is not None:
-            return active
         stmt = (
             select(TenantSubscriptionRow, SubscriptionPlanRow)
             .join(
@@ -129,7 +126,8 @@ class SubscriptionRepository:
                 TenantSubscriptionRow.tenant_id == tenant_id,
                 TenantSubscriptionRow.status != "canceled",
             )
-            .order_by(TenantSubscriptionRow.starts_at.desc(), TenantSubscriptionRow.id.desc())
+            .order_by((TenantSubscriptionRow.status == "active").desc(),
+                TenantSubscriptionRow.starts_at.desc(), TenantSubscriptionRow.id.desc())
             .limit(1)
         )
         row = (await self.session.execute(stmt)).first()
@@ -227,6 +225,20 @@ class UsageMeteringRepository:
             rows.recorded_at >= start, rows.recorded_at < end,
         )) or 0)
 
+    async def charged_search_usage(
+        self, tenant_id: UUID, user_id: UUID, key: str, start: datetime, end: datetime,
+    ) -> int | None:
+        """Return cycle usage only for a settled reservation owned by this actor."""
+        rows = UsageLedgerEntryRow
+        owner = (rows.tenant_id == tenant_id, rows.user_id == user_id, rows.operation_kind == "search")
+        normalized = _normalize_idempotency_key(key)
+        # Settled reservations are immutable. Pending and new keys still serialize admission.
+        charged = select(rows.id).where(*owner, rows.idempotency_key == normalized, rows.outcome == "charged")
+        usage = select(func.coalesce(func.sum(rows.units_consumed), 0)).where(
+            *owner, rows.recorded_at >= start, rows.recorded_at < end,
+        ).scalar_subquery()
+        return await self.session.scalar(select(usage).where(charged.exists()))
+
     async def reserve_search(
         self, tenant_id: UUID, user_id: UUID, key: str, start: datetime, end: datetime,
         now: datetime, limit: int | None,
@@ -234,12 +246,12 @@ class UsageMeteringRepository:
         """Serialize admission, then release the transaction before any Gateway I/O."""
         rows = UsageLedgerEntryRow
         owner = (rows.tenant_id == tenant_id, rows.user_id == user_id, rows.operation_kind == "search")
+        normalized = _normalize_idempotency_key(key)
         lock = int.from_bytes(hashlib.sha256(f"search:{tenant_id}:{user_id}".encode()).digest()[:8], signed=True)
         await self.session.execute(select(func.pg_advisory_xact_lock(lock)))
         # A dead request never consumes a credit. Reclaim its slot before admitting another.
         await self.session.execute(delete(rows).where(*owner, rows.outcome == "pending",
             rows.recorded_at < now - timedelta(minutes=15)))
-        normalized = _normalize_idempotency_key(key)
         existing = await self.session.scalar(select(rows).where(
             rows.tenant_id == tenant_id, rows.operation_kind == "search", rows.idempotency_key == normalized,
         ))

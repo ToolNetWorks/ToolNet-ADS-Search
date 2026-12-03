@@ -185,7 +185,7 @@ class SearchService:
 
         ads, library_ids = unique_ads(page.items, seen)
         # An upstream extra field cannot assert ToolNet calculation/evidence provenance.
-        ads = [NormalizedAd.model_validate({**ad.model_dump(), "analytics": AdAnalytics()}) for ad in ads]
+        ads = [ad.model_copy(update={"analytics": AdAnalytics()}) for ad in ads]
         duplicate_count = page.duplicate_count + len(page.items) - len(ads)
         if isinstance(query, PageAdsQuery) and any(
             ad.page_id not in (None, query.page_id) for ad in ads
@@ -202,7 +202,7 @@ class SearchService:
             self._remember_page(query.provider, ad)
         result = SearchResults.model_validate(
             {
-                **page.model_dump(),
+                **page.model_dump(exclude={"items"}),
                 "items": items,
                 "count": len(items),
                 "duplicate_count": duplicate_count,

@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+from contextlib import nullcontext
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -39,9 +40,11 @@ class GatewayClient:
         self,
         settings: Settings | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        *, client: httpx.AsyncClient | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self._transport = transport
+        self._client = client
 
     def _base_url(self) -> str:
         if not self.settings.ads_api_base_url.strip():
@@ -137,20 +140,15 @@ class GatewayClient:
         url = f"{self._base_url()}{path}"
 
         try:
-            async with httpx.AsyncClient(
-                headers={
-                    "Accept": "application/json",
-                    "X-Internal-API-Key": api_key,
-                },
-                timeout=httpx.Timeout(self.settings.ads_api_timeout),
-                follow_redirects=False,
-                trust_env=False,
-                transport=self._transport,
-            ) as client:
+            context = nullcontext(self._client) if self._client is not None else httpx.AsyncClient(
+                trust_env=False, follow_redirects=False, transport=self._transport,
+            )
+            async with context as client:
                 response = await client.request(
-                    method,
-                    url,
-                    json=payload,
+                    method, url, json=payload,
+                    headers={"Accept": "application/json", "X-Internal-API-Key": api_key},
+                    timeout=httpx.Timeout(self.settings.ads_api_timeout),
+                    follow_redirects=False,
                 )
         except httpx.TimeoutException:
             raise GatewayTimeoutError() from None
@@ -160,7 +158,7 @@ class GatewayClient:
         self._check_response_status(response)
 
         try:
-            result = GatewayResponse.model_validate(response.json())
+            result = GatewayResponse.model_validate_json(response.content)
         except (ValueError, PydanticValidationError):
             raise GatewayResponseError() from None
 

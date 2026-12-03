@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -60,11 +61,13 @@ class CustomerSearchService:
         subscriptions: SubscriptionService,
         rate_limiter: PostgresRateLimiter,
         tracking: TrackingRefreshService | None = None,
+        defer_telemetry: Callable | None = None,
     ) -> None:
         self.orchestrator = orchestrator
         self.subscriptions = subscriptions
         self.rate_limiter = rate_limiter
         self.tracking = tracking
+        self._defer_telemetry = defer_telemetry
 
     async def _refresh_tracking_best_effort(self) -> None:
         if self.tracking is None:
@@ -80,6 +83,12 @@ class CustomerSearchService:
         local_served: int = 0,
         gateway_served: int = 0,
     ) -> None:
+        if self._defer_telemetry is not None:
+            self._defer_telemetry(self._write_search_telemetry, local_served, gateway_served)
+            return
+        await self._write_search_telemetry(local_served, gateway_served)
+
+    async def _write_search_telemetry(self, local_served: int, gateway_served: int) -> None:
         session_factory = getattr(self.orchestrator.local_service, "_session_factory", None)
         if session_factory is None:
             return

@@ -3,7 +3,7 @@ import unicodedata
 
 from backend.app.schemas.ads import NormalizedAd
 from backend.app.services.search.schemas import RelevanceScore, SearchAd, SearchMode
-from backend.app.utils.text_normalization import normalize_search_text
+from backend.app.utils.text_normalization import dress_query_phrases, normalize_search_text
 
 
 def normalize_text(value: str | None) -> str:
@@ -65,7 +65,7 @@ def score_ad(
     )
 
 
-def matches_product(ad: NormalizedAd, query: str) -> bool:
+def _matches_featured_terms(ad: NormalizedAd, query: str) -> bool:
     """Match the featured product while allowing a qualifier later in the copy."""
     words = _matching_text(query, query).split()
     if not words:
@@ -88,6 +88,51 @@ def matches_product(ad: NormalizedAd, query: str) -> bool:
     if not any(_contains_phrase(field, featured_phrase) for field in opening):
         return False
     return missing.issubset(_matching_text(body, query).split())
+
+
+def product_match_tier(ad: NormalizedAd, query: str) -> int:
+    """Direct offer (2), related catalog offer (1), or unrelated (0)."""
+    phrases = dress_query_phrases(query)
+    if not phrases:
+        return 2 if _matches_featured_terms(ad, query) else 0
+
+    body = ad.body or ""
+    qualifiers = set(_matching_text(query, query).split()) - set(phrases[0].split())
+    fields = (ad.title or "", ad.description or "", body)
+    full = _matching_text(" ".join(fields), query)
+    if not qualifiers.issubset(full.split()):
+        return 0
+
+    def offers(text: str, phrase: str) -> bool:
+        for line in text.splitlines():
+            copy = _matching_text(re.sub(r"https?://\S+", "", line), query)
+            if not _contains_phrase(copy, phrase):
+                continue
+            before = copy.split(phrase, 1)[0]
+            context = normalize_search_text(before)
+            if any(phrase in f" {context} " for phrase in (
+                " phoi voi ", " phoi cung ", " outfit nao ", " mac trong ", " mac kem ",
+            )):
+                continue
+            return True
+        return False
+
+    opening = "\n".join((fields[0], fields[1], body[:200]))
+    if offers(opening, phrases[0]):
+        return 2
+    if any(offers(opening, phrase) for phrase in phrases[1:]):
+        return 1
+    # A shop link and its product description share a paragraph in a catalog.
+    for paragraph in re.split(r"\n\s*\n", body):
+        if not re.search(r"https?://\S+[^\S\n]*\n", paragraph):
+            continue
+        if any(offers(paragraph, phrase) for phrase in phrases):
+            return 1
+    return 0
+
+
+def matches_product(ad: NormalizedAd, query: str) -> bool:
+    return product_match_tier(ad, query) > 0
 
 
 def rank_ads(ads: list[NormalizedAd], query: str, mode: SearchMode) -> list[SearchAd]:

@@ -1,5 +1,8 @@
 """FastAPI composition root; application construction performs no I/O."""
 
+from contextlib import asynccontextmanager
+
+import httpx
 from fastapi import FastAPI
 
 from backend.app.api.error_handlers import register_error_handlers
@@ -7,6 +10,13 @@ from backend.app.api.v1 import api_v1_router
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging
 from backend.app.middleware import register_security_middleware
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+        app.state.gateway_http = client
+        yield
 
 
 def create_app() -> FastAPI:
@@ -18,6 +28,7 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version=settings.app_version,
         debug=settings.debug,
+        lifespan=lifespan,
     )
     register_security_middleware(application, settings)
     register_error_handlers(application)

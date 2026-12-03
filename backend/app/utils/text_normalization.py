@@ -26,3 +26,15 @@ def normalize_optional_search_text(value: str | None) -> str | None:
     if value is None:
         return None
     return normalize_search_text(value)
+
+
+def dress_query_phrases(query: str) -> tuple[str, ...]:
+    """Vietnamese product names for a fitted dress, with the queried name first."""
+    phrases = ("váy body", "đầm body", "váy ôm", "đầm ôm")
+    words = " ".join(_WORD_TOKEN_RE.findall(unicodedata.normalize("NFC", query.casefold())))
+    if words == normalize_search_text(words):
+        phrases = tuple(normalize_search_text(p) for p in phrases)
+    for phrase in phrases:
+        if f" {phrase} " in f" {words} ":
+            return (phrase, *(p for p in phrases if p != phrase))
+    return ()

@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import BackgroundTasks, Depends, Request
 
 from backend.app.api.v1.auth_cookies import auth_cookie_names, auth_surface
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import AuthenticationError
-from backend.app.db.session import session_transaction
+from backend.app.db.session import session_transaction, single_statement_read
 from backend.app.providers.gateway import GatewayClient
 from backend.app.repositories.campaign import PostgresCampaignDraftStore
 from backend.app.repositories.history_favorites import (
@@ -109,13 +109,13 @@ async def get_active_benchmark_registry(
         return fallback
     if settings.search_database_url is None:
         return fallback
-    return await load_active_benchmark_registry(session_factory=session_transaction)
+    return await load_active_benchmark_registry(session_factory=single_statement_read)
 
 
 def get_subscription_service(
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> SubscriptionService:
-    return SubscriptionService(settings=settings, session_factory=session_transaction)
+    return SubscriptionService(settings=settings, session_factory=session_transaction, request_scoped=True)
 
 
 def get_payment_service(
@@ -212,6 +212,8 @@ def get_growth_history_service(
 
 
 def get_customer_search_service(
+    request: Request,
+    background_tasks: BackgroundTasks,
     settings: Annotated[Settings, Depends(get_app_settings)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
     benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
@@ -219,7 +221,7 @@ def get_customer_search_service(
     subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
     tracking: Annotated[TrackingRefreshService, Depends(get_tracking_refresh_service)],
 ) -> CustomerSearchService:
-    search = SearchService(GatewayClient(settings))
+    search = SearchService(GatewayClient(settings, client=getattr(request.app.state, "gateway_http", None)))
     return CustomerSearchService(
         LocalFirstSearchOrchestrator(
             settings=settings,
@@ -230,6 +232,7 @@ def get_customer_search_service(
         subscriptions,
         PostgresRateLimiter(session_factory=session_transaction),
         tracking=tracking,
+        defer_telemetry=background_tasks.add_task,
     )
 
 

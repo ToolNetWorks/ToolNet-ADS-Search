@@ -33,7 +33,7 @@ from sqlalchemy import (
     tuple_,
     union,
 )
-from sqlalchemy.dialects.postgresql import JSONB, distinct_on
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -68,7 +68,7 @@ from backend.app.utils.domain_normalization import (
     normalize_domain_search_fragment,
     parse_domain_or_url_input,
 )
-from backend.app.utils.text_normalization import normalize_search_text
+from backend.app.utils.text_normalization import dress_query_phrases, normalize_search_text
 
 LocalSortField = Literal[
     "relevance",
@@ -330,8 +330,6 @@ class AdSearchRepository:
         criteria: LocalAdSearchCriteria,
     ) -> tuple[LocalAdSearchRow, ...]:
         ad_ids = [row.id for row in page_rows]
-        creatives_by_ad = await self._load_creatives(ad_ids)
-        domains_by_ad = await self._load_verified_domains(ad_ids)
         sources_by_ad = await self._load_sources(ad_ids)
         observations_by_ad = await self._load_latest_observations(ad_ids, criteria)
         dup_by_ad = await self._resolve_page_duplicate_summaries(
@@ -341,8 +339,8 @@ class AdSearchRepository:
         return tuple(
             self._to_search_row(
                 row,
-                creatives=creatives_by_ad.get(row.id, ()),
-                verified_domains=domains_by_ad.get(row.id, ()),
+                creatives=tuple(LocalAdCreativeRow(**item) for item in (row.creatives or ())),
+                verified_domains=tuple(row.verified_domains or ()),
                 sources=sources_by_ad.get(row.id, ()),
                 latest_observation=observations_by_ad.get(row.id),
                 duplicate_summary=dup_by_ad.get(row.id),
@@ -481,7 +479,24 @@ class AdSearchRepository:
             _duplicate_metric_expressions(criteria=criteria, self_cgm=self_cgm)
         )
 
+        # Keep one row per advertisement. The page projection also supplies the
+        # ordered creative records and verified domains without a second network trip.
+        creative_record = func.jsonb_build_object(
+            "source_provider", Creative.source_provider, "media_type", Creative.media_type,
+            "media_url", Creative.media_url, "media_url_kind", Creative.media_url_kind,
+            "thumbnail_url", Creative.thumbnail_url,
+        )
+        creatives = select(func.jsonb_agg(aggregate_order_by(creative_record, Creative.id))).where(
+            Creative.advertisement_id == Advertisement.id,
+        ).correlate(Advertisement).scalar_subquery()
+        verified_domains = select(func.array_agg(aggregate_order_by(Domain.hostname, Domain.hostname))).select_from(
+            advertisement_domains.join(Domain, Domain.id == advertisement_domains.c.domain_id)
+        ).where(advertisement_domains.c.advertisement_id == Advertisement.id,
+                Domain.verification_status == "verified").correlate(Advertisement).scalar_subquery()
+
         columns: list[Any] = [
+            cast(creatives, JSONB).label("creatives"),
+            verified_domains.label("verified_domains"),
             Advertisement.id,
             Advertisement.platform,
             Advertisement.library_id,
@@ -690,58 +705,6 @@ class AdSearchRepository:
             evaluated_at=criteria.evaluated_at,
             provider_allowed_countries=criteria.provider_allowed_countries,
         )
-
-    async def _load_creatives(
-        self, ad_ids: Sequence[UUID]
-    ) -> dict[UUID, tuple[LocalAdCreativeRow, ...]]:
-        statement = (
-            select(
-                Creative.advertisement_id,
-                Creative.source_provider,
-                Creative.media_type,
-                Creative.media_url,
-                Creative.media_url_kind,
-                Creative.thumbnail_url,
-            )
-            .where(Creative.advertisement_id.in_(ad_ids))
-            .order_by(Creative.advertisement_id, Creative.id)
-        )
-        grouped: dict[UUID, list[LocalAdCreativeRow]] = defaultdict(list)
-        for row in (await self.session.execute(statement)).all():
-            grouped[row.advertisement_id].append(
-                LocalAdCreativeRow(
-                    source_provider=row.source_provider,
-                    media_type=row.media_type,
-                    media_url=row.media_url,
-                    media_url_kind=row.media_url_kind,
-                    thumbnail_url=row.thumbnail_url,
-                )
-            )
-        return {ad_id: tuple(items) for ad_id, items in grouped.items()}
-
-    async def _load_verified_domains(
-        self, ad_ids: Sequence[UUID]
-    ) -> dict[UUID, tuple[str, ...]]:
-        statement = (
-            select(
-                advertisement_domains.c.advertisement_id,
-                Domain.hostname,
-            )
-            .select_from(
-                advertisement_domains.join(
-                    Domain, Domain.id == advertisement_domains.c.domain_id
-                )
-            )
-            .where(
-                advertisement_domains.c.advertisement_id.in_(ad_ids),
-                Domain.verification_status == "verified",
-            )
-            .order_by(advertisement_domains.c.advertisement_id, Domain.hostname)
-        )
-        grouped: dict[UUID, list[str]] = defaultdict(list)
-        for row in (await self.session.execute(statement)).all():
-            grouped[row.advertisement_id].append(row.hostname)
-        return {ad_id: tuple(hosts) for ad_id, hosts in grouped.items()}
 
     async def _load_sources(
         self, ad_ids: Sequence[UUID]
@@ -1084,6 +1047,21 @@ def _running_days_expressions() -> tuple[Any, Any, Any]:
     return running_days, running_basis, running_cutoff
 
 
+def _product_tsquery(keyword: str, *, exact: bool) -> Any:
+    config = text("'simple'::regconfig")
+    result = func.plainto_tsquery(config, keyword)
+    if exact:
+        return result
+    phrases = dress_query_phrases(keyword)
+    if not phrases:
+        return result
+    words = " " + " ".join(re.findall(r"[^\W_]+", keyword.casefold())) + " "
+    for alias in phrases[1:]:
+        variant = words.replace(f" {phrases[0]} ", f" {alias} ", 1)
+        result = result.op("||")(func.plainto_tsquery(config, variant))
+    return result
+
+
 def _build_candidate_ids_cte(criteria: LocalAdSearchCriteria) -> Any:
     if not criteria.normalized_keyword and not (criteria.keyword or "").strip():
         return None
@@ -1097,7 +1075,7 @@ def _build_candidate_ids_cte(criteria: LocalAdSearchCriteria) -> Any:
         tsq = func.plainto_tsquery(text("'simple'::regconfig"), norm_kw)
         branches.append(
             select(Advertisement.id.label("ad_id")).where(
-                Advertisement.search_vector.op("@@")(tsq)
+                Advertisement.search_vector.op("@@")(_product_tsquery(norm_kw, exact=criteria.exact_match))
             )
         )
         branches.append(
@@ -1199,7 +1177,7 @@ def _accented_product_predicate(criteria: LocalAdSearchCriteria) -> Any:
     )
     canonical = func.normalize(content, text("NFC"))
     vector = func.to_tsvector(text("'simple'::regconfig"), canonical)
-    return vector.op("@@")(func.plainto_tsquery(text("'simple'::regconfig"), raw))
+    return vector.op("@@")(_product_tsquery(raw, exact=criteria.exact_match))
 
 
 def _exact_phrase_predicate(criteria: LocalAdSearchCriteria) -> Any:
@@ -1600,6 +1578,13 @@ def _relevance_bp_expression(criteria: LocalAdSearchCriteria) -> Any:
     norm_kw = criteria.normalized_keyword
     raw_trimmed = (criteria.keyword or "").strip()
     terms: list[Any] = []
+
+    family = dress_query_phrases(norm_kw)
+    if family and not criteria.exact_match:
+        featured = func.concat_ws(" ", Advertisement.title_normalized,
+            Advertisement.description_normalized, func.left(Advertisement.body_normalized, 200))
+        pattern = f"% {family[0]} %"
+        terms.append(case(((" " + featured + " ").like(pattern), 2_000_000), else_=0))
 
     if raw_trimmed:
         raw_query = func.plainto_tsquery(text("'simple'::regconfig"), raw_trimmed)
