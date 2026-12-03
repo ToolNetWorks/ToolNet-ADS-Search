@@ -82,3 +82,22 @@ Mỗi chỉ số có điều kiện tính, đơn vị và khoảng thấp, cơ s
 
 
 Nghiệm thu production ngày 04/12 đã đối chiếu từng giá trị trên trang chi tiết VN với kết quả thư viện, chạy hai bộ giả định qua giao diện mobile và kiểm tra Reach EU trên quảng cáo PL. Library ID yêu cầu ban đầu vẫn trả HTTP 404. Không nạp thêm quảng cáo. Trên VPS, 121 test Backend liên quan và 6 test PostgreSQL cho Admin/Campaign đã đạt. Một lần chạy rộng hơn trên kho test local có dữ liệu sẵn đã gặp các assertion yêu cầu kho ban đầu trống. Bộ đầy đủ chạy trên PostgreSQL sạch của CI.
+
+## Hiệu chỉnh benchmark công khai ngày 04/12/2026
+
+Registry dùng phạm vi Việt Nam, Meta, ngành F&B, mục tiêu tin nhắn. Các giá trị trong bảng là mốc từ từng nghiên cứu tình huống. Cỡ mẫu nhỏ và sự khác biệt giữa nhà hàng, cửa hàng đồ ăn nhẹ và một quảng cáo cụ thể giới hạn khả năng suy rộng. Ngày rà soát là 04/12/2026. Phiên bản `vn-fb-20261204` áp dụng cho kỳ đo từ 30/11/2026, hết hiệu lực ngày 01/03/2027 để Admin rà soát lại. Đây là thời hạn áp dụng nội bộ.
+
+| Mốc | Thấp | Cơ sở | Cao | Dữ liệu và phạm vi |
+| --- | ---: | ---: | ---: | --- |
+| CPM (VND) | 65.083,59 | 70.534,49 | 86.593,02 | 3 chiến dịch tin nhắn F&B, tổng hợp mọi định dạng. [PQC Digital, trang 28](https://pqcdigital.vn/wp-content/uploads/2025/07/profile-pqc-digital.pdf#page=28) |
+| Tần suất | 1,110611 | 1,131581 | 1,186094 | Cùng 3 chiến dịch. [PQC Digital, trang 28](https://pqcdigital.vn/wp-content/uploads/2025/07/profile-pqc-digital.pdf#page=28) |
+| CVR hội thoại / tiếp cận | 0,612131% | 0,996419% | 1,199199% | 4 chiến dịch tin nhắn lớn nhất của Gánh Hàng Rong. [NHÀ Agency](https://nhaagency.digital/cases/ghr) |
+| CTR | 5,8% | 5,8% | 5,8% | Một giá trị cấp chiến dịch sau khi chuyển sang tin nhắn. Báo cáo không tách loại nhấp hoặc định dạng. [QC MKT](https://huynhquoccuong.com/dich-vu/quang-cao-facebook/da-nang) |
+| CTR ảnh | 5,8% | 5,8% | 5,8% | Chiến dịch tin nhắn dùng bộ ảnh mới của nhà hàng Kyoto. [ReboostLab](https://www.reboostlab.com/chien-luoc-quan-tri-tai-san-thi-giac-fb-giai-phap-toi-uu-chi-phi-quang-cao-chuan-hoa-van-hanh-bep-va-dot-pha-doanh-thu-cho-nha-hang-quan-cafe/) |
+| Ngân sách để mô phỏng (VND/ngày) | 600.000 | 600.000 | 600.000 | 450 triệu × 20% × 60% / 90 ngày cho nhóm quảng cáo Messenger. Nghiên cứu đồ ăn nhẹ tại TP.HCM, công bố 24/09/2026. [Minh Hiệu MKT](https://minhhieumkt.com/case-study-chay-ads-facebook-nganh-thuc-pham-2026/) |
+
+Ba dòng báo cáo PQC trong giai đoạn 10/04–01/07/2025 lần lượt ghi (chi VND, hiển thị, tiếp cận) bằng (4.317.580, 66.339, 59.732), (1.792.389, 20.699, 17.851), (1.185.484, 16.393, 13.821). Hai cận là min/max của tỷ số từng dòng. Cơ sở CPM là tổng chi chia tổng hiển thị × 1.000. Cơ sở tần suất là tổng hiển thị chia tổng tiếp cận từng chiến dịch. Một người có thể xuất hiện ở nhiều chiến dịch. [Bảng chiến dịch gốc](https://pqcdigital.vn/wp-content/uploads/2025/07/profile-pqc-digital.pdf#page=28)
+
+Bốn cặp (hội thoại, tiếp cận) lần lượt là (595, 58.874), (276, 40.553), (132, 21.564), (1.198, 99.900) trong tháng 4, 6, 7 và 9/2026. Cơ sở là 2.201 / 220.891, với hai cận từ bốn tỷ số riêng. Khoảng quan sát trong registry bao trọn các tháng do báo cáo chỉ công bố tháng. [NHÀ Agency, cập nhật tháng 11/2026](https://nhaagency.digital/cases/ghr)
+
+Với một giá trị công bố, cả ba kịch bản dùng cùng giá trị. Mức tin cậy của sáu bản ghi là thấp. Nếu thiếu số chi theo từng quảng cáo/ngày, thẻ mô phỏng cho biết giả định dành trọn ngân sách chung cho một quảng cáo trong số ngày quan sát. Các chỉ số hiệu suất của đối thủ tiếp tục phụ thuộc vào bằng chứng riêng. Admin có thể sửa hoặc thu hồi từng bản ghi theo quy trình hiện hành.

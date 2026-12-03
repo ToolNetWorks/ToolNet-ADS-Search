@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, time
-from typing import Any
+from typing import Any, Literal
 
 from backend.app.schemas.metrics import MetricComparisonContext, metric_fingerprint
 from backend.app.services.analytics.estimation.schemas import (
@@ -12,6 +12,7 @@ from backend.app.services.analytics.estimation.schemas import (
 )
 
 _OPTIONAL_FP_FIELDS = (
+    "budget_basis",
     "conversion_basis",
     "publisher_platform",
     "sample_size",
@@ -28,6 +29,9 @@ def _fingerprint_item(item: MetricBenchmark) -> dict[str, Any]:
     for field in _OPTIONAL_FP_FIELDS:
         if data.get(field) is None:
             data.pop(field, None)
+    # Historical budgets without a measurement basis can no longer support an ad estimate.
+    if item.kind == "daily_budget":
+        data["budget_basis"] = item.budget_basis
     if data.get("data_source_type") == "ADMIN_CONFIGURED":
         data.pop("data_source_type", None)
     return data
@@ -63,14 +67,33 @@ class BenchmarkRegistry:
         context: MetricComparisonContext,
         calculated_at: datetime,
         publisher_platform: str | None = None,
+        budget_purpose: Literal["ad_estimate", "simulation"] | None = None,
+        require_conversion_basis: bool = False,
     ) -> tuple[MetricBenchmark | None, str]:
         candidates = [item for item in self.benchmarks if item.kind == kind]
         if not candidates:
             return None, f"missing_verified_{kind}_benchmark"
         scope = context.metric_scope
-        candidates = [item for item in candidates if item.verified]
+        candidates = [
+            item for item in candidates if item.verified and item.data_source_type != "UNAVAILABLE"
+            and (item.observation_period_end is None or item.observation_period_end <= calculated_at.date())
+        ]
         if not candidates:
             return None, "benchmark_unverified"
+        if budget_purpose == "ad_estimate":
+            candidates = [item for item in candidates if item.budget_basis == "per_ad_day"
+                          and item.data_source_type == "OBSERVED" and item.sample_size
+                          and item.observation_period_end is not None and item.base_value is not None]
+            if not candidates:
+                return None, "missing_observed_per_ad_daily_budget"
+        elif budget_purpose == "simulation":
+            candidates = [item for item in candidates if item.budget_basis is not None]
+            if not candidates:
+                return None, "missing_budget_assumption"
+        if require_conversion_basis:
+            candidates = [item for item in candidates if item.conversion_basis is not None]
+            if not candidates:
+                return None, "missing_conversion_basis"
         norm_pub = publisher_platform.strip().casefold() if publisher_platform else None
         candidates = [
             item
@@ -147,7 +170,8 @@ class BenchmarkRegistry:
             for item in self.benchmarks
             if (
                 item.kind == kind
-                and item.verified
+                and item.verified and item.data_source_type != "UNAVAILABLE"
+                and (item.observation_period_end is None or item.observation_period_end <= evaluated_at.date())
                 and item.geographic_scope == scope.geographic_scope
                 and item.platform == scope.platform
                 and (item.media_type is None or item.media_type == scope.media_type)

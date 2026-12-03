@@ -48,6 +48,7 @@ export default function AdminBenchmarksPage() {
   const [geographicScope, setGeographicScope] = useState("country:VN");
   const [platform, setPlatform] = useState("meta");
   const [rateUnit, setRateUnit] = useState<"percent" | "fraction">("fraction");
+  const [budgetBasis, setBudgetBasis] = useState<NonNullable<BenchmarkSummary["budget_basis"]> | "">("");
   const [basis,setBasis]=useState<"clicks"|"reach"|"">("");
   const [publisherPlatform, setPublisherPlatform] = useState("facebook");
   const [mediaType, setMediaType] = useState<"" | "image" | "video" | "mixed">("");
@@ -107,6 +108,7 @@ export default function AdminBenchmarksPage() {
 
   const resetForm = () => {
     setEditingId(null);
+    setBudgetBasis("");
     setBasis("");
     setRateUnit("fraction");
     setKind("cpm");
@@ -138,6 +140,7 @@ export default function AdminBenchmarksPage() {
   const startEdit = (b: BenchmarkSummary) => {
     setEditingId(b.benchmark_id);
     setRateUnit(b.rate_unit);
+    setBudgetBasis(b.budget_basis || "");
     setBasis(b.conversion_basis||"");
     setKind(b.kind);
     setGeographicScope(b.geographic_scope);
@@ -186,6 +189,7 @@ export default function AdminBenchmarksPage() {
           geographic_scope: geographicScope.trim(),
           platform: platform.trim(),
           rate_unit: rateMode ? rateUnit : "fraction",
+          budget_basis: kind === "daily_budget" ? budgetBasis || null : null,
           conversion_basis: kind==="conversation_rate"?basis||null:null,
           publisher_platform: publisherPlatform.trim() || null,
           media_type: mediaType || null,
@@ -219,6 +223,7 @@ export default function AdminBenchmarksPage() {
           geographic_scope: geographicScope.trim(),
           platform: platform.trim(),
           rate_unit: rateMode ? rateUnit : "fraction",
+          budget_basis: kind === "daily_budget" ? budgetBasis || null : null,
           conversion_basis: kind==="conversation_rate"?basis||null:null,
           publisher_platform: publisherPlatform.trim() || null,
           media_type: mediaType || null,
@@ -346,8 +351,17 @@ export default function AdminBenchmarksPage() {
               <select value={rateUnit} onChange={event => setRateUnit(event.target.value as typeof rateUnit)}>
                 <option value="fraction">Hệ số (0–1)</option><option value="percent">Phần trăm (0–100)</option>
               </select></label>}
+            {kind === "daily_budget" && (
+              <label>Phạm vi ngân sách ngày
+                <select value={budgetBasis} onChange={event => setBudgetBasis(event.target.value as typeof budgetBasis)}>
+                  <option value="">Chưa xác định</option>
+                  <option value="per_ad_day">Từng quảng cáo trong ngày chạy</option>
+                  <option value="shared_campaign_day">Ngân sách chung của chiến dịch (mô phỏng)</option>
+                </select>
+              </label>
+            )}
             {kind === "conversation_rate" && <label>Mẫu số của tỷ lệ hội thoại
-              <select value={basis} onChange={event => setBasis(event.target.value as typeof basis)}>
+              <select required={verified} value={basis} onChange={event => setBasis(event.target.value as typeof basis)}>
                 <option value="">Chưa xác định</option><option value="clicks">Lượt nhấp</option><option value="reach">Người tiếp cận</option>
               </select></label>}
 

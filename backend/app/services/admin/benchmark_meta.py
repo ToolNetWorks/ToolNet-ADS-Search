@@ -30,6 +30,7 @@ def encode_benchmark_metadata(
     clean_methodology: str,
     *,
     publisher_platform: str | None = None,
+    budget_basis: str | None = None,
     conversion_basis: str | None = None,
     data_source_type: str | None = None,
     sample_size: int | None = None,
@@ -41,6 +42,8 @@ def encode_benchmark_metadata(
     """Attach optional V2 metadata marker without exceeding the 2000-char column limit."""
     base = clean_methodology.strip()
     meta: dict[str, Any] = {}
+    if budget_basis:
+        meta["budget_basis"] = budget_basis
     if conversion_basis:
         meta["conversion_basis"] = conversion_basis
     if publisher_platform:

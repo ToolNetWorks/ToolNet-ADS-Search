@@ -62,6 +62,7 @@ export interface BenchmarkSummary {
   industry: string | null;
   ad_objective: string | null;
   publisher_platform: string | null;
+  budget_basis?: "per_ad_day" | "shared_campaign_day" | null;
   conversion_basis?: "reach" | "clicks" | null;
   rate_unit: "fraction" | "percent";
   lower_bound: string | number;

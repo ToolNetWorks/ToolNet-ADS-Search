@@ -1,8 +1,14 @@
 # ToolNet ADS Search — MASTER PLAN
 
-## Analytics Engine V3 ngày 04/12/2026
+## Hiệu chỉnh ngân sách và hiệu suất tự động ngày 04/12/2026
 
-Backend, Admin và giao diện khách hàng đã tích hợp 15 chỉ số với điều kiện dữ liệu riêng. Neon ADS Search ở revision `c3e8f1a4b902`. Registry hiện có 24 bản ghi, trong đó 4 benchmark VN/F&B đã xác minh còn hiệu lực, gồm CPM, tần suất, CTR và CVR. Chưa có mốc ngân sách ngày đã xác minh. CVR hiện tại thiếu mẫu số, nên cần giả định rõ ràng để tính hội thoại. Admin có thể khai báo ngân sách ngày, đơn vị tỷ lệ và mẫu số mỗi benchmark.
+Đã phát hành sáu benchmark VN/Meta/F&B mục tiêu tin nhắn qua Admin (HTTP 201 mỗi bản ghi). Neon có 30 bản ghi, gồm 10 bản ghi đã xác minh còn hiệu lực. Sáu bản ghi mới lưu nguồn công khai, phương pháp, phạm vi, độ tin cậy và ngày cập nhật. Bốn mốc cấu hình trước đó được giữ theo ngành đã khai báo. Cơ sở dữ liệu tiếp tục ở revision `c3e8f1a4b902`. [Bảng nguồn và phép tính](docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md)
+
+Nghiệm thu trực tiếp trên ads.toolnet.tech với Library ID `2601240790369841`, video ngũ cốc, VN, mục tiêu tin nhắn, quan sát 30/11–02/12. API thư viện và chi tiết đều trả HTTP 200. CPM cơ sở 70.534,49 VND, tần suất 1,131581, CTR 5,8%, CVR 0,996419% trên số người tiếp cận. Quảng cáo thiếu chi tiêu nguồn và hiển thị có phạm vi VN. Kịch bản phân bổ 600.000 VND/ngày cho một quảng cáo trong 3 ngày cho chi tiêu mô phỏng 1.800.000 VND và tiếp cận thấp/cơ sở/cao 17.524 / 22.552 / 24.903. Thẻ trên danh sách Khám phá và giao diện chi tiết ở 390 px hiển thị cùng giá trị. Mốc ngân sách dùng để ước tính chi tiêu của đối thủ cần mẫu quan sát đúng cấp quảng cáo/ngày.
+
+## Analytics Engine V3 trước đợt hiệu chỉnh benchmark ngày 04/12/2026
+
+Backend, Admin và giao diện khách hàng đã tích hợp 15 chỉ số với điều kiện dữ liệu riêng. Neon ADS Search ở revision `c3e8f1a4b902`. Tại thời điểm nghiệm thu ecc61ab, registry có 24 bản ghi, trong đó 4 benchmark VN/F&B đã xác minh còn hiệu lực, gồm CPM, tần suất, CTR và CVR. Chưa có mốc ngân sách ngày đã xác minh. CVR hiện tại thiếu mẫu số, nên cần giả định rõ ràng để tính hội thoại. Admin có thể khai báo ngân sách ngày, đơn vị tỷ lệ và mẫu số mỗi benchmark.
 
 Kiểm tra trước triển khai bằng API có xác thực ghi nhận Library ID `2601240798369841` trả 404. ID VN `2601240790369841` và ID PL `29359699450323156` trả 200, có 0 giá trị trong bảng hiệu suất cũ. Dữ liệu minh bạch riêng của quảng cáo PL có 78 người tiếp cận tại EU.
 

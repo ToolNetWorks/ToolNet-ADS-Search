@@ -211,7 +211,9 @@ def test_v3_daily_budget_independent_of_source_impressions_and_conversion_defini
         return make_metric_benchmark(kind=kind, lower_bound=value, base_value=value, upper_bound=value, **kwargs)
 
     registry = BenchmarkRegistry((
-        entry("daily_budget", 100), entry("cpm", 50), entry("frequency", 2, currency=None),
+        entry("daily_budget", 100, budget_basis="per_ad_day", data_source_type="OBSERVED",
+              sample_size=8, observation_period_start=date(2026, 10, 1), observation_period_end=date(2026, 10, 31)),
+        entry("cpm", 50), entry("frequency", 2, currency=None),
         entry("ctr", 2, currency=None, rate_unit="percent"),
         entry("conversation_rate", 5, currency=None, rate_unit="percent", conversion_basis=basis),
     ))
@@ -268,3 +270,45 @@ def test_old_snapshot_is_recomputed_from_authorized_source_evidence_without_writ
     assert current.performance_metrics.estimated_conversation_rate.conversion_basis == "reach"
     assert current.cost_metrics.estimated_cpc.value == Decimal("0.5")
     assert legacy.contract_version == "ads-intelligence-v1.0"
+
+
+@pytest.mark.parametrize("basis, source_type", [("shared_campaign_day", "OBSERVED"), ("per_ad_day", "ESTIMATED")])
+def test_automatic_assumption_stays_out_of_ad_metrics(basis, source_type):
+    budget = make_metric_benchmark(kind="daily_budget", budget_basis=basis, data_source_type=source_type,
+                                   lower_bound=90, base_value=100, upper_bound=110)
+    registry = BenchmarkRegistry((*make_benchmarks_for_scenario(), budget))
+    result = calculate(benchmarks=registry, source_metrics=(), active_days=3)
+    assert result.estimated_metrics.estimated_total_spend.value is None
+    assert result.estimated_metrics.estimated_reach.value is None
+    scenario = result.budget_scenario
+    assert scenario.spend.calculation_mode == scenario.reach.calculation_mode == "SIMULATED"
+    assert scenario.spend.scenarios.model_dump() == {"low": 270, "base": 300, "high": 330}
+    assert scenario.reach.scenarios.model_dump() == {"low": 1350, "base": 3000, "high": 8250}
+    assert calculate(benchmarks=registry, source_metrics=()).budget_scenario is None
+    assert calculate(benchmarks=registry, active_days=3).budget_scenario is None
+
+
+def make_benchmarks_for_scenario():
+    return (make_metric_benchmark(kind="cpm", lower_bound=20, base_value=50, upper_bound=100),
+            make_metric_benchmark(kind="frequency", currency=None, lower_bound=2, base_value=2, upper_bound=2))
+
+
+def test_source_delivery_precedes_even_an_observed_per_ad_budget():
+    budget = make_metric_benchmark(kind="daily_budget", lower_bound=100, base_value=100, upper_bound=100,
+                                   budget_basis="per_ad_day", data_source_type="OBSERVED", sample_size=20,
+                                   observation_period_start=date(2026, 10, 1), observation_period_end=date(2026, 10, 31))
+    registry = BenchmarkRegistry((*make_benchmarks_for_scenario(), budget))
+    result = calculate(benchmarks=registry, source_metrics=source_metrics(spend_min=None, spend_max=None), active_days=3)
+    assert result.estimated_metrics.estimated_total_spend.value == 500
+    assert result.budget_scenario is None
+
+
+def test_broad_food_signals_do_not_select_one_specialty_when_a_general_scope_exists():
+    from backend.app.services.analytics.estimation.context import (
+        infer_industry_from_benchmarks,
+    )
+
+    registry = BenchmarkRegistry(tuple(make_metric_benchmark(industry=category) for category in ("F&B", "Thịt đặc sản / F&B")))
+    industry, inferred = infer_industry_from_benchmarks(explicit_industry=None, text_signals=("Bánh ngũ cốc nguyên hạt",),
+        geographic_scope="country:VN", platform="meta", benchmarks=registry, evaluated_at=ESTIMATION_NOW)
+    assert (industry, inferred) == ("F&B", True)

@@ -519,6 +519,7 @@ async def test_pg_admin_benchmark_v2_metadata_scenarios_filters_and_audit(
     ):
         request = BenchmarkCreateRequest(
             kind=kind, currency=currency, conversion_basis=basis,
+            budget_basis="shared_campaign_day" if kind == "daily_budget" else None,
             geographic_scope="country:VN", platform="meta", lower_bound=Decimal("0.02"),
             upper_bound=Decimal("0.04"), valid_from=now - timedelta(days=1),
             valid_until=now + timedelta(days=90), source_reference="offline-registry-test",
@@ -530,6 +531,10 @@ async def test_pg_admin_benchmark_v2_metadata_scenarios_filters_and_audit(
         item = next(item for item in registry.benchmarks if item.benchmark_version == version)
         assert item.kind == kind and item.conversion_basis == basis
         if basis is None:
+            assert item.budget_basis == inserted.benchmark.budget_basis == "shared_campaign_day"
+            updated = await admin_svc.update_benchmark(admin_actor, inserted.benchmark.benchmark_id,
+                                                       BenchmarkUpdateRequest(budget_basis="per_ad_day"))
+            assert updated.benchmark.budget_basis == "per_ad_day"
             continue
         updated = await admin_svc.update_benchmark(admin_actor, inserted.benchmark.benchmark_id,
                                                    BenchmarkUpdateRequest(conversion_basis="reach"))

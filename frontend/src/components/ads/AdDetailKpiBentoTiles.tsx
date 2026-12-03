@@ -1,5 +1,6 @@
 import { formatNumeric } from "@/lib/format";
 import type { LocalSearchAd } from "@/types/api";
+import { ReferenceBudgetScenario } from "./ReferenceBudgetScenario";
 import { AdDetailEstimateOverview } from "./AdDetailEstimateOverview";
 
 export function AdDetailKpiBentoTiles({ ad }: { ad: LocalSearchAd }) {
@@ -14,6 +15,7 @@ export function AdDetailKpiBentoTiles({ ad }: { ad: LocalSearchAd }) {
   return (
     <>
       <AdDetailEstimateOverview ad={ad} />
+      <ReferenceBudgetScenario analytics={a} expanded />
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {scores.map(([label, value]) => (
           <div className="rounded-lg bg-zinc-50 p-2" key={label}>

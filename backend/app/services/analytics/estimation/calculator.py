@@ -16,7 +16,7 @@ from backend.app.services.analytics.estimation.schemas import MetricEstimationRe
 
 def estimate_metric(
     *, metric_name: Literal["spend", "reach"], impressions: SourceMetric | None,
-    context: MetricComparisonContext, benchmarks: BenchmarkRegistry,
+    context: MetricComparisonContext, benchmarks: BenchmarkRegistry, publisher_platform: str | None = None,
     calculated_at: datetime, retention_expires_at: datetime | None = None,
 ) -> MetricEstimationResult:
     if calculated_at.tzinfo is None or calculated_at.utcoffset() is None:
@@ -54,7 +54,7 @@ def estimate_metric(
     if metric_name == "spend" and context.currency is None:
         return insufficient("missing_currency")
     benchmark, reason = benchmarks.resolve(
-        kind="cpm" if metric_name == "spend" else "frequency", context=context, calculated_at=calculated_at,
+        kind="cpm" if metric_name == "spend" else "frequency", context=context, calculated_at=calculated_at, publisher_platform=publisher_platform,
     )
     if benchmark is None:
         return insufficient(reason)

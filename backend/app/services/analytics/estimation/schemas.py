@@ -62,6 +62,7 @@ class MetricBenchmark(BaseModel):
     industry: str | None = Field(default=None, min_length=1, max_length=120)
     ad_objective: str | None = Field(default=None, min_length=1, max_length=120)
     publisher_platform: str | None = Field(default=None, min_length=1, max_length=64)
+    budget_basis: Literal["per_ad_day", "shared_campaign_day"] | None = None
     conversion_basis: Literal["clicks", "reach"] | None = None
     rate_unit: Literal["fraction", "percent"] = "fraction"
     lower_bound: MetricAmount
@@ -98,6 +99,8 @@ class MetricBenchmark(BaseModel):
             raise ValueError("Frequency must be >= 1 and has no currency.")
         if self.kind in MONETARY_BENCHMARK_KINDS and self.currency is None:
             raise ValueError(f"{self.kind} requires a currency.")
+        if self.budget_basis is not None and self.kind != "daily_budget":
+            raise ValueError("Budget basis applies only to daily budgets.")
         if self.kind == "daily_budget" and self.upper_bound <= 0:
             raise ValueError("Daily budget benchmark upper bound must be positive.")
         if self.base_value is not None and not self.lower_bound <= self.base_value <= self.upper_bound:

@@ -1,3 +1,4 @@
+import { formatShortDate, safeExternalHref } from "@/lib/format";
 import { AdDetailMetricRow } from "./AdDetailMetricRow";
 import type { AdAnalytics, AnalyticsMetric, LocalSearchAd } from "@/types/api";
 
@@ -49,6 +50,19 @@ export function AdDetailEstimateDetailPanel({
         Bảng 15 chỉ số hiệu suất
       </summary>
       <AnalyticsTable analytics={ad.analytics} />
+      {ad.analytics.benchmark_configuration?.some(item => safeExternalHref(item.source_reference)) && (
+        <details className="my-2 text-xs text-zinc-700">
+          <summary>Nguồn và phương pháp tính</summary>
+          {ad.analytics.benchmark_configuration.map(item => {
+            const url = safeExternalHref(item.source_reference);
+            if (!url) return null;
+            return <p key={item.kind} className="my-2">{item.methodology}{" "}
+              <a className="underline" href={url} target="_blank" rel="noreferrer">{new URL(url).hostname}</a>
+              {item.last_updated && ` · Cập nhật ${formatShortDate(item.last_updated)}`}
+            </p>;
+          })}
+        </details>
+      )}
     </details>
   );
 }

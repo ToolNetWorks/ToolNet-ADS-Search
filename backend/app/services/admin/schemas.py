@@ -30,6 +30,7 @@ class BenchmarkCreateRequest(BaseModel):
     industry: str | None = Field(default=None, min_length=1, max_length=120)
     ad_objective: str | None = Field(default=None, min_length=1, max_length=120)
     publisher_platform: str | None = Field(default=None, min_length=1, max_length=64)
+    budget_basis: Literal["per_ad_day", "shared_campaign_day"] | None = None
     conversion_basis: Literal["clicks", "reach"] | None = None
     rate_unit: Literal["fraction", "percent"] = "fraction"
     lower_bound: MetricAmount | None = None
@@ -73,6 +74,8 @@ class BenchmarkCreateRequest(BaseModel):
     def validate_via_task11_contract(self) -> BenchmarkCreateRequest:
         if self.lower_bound is None or self.upper_bound is None:
             raise ValueError("Provide either (lower_bound, upper_bound) or (conservative_value, optimistic_value).")
+        if self.verified and self.kind == "conversation_rate" and self.conversion_basis is None:
+            raise ValueError("A verified conversation rate requires clicks or reach as its denominator.")
         payload = self.model_dump(exclude={"conservative_value", "optimistic_value"})
         MetricBenchmark.model_validate(payload)
         return self
@@ -88,6 +91,7 @@ class BenchmarkUpdateRequest(BaseModel):
     industry: str | None = Field(default=None, max_length=120)
     ad_objective: str | None = Field(default=None, max_length=120)
     publisher_platform: str | None = Field(default=None, max_length=64)
+    budget_basis: Literal["per_ad_day", "shared_campaign_day"] | None = None
     conversion_basis: Literal["clicks", "reach"] | None = None
     rate_unit: Literal["fraction", "percent"] | None = None
     lower_bound: MetricAmount | None = None
@@ -128,6 +132,7 @@ class BenchmarkSummary(BaseModel):
     industry: str | None = None
     ad_objective: str | None = None
     publisher_platform: str | None = None
+    budget_basis: Literal["per_ad_day", "shared_campaign_day"] | None = None
     conversion_basis: Literal["clicks", "reach"] | None = None
     rate_unit: Literal["fraction", "percent"]
     lower_bound: Decimal

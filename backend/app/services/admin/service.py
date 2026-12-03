@@ -150,6 +150,7 @@ def _benchmark_to_summary(row: BenchmarkRecordRow) -> BenchmarkSummary:
         currency=row.currency,
         industry=row.industry,
         ad_objective=row.ad_objective,
+        budget_basis=cast(Literal["per_ad_day", "shared_campaign_day"] | None, meta.get("budget_basis")),
         conversion_basis=cast(Literal["clicks", "reach"] | None, meta.get("conversion_basis")),
         publisher_platform=cast(str | None, meta.get("publisher_platform")),
         rate_unit=cast(Literal["fraction", "percent"], row.rate_unit),
@@ -242,8 +243,9 @@ async def load_active_benchmark_registry(
                 currency=r.currency,
                 industry=r.industry,
                 ad_objective=r.ad_objective,
+                budget_basis=cast(Literal["per_ad_day", "shared_campaign_day"] | None, meta.get("budget_basis")),
                 conversion_basis=cast(Literal["clicks", "reach"] | None, meta.get("conversion_basis")),
-        publisher_platform=cast(str | None, meta.get("publisher_platform")),
+                publisher_platform=cast(str | None, meta.get("publisher_platform")),
                 rate_unit=cast(Any, r.rate_unit),
                 lower_bound=Decimal(r.lower_bound),
                 upper_bound=Decimal(r.upper_bound),
@@ -486,6 +488,7 @@ class AdminService:
         now = self._clock().astimezone(UTC)
         encoded_methodology = encode_benchmark_metadata(
             payload.methodology,
+            budget_basis=payload.budget_basis,
             conversion_basis=payload.conversion_basis,
             publisher_platform=payload.publisher_platform,
             data_source_type=payload.data_source_type,
@@ -499,6 +502,7 @@ class AdminService:
             exclude={
                 "conservative_value",
                 "optimistic_value",
+                "budget_basis",
                 "conversion_basis",
                 "publisher_platform",
                 "data_source_type",
@@ -562,6 +566,7 @@ class AdminService:
 
             meta_updates: dict[str, Any] = {}
             for meta_key in (
+                "budget_basis",
                 "conversion_basis",
                 "publisher_platform",
                 "data_source_type",
@@ -577,10 +582,11 @@ class AdminService:
             clean_meth_base = updates.pop("methodology", before.methodology)
             if meta_updates or clean_meth_base != before.methodology or any(
                 getattr(before, mk) is not None
-                for mk in ("publisher_platform", "sample_size", "confidence_level", "observation_period_start")
+                for mk in ("budget_basis", "conversion_basis", "publisher_platform", "sample_size", "confidence_level", "observation_period_start")
             ) or before.data_source_type != "ADMIN_CONFIGURED" or before.formula_version != "campaign-planner-v2.0":
                 updates["methodology"] = encode_benchmark_metadata(
                     clean_meth_base,
+                    budget_basis=meta_updates.get("budget_basis", before.budget_basis),
                     conversion_basis=meta_updates.get("conversion_basis", before.conversion_basis),
                     publisher_platform=meta_updates.get("publisher_platform", before.publisher_platform),
                     data_source_type=meta_updates.get("data_source_type", before.data_source_type),
@@ -607,6 +613,7 @@ class AdminService:
                 "currency": updates.get("currency", existing.currency),
                 "industry": updates.get("industry", existing.industry) or None,
                 "ad_objective": updates.get("ad_objective", existing.ad_objective) or None,
+                "budget_basis": meta_updates.get("budget_basis", before.budget_basis),
                 "conversion_basis": meta_updates.get("conversion_basis", before.conversion_basis),
                 "publisher_platform": merged_pub,
                 "rate_unit": updates.get("rate_unit", existing.rate_unit),
@@ -633,7 +640,7 @@ class AdminService:
                 "formula_version": merged_fv,
             }
             try:
-                MetricBenchmark.model_validate(candidate_dict)
+                BenchmarkCreateRequest.model_validate(candidate_dict)
             except Exception as exc:
                 raise AdminBenchmarkValidationError() from exc
 

@@ -23,11 +23,12 @@ import {
 import { customerApi, ApiClientError } from "@/lib/api";
 import {
   formatNumeric,
-  formatAnalyticsMetric,
   formatShortDate,
   safeExternalHref,
   translateMissingReasons,
 } from "@/lib/format";
+import { AdDetailEstimateOverview } from "./AdDetailEstimateOverview";
+import { ReferenceBudgetScenario } from "./ReferenceBudgetScenario";
 import { PlatformBadgeList } from "@/components/ads/PlatformBadge";
 import type { LocalSearchAd } from "@/types/api";
 
@@ -296,18 +297,7 @@ export function AdCard({
 
         {/* Observed & Estimated Metrics Summary */}
         <div className="grid grid-cols-2 gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 text-xs">
-          <div>
-            <div className="text-[11px] text-zinc-500">Chi tiêu ước tính</div>
-            <div className="font-semibold text-orange-700 tabular-nums truncate">
-              {formatAnalyticsMetric(volume.estimated_total_spend)}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500">Tiếp cận ước tính</div>
-            <div className="font-semibold text-emerald-700 tabular-nums truncate">
-              {formatAnalyticsMetric(volume.estimated_reach)}
-            </div>
-          </div>
+          <AdDetailEstimateOverview ad={ad} compact />
           <div>
             <div className="text-[11px] text-zinc-500">Creative trùng / tương đồng</div>
             <div className="font-semibold text-zinc-900 tabular-nums truncate">
@@ -329,6 +319,8 @@ export function AdCard({
             </div>
           </div>
         </div>
+
+        <ReferenceBudgetScenario analytics={ad.analytics} />
 
         {/* Growth Signals + Explicit Missing Reason Note */}
         <div className="space-y-1">

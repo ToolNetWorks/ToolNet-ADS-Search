@@ -5,6 +5,12 @@ Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality 
 
 TASK 11.1 (`d4ca08fcb15b`), TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), TASK 16 (`661b47270aac`), TASK 18 (`c72a1fb32644`), and Media Fix (`e14a8f2c9b10`) retain their accepted migration chain, cleanly extended by lossless migration `f2a9c4e1b803`. The database now contains real production data and subscriptions.
 
+## Ngân sách tham khảo trong Analytics V3
+
+Admin lưu phạm vi ngân sách (`per_ad_day` hoặc `shared_campaign_day`) trong metadata benchmark hiện có. URL nguồn, phương pháp, thời gian quan sát và thời điểm cập nhật đi cùng bản ghi. Registry so khớp quốc gia, nền tảng, vị trí phân phối, ngành, định dạng, mục tiêu, tiền tệ và kỳ hiệu lực. CVR đã xác minh khi tạo hoặc sửa phải chỉ rõ mẫu số là lượt nhấp hoặc tiếp cận.
+
+Trong `services/analytics/estimation`, chi tiêu theo ngày của quảng cáo cần mốc quan sát theo từng quảng cáo, có cỡ mẫu, kỳ quan sát và giá trị cơ sở. Chi tiêu nguồn và chi phí dựa trên lượng phân phối đã biết được ưu tiên. Khi thiếu chi tiêu và có ngân sách giả định đúng phạm vi, trường riêng `AdAnalytics.budget_scenario` dùng thời lượng quan sát cùng CPM và tần suất để tính tổng chi và tiếp cận mô phỏng. Các kết quả này mang chế độ `SIMULATED`. Cả hai màn hình đọc cùng hợp đồng và thành phần hiển thị. Dữ liệu hiệu chỉnh và cách tái tính được lưu trong [báo cáo TASK 11.1](docs/TASK_11_1_ADVANCED_ADS_COST_PERFORMANCE.md).
+
 ## Analytics V3 trên dữ liệu quảng cáo đã lưu
 
 Schema hiện hành trên Neon là `c3e8f1a4b902`. Admin quản lý loại `daily_budget` và định nghĩa CVR trong registry hiện có. Các bản ghi chưa biết mẫu số vẫn giữ nguyên giá trị đã lưu. Registry kiểm tra thị trường, nền tảng, vị trí phân phối, định dạng, ngành, mục tiêu, đồng tiền và thời gian hiệu lực. Khi có nhiều mốc ngang mức đặc hiệu, ưu tiên mẫu quan sát có nguồn và ngày đo. Các lựa chọn còn mơ hồ trả về thiếu dữ liệu.

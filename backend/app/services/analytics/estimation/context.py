@@ -206,13 +206,17 @@ def infer_industry_from_benchmarks(
     for candidate in candidate_industries:
         folded_candidate = _fold_text(candidate)
         score = 0
-        for token in re.split(r"[/,&|\s-]+", folded_candidate):
-            if len(token) >= 3 and f" {token} " in f" {combined} ":
+        for label in re.split(r"[/|,]", folded_candidate):
+            if label.strip() and f" {label.strip()} " in f" {combined} ":
                 score += 2
         for industry_triggers, ad_cues in _INDUSTRY_CUE_GROUPS:
             if not any(trigger in folded_candidate for trigger in industry_triggers):
                 continue
             score += sum(1 for cue in ad_cues if f" {cue} " in f" {combined} ")
+            if score and folded_candidate in industry_triggers:
+                score += 1
+        if score == best_score and score > 0:
+            best_industry = None
         if score > best_score:
             best_score = score
             best_industry = candidate

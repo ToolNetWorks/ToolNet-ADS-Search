@@ -22,6 +22,9 @@ from backend.app.services.analytics.estimation.arithmetic import (
     unavailable,
 )
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
+from backend.app.services.analytics.estimation.budget_scenario import (
+    reference_budget_scenario,
+)
 from backend.app.services.analytics.estimation.calculator import estimate_metric
 
 BenchmarkKind = Literal["daily_budget", "cpm", "frequency", "ctr", "conversation_rate", "cpc", "cost_per_conversation"]
@@ -75,16 +78,21 @@ def estimate_intelligence(
             classification=item.metric_classification, references=(item.evidence_reference,),
             methodology=f"Source {name}; Base uses range midpoint when not exact.", expires_at=retention_expires_at)
 
+    selected = {}
+
     def benchmark(kind: BenchmarkKind, unit: str, *, money: bool = False) -> AnalyticsMetric:
         currency = context.currency if money else None
-        item, reason = benchmarks.resolve(kind=kind, context=context, calculated_at=now, publisher_platform=publisher_platform)
+        item, reason = benchmarks.resolve(kind=kind, context=context, calculated_at=now, publisher_platform=publisher_platform,
+                                          budget_purpose="ad_estimate" if kind == "daily_budget" else None,
+                                          require_conversion_basis=kind == "conversation_rate")
         if item is None:
             return unavailable(reason, unit=unit, currency=currency)
+        selected[kind] = item
         divisor = Decimal(100) if item.rate_unit == "percent" else Decimal(1)
         expiry = min(item.valid_until, retention_expires_at) if retention_expires_at is not None else item.valid_until
         return available(item.lower_bound / divisor, item.scenario_base / divisor, item.upper_bound / divisor,
             unit=unit, currency=currency, references=(item.source_reference,), is_benchmark=True,
-            source_label="Mốc tham chiếu đã xác minh",
+            confidence=item.confidence_level, source_label="Mốc tham chiếu đã xác minh",
             methodology=f"Evidenced {kind} benchmark {item.benchmark_version}/{item.configuration_version}; "
                 + ("Base supplied." if item.base_value is not None else "Base is range midpoint assumption."),
             expires_at=expiry)
@@ -115,7 +123,8 @@ def estimate_intelligence(
 
     daily_reference = benchmark("daily_budget", "currency_per_day", money=True)
     model_spend = source_spend
-    if active_days is not None and active_days > 0:
+    delivery_cost_known = impressions.status == "AVAILABLE" and cpm.status == "AVAILABLE"
+    if active_days is not None and active_days > 0 and not delivery_cost_known:
         duration = available(Decimal(active_days), Decimal(active_days), Decimal(active_days), unit="days",
                              references=("observed_active_duration",), methodology="Ngày chạy quan sát, tính cả hai đầu.")
         model_spend = choose(source_spend, combine(daily_reference, duration, operation="multiply", unit="currency",
@@ -132,7 +141,7 @@ def estimate_intelligence(
         if name == "reach" and (source_frequency.status == "AVAILABLE" or observed_frequency.status == "AVAILABLE"):
             continue
         estimate = estimate_metric(metric_name=name, impressions=original_impressions, context=context,
-            benchmarks=benchmarks, calculated_at=now, retention_expires_at=retention_expires_at)
+            benchmarks=benchmarks, calculated_at=now, retention_expires_at=retention_expires_at, publisher_platform=publisher_platform)
         if estimate.estimation_status != "COMPUTED" or estimate.lower_bound is None or estimate.upper_bound is None:
             continue
         assert estimate.benchmark is not None and original_impressions is not None
@@ -195,7 +204,7 @@ def estimate_intelligence(
     elif observed_conversion.status == "AVAILABLE":
         basis = "reach"
     else:
-        rate_benchmark, _ = benchmarks.resolve(kind="conversation_rate", context=context, calculated_at=now, publisher_platform=publisher_platform)
+        rate_benchmark = selected.get("conversation_rate")
         basis = rate_benchmark.conversion_basis if rate_benchmark else None
     conversion_volume = clicks if basis == "clicks" else reach if basis == "reach" else unavailable("missing_conversion_basis")
     conversations = choose(source_conversations, combine(conversion_volume, conversion, operation="multiply", unit="conversations",
@@ -236,6 +245,17 @@ def estimate_intelligence(
     values = result.metric_values()
     available_values = [item for item in values if item.status == "AVAILABLE"]
     expiries = [item.expires_at for item in available_values if item.expires_at is not None]
+    budget_scenario = None
+    if spend.status != "AVAILABLE":
+        budget_scenario = reference_budget_scenario(
+            context=context, benchmarks=benchmarks, now=now, active_days=active_days,
+            publisher_platform=publisher_platform, cpm=cpm, frequency=frequency,
+            retention_expires_at=retention_expires_at,
+        )
+    if budget_scenario and budget_scenario.spend.expires_at:
+        expiries.append(budget_scenario.spend.expires_at)
+    used_metrics = {"daily_budget": daily, "cpm": cpm, "frequency": frequency, "ctr": ctr,
+                    "conversation_rate": conversion, "cpc": cpc, "cost_per_conversation": cost_conversation}
     result = result.model_copy(update={
         "running_days_used": active_days,
         "calculation_mode": "ESTIMATED" if any(m.calculation_mode == "ESTIMATED" for m in available_values) else "SOURCE" if available_values else "INSUFFICIENT_DATA",
@@ -243,8 +263,9 @@ def estimate_intelligence(
         "evidence": tuple(sorted({reference for item in available_values for reference in item.evidence_references})),
         "calculation_methodology": tuple(sorted({item.methodology for item in available_values if item.methodology})),
         "expires_at": min(expiries) if expiries else retention_expires_at,
-        "benchmark_configuration":tuple(item.model_dump(mode="json") for item in benchmarks.benchmarks
-            if item.verified and any(item.source_reference in metric.evidence_references for metric in available_values)),
+        "budget_scenario": budget_scenario,
+        "benchmark_configuration":tuple(item.model_dump(mode="json") for kind, item in selected.items()
+            if item.source_reference in used_metrics[kind].evidence_references),
     })
     return result.model_copy(update={"budget_projection": project_budget(result, target=target, evaluated_at=now)})
 
