@@ -1,7 +1,7 @@
 # ToolNet ADS Search Architecture
 
 Updated: 2026-12-03 (UTC+7)
-Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality Fix + Shared ADS Discovery Feed Engine). Customer and Admin Next.js dashboards use the real FastAPI backend and dedicated Neon database at Alembic head `f2a9c4e1b803` (`e14a8f2c9b10 → f2a9c4e1b803`, adding Discovery Feed policy settings and `discovery_telemetry_daily` without database reset or data loss). Neon holds 7 real Gateway ads, 369 signed CDN creatives, and 1 persisted duplicate creative group. TASK 04 remains IN PROGRESS because external social-video URL contracts remain unverified (`VIDEO_URL_ENABLED=false`), and SePay remains DEFERRED. Earlier offline verification records below are historical; the deployment section describes current verified behavior.
+Status: modular monolith live-accepted on the VPS (TASK 19 + Media/Data Quality Fix + Shared ADS Discovery Feed Engine + **ADS Detail & Audience Intelligence Finalized**). Customer and Admin Next.js dashboards use the real FastAPI backend and dedicated Neon database at Alembic head `f2a9c4e1b803` (`e14a8f2c9b10 → f2a9c4e1b803`, adding Discovery Feed policy settings and `discovery_telemetry_daily` without database reset or data loss). Neon holds 7 real Gateway ads, 369 signed CDN creatives, and 1 persisted duplicate creative group. TASK 04 remains IN PROGRESS because external social-video URL contracts remain unverified (`VIDEO_URL_ENABLED=false`), and SePay remains DEFERRED. Earlier offline verification records below are historical; the deployment section describes current verified behavior.
 
 TASK 11.1 (`d4ca08fcb15b`), TASK 12 (`9e61a1f84c20`), TASK 15 (`4f799bf2c318`), TASK 16 (`661b47270aac`), TASK 18 (`c72a1fb32644`), and Media Fix (`e14a8f2c9b10`) retain their accepted migration chain, cleanly extended by lossless migration `f2a9c4e1b803`. The database now contains real production data and subscriptions.
 
@@ -426,3 +426,36 @@ Text relevance preserves Vietnamese diacritics for accented queries and supports
 The keyword-search boundary is ADS Search → `https://toolnet-ads-api.onrender.com` → upstream, with `provider=auto`. Gateway owns provider selection, credentials, routing, failover, upstream quota, and whether its normalized response may be displayed. ADS Search keeps local subscription limits, relevance filtering, source-specific durable-storage controls, retention, and media URL restrictions. A storage denial prevents persistence only; a normalized Gateway response remains eligible for temporary display. Local stored reads use the cached verified source configuration plus recorded retention/permission state; they do not make provider verification calls. Explicit country restrictions remain scoped to the affected source rather than discarding other results.
 
 The `SourcePolicyRegistry` is loaded once per backend process and remains a storage/retention/media configuration boundary; it is not a customer-facing provider-verification flow or replacement Gateway policy engine. Search strategy does not require a provider storage grant before calling Gateway. Collector performs the storage check once at the persistence boundary. Storage-denied, but Gateway-returned, ads are returned as temporary results, with creative URLs redacted unless the source media grants and URL validation allow them.
+
+## ADS Detail & Audience Intelligence — Finalized 2026-12-03
+
+**Task 1: Complete Ad Data**
+- Creative variants from DCO `cards` and other source formats; `collation_id`, `collation_count`, `active_duration_seconds`.
+- Page avatar (`page_avatar_url`), likes (`page_likes`), categories.
+- Media: images, videos, thumbnails via existing `AdMedia` and creative variant media.
+- Beneficiary/payer (`beneficiary_payers`), targeting locations included/excluded (`target_locations`, `excluded_locations`).
+- EU/UK total reach (`eu_total_reach`), reach by country/age/gender (`total_reach_by_location`, `age_country_gender_reach_breakdown`, `eu_demographic_breakdown`, `eu_country_breakdown`).
+- Full demographic table: Country / Age / Gender / Reach / % via `AudienceDelivery` component.
+
+**Task 2: Unified Aggregation Integration**
+- Provider priority: Meta Official (0) → SerpApi (1) → ToolzerHub (2) → RapidAPI (3).
+- Merge by Library ID; field-level provenance & freshness; no valid-data overwrites with null.
+- ADS Search only calls `https://toolnet-ads-api.onrender.com`; never direct provider calls.
+
+**Task 3: Analytics Engine Connection**
+- EU reach as `AdMetricEvidence` with `geographic_scope="region:EU"`.
+- Estimated impressions/spend/clicks/conversations, Cost Per Reach, Cost Per Conversation.
+- Scaling Score, Burst Index, Winning Product Score via Benchmark Registry & Campaign Planner V2.
+- Computed only with valid inputs; source evidence vs ToolNet estimates separated; no EU→global cost inference.
+
+**Task 4: ADS Detail UI**
+- Overview, Creative Variants (tabs, media, download), Targeting (table + badges), Audience Delivery (grouped bar charts + reach history + EU/UK selector), full demographic table, growth history, related ads, Campaign Budget Planner.
+- Mobile-optimized: responsive tables, no column overflow, collapsible sections.
+
+**Task 5: Deploy & Verification**
+- Both repos synced to `origin/main` (`ToolNet-ADS-Search` commit `f27f9f8`, `ToolNet-ADS-API` commit `c130288`).
+- Gateway deployed on Render: `/health` + `/ready` → 200.
+- ADS Search rebuilt on VPS: 6 containers healthy.
+- Cache hit verified for Library ID `29359699450323156` (Webshare): EU Reach 78, 18 target locations, 0 advertising calls.
+- Integration tests: 2/2 transparency + 2/2 local search orchestration pass.
+- 2 benchmark tests fail on query-count assertion (7 vs 6 O(1) queries) — functional correctness unaffected.

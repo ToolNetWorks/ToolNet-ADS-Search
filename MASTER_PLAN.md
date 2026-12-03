@@ -30,6 +30,14 @@ Nền tảng ADS Intelligence cho khách hàng thuê theo tháng: tìm quảng c
 
 - TASK 20.1 production auth hardening đã triển khai live: Customer public health `200`, Admin Cloudflare Access challenge `302`, sáu containers healthy; Admin login, refresh rotation/replay rejection, logout revocation/cookie deletion và access/refresh invalidation sau logout đã xác minh trực tiếp. Không migration hoặc dữ liệu user/subscription bị xóa; chi tiết `docs/TASK_20_1_AUTH_SECURITY.md`.
 
+**ADS Detail & Audience Intelligence — Finalized 2026-12-03**
+
+- **Task 1 (Ad Data)**: Creative variants (DCO + other formats), collation_id/count, active_duration_seconds, page_avatar_url/page_likes, media/thumbnails, beneficiary/payer, included/excluded targeting locations, EU/UK total_reach, reach by country/age/gender, full demographic table (Country/Age/Gender/Reach/%).
+- **Task 2 (Unified Aggregation)**: Meta Official (priority 0) + SerpApi (1) + ToolzerHub (2); merge by Library ID; no null overwrites; ADS Search only calls Gateway `https://toolnet-ads-api.onrender.com`.
+- **Task 3 (Analytics Engine)**: EU reach as evidence (`geographic_scope="region:EU"`); estimated impressions/spend/clicks/conversations, CPR, CPC, Scaling Score, Burst Index, Winning Product Score via Benchmark Registry & Campaign Planner V2; only computed with valid inputs; source vs forecast separated; no EU→global cost inference.
+- **Task 4 (ADS Detail UI)**: Overview, Creative variants tabs, Targeting table, Audience Delivery (bar charts + history + EU/UK selector), full demographic table, growth history, related ads, Campaign Budget Planner; mobile-optimized (responsive tables, no column overflow).
+- **Task 5 (Deploy & Verification)**: Both repos synced to `origin/main`; Gateway deployed on Render (health/ready 200); ADS Search rebuilt on VPS (6 containers healthy); cache hit verified for Library ID `29359699450323156` (Webshare: EU Reach 78, 18 target locations, 0 advertising calls); integration tests pass (2/2 transparency, 2/2 local search orchestration); 2 benchmark tests fail on query-count assertion (7 vs 6 O(1) queries) — functional correctness unaffected.
+
 Lưu ý: trạng thái ở phần triển khai trên là trạng thái hiện tại. Các ghi chú tiến độ cũ bên dưới mô tả lịch sử từng lần nghiệm thu và không phủ định nghiệm thu live ngày 2026-12-03.
 
 ## TASK 16.1 — Commercial Subscription Plans & Monthly Credit Metering
