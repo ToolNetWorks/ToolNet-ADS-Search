@@ -342,3 +342,57 @@ async def test_storage_restriction_does_not_block_gateway_display(upstream_title
         collector.ingest_search_response.assert_awaited_once()
     else:
         collector.ingest_search_response.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("available", ["next_cached", "exact_live", "cursor_live", "all_empty"])
+async def test_customer_recovers_irrelevant_page_without_replaying_it(available):
+    from json import loads
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from backend.app.services.search.customer import CustomerSearchService
+
+    query = make_local_query("Ví da")
+    local = make_local_first_response([], query=query, evaluated_at=datetime.now(UTC))
+    settings = make_local_search_settings(ads_live_requests_enabled=True, collector_enabled=True)
+    local_service = AsyncMock(settings=settings)
+    local_service._session_factory = None
+    local_service.policy_registry = make_policy_registry(make_denied_policy())
+    local_service.search.return_value = local
+    collector = AsyncMock(spec=CollectorService)
+    collector.ingest_search_response.side_effect = SourceStorageDeniedError("denied")
+    wrong = make_normalized_ad("1234", title="Ốp điện thoại", body="vì da nhạy cảm").model_dump()
+    offered = make_normalized_ad("5678", title="Bóp nam da bò", body="Sản phẩm có ngăn đựng thẻ").model_dump()
+    live = []
+
+    def handle(request):
+        data = loads(request.content)
+        assert data["provider"] == "auto"
+        if not data.get("cache_only"):
+            live.append(data)
+            assert available in {"cursor_live", "exact_live"}
+            assert data.get("cursor") == "next" if available == "cursor_live" else data["exact_match"]
+            return gateway_response([offered])
+        if not data.get("cursor") and not data["exact_match"]:
+            return gateway_response([wrong], cursor="next", cache="hit")
+        if data.get("cursor") and available == "next_cached":
+            return gateway_response([offered], cache="hit")
+        if available == "all_empty" or (available == "cursor_live" and data["exact_match"]):
+            return gateway_response([], cache="hit")
+        return httpx.Response(200, json={"success": True, "provider": "auto", "cache": "miss", "data": None})
+
+    orchestration = LocalFirstSearchOrchestrator(local_service=local_service,
+        search_service=SearchService(GatewayClient(settings, httpx.MockTransport(handle))),
+        collector_service=collector, settings=settings)
+    subscriptions = AsyncMock()
+    subscriptions.consume_customer_quota.return_value = SimpleNamespace(
+        uses_cycle=True, duplicate_replayed=False, reservation_id="offline",
+    )
+    service = CustomerSearchService(orchestration, subscriptions, AsyncMock())
+    result = await service.search(SimpleNamespace(user_id=uuid4(), tenant_id=uuid4(), role="user"),
+                                  query, idempotency_key="wallet")
+    assert [ad.library_id for ad in result.items] == ([] if available == "all_empty" else ["5678"])
+    assert len(live) == int(available in {"exact_live", "cursor_live"})
+    subscriptions.consume_customer_quota.assert_awaited_once()
+    subscriptions.finish_search.assert_awaited_once_with("offline", success=True)

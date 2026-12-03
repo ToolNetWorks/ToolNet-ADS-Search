@@ -114,3 +114,23 @@ def test_fitted_dress_requires_a_product_offer(title, body, tier):
     item = ad(title, body)
     assert product_match_tier(item, "Váy body nữ") == tier
     assert not matches_exact_phrase(item, "Váy body nữ")
+
+
+@pytest.mark.parametrize("query", ["Ví da", "vi da", "Bóp da"])
+@pytest.mark.parametrize(("copy", "match"), [
+    ("Ví nam da bò thật", True),
+    ("Bóp da mềm có ngăn đựng thẻ", True),
+    ("Vi bang da khac ten", True),
+    ("Vì da nhạy cảm nên chọn kem dịu nhẹ", False),
+    ("Ví điện tử hoàn tiền khi mua kem dưỡng da", False),
+    ("Shopee Flash Sale - ốp điện thoại", False),
+    ("Dây lưng tặng kèm ví da", False),
+])
+def test_product_noun_and_material_must_describe_the_same_offer(query, copy, match):
+    assert matches_product(ad(body=copy), query) is match
+
+
+def test_synonym_expansion_preserves_product_attributes_and_exact_search():
+    assert matches_product(ad(title="Balo mini"), "Ba lô mini")
+    assert not matches_product(ad(title="Balo mini"), "Ba lô chống nước")
+    assert not matches_exact_phrase(ad(title="Bóp da"), "Ví da")

@@ -6,6 +6,7 @@ from backend.app.services.search.schemas import RelevanceScore, SearchAd, Search
 from backend.app.utils.text_normalization import (
     dress_query_phrases,
     normalize_search_text,
+    product_noun_queries,
 )
 
 
@@ -93,8 +94,51 @@ def _matches_featured_terms(ad: NormalizedAd, query: str) -> bool:
     return missing.issubset(_matching_text(body, query).split())
 
 
+_OFFER_MODIFIERS = frozenset(("nam", "nữ", "nu", "mini", "bằng", "bang", "chất", "chat", "liệu", "lieu", "làm", "lam", "từ", "tu"))
+_INCIDENTAL_PREFIXES = ("phối với", "phối cùng", "đựng vừa", "xoa", "tặng kèm")
+
+
+def _offer_in_line(words: list[str], name: str) -> bool:
+    terms = name.split()
+    spellings = [(term, normalize_search_text(term)) for term in terms]
+    for index, word in enumerate(words):
+        if word not in spellings[0]:
+            continue
+        prefix = " " + " ".join(words[max(0, index - 3):index])
+        if any(prefix.endswith(" " + phrase) for phrase in _INCIDENTAL_PREFIXES):
+            continue
+        rest = iter(words[index + 1:index + len(terms) + 4])
+        for allowed in spellings[1:]:
+            actual = next(rest, "")
+            while actual not in allowed and actual in _OFFER_MODIFIERS:
+                actual = next(rest, "")
+            if actual not in allowed:
+                break
+        else:
+            return True
+    return False
+
+
+def _named_offer_tier(ad: NormalizedAd, names: tuple[str, ...]) -> int:
+    # An unaccented query can match an unaccented spelling of a known product
+    # noun, but a different accented source word (e.g. “vì”) is still different.
+    best = 0
+    for field in (ad.title, ad.description, ad.body):
+        for line in (field or "").splitlines():
+            copy = unicodedata.normalize("NFC", re.sub(r"https?://\S+", "", line).casefold())
+            words = re.findall(r"[^\W_]+", copy)
+            if _offer_in_line(words, names[0]):
+                return 2
+            if not best and any(_offer_in_line(words, name) for name in names[1:]):
+                best = 1
+    return best
+
+
 def product_match_tier(ad: NormalizedAd, query: str) -> int:
     """Direct offer (2), related catalog offer (1), or unrelated (0)."""
+    names = product_noun_queries(query)
+    if names:
+        return _named_offer_tier(ad, names)
     phrases = dress_query_phrases(query)
     if not phrases:
         return 2 if _matches_featured_terms(ad, query) else 0

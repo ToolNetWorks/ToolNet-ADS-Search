@@ -1,5 +1,15 @@
 # Critical Search Relevance — in progress
 
+## Vietnamese wallet search on 2026-12-03
+
+The Search backend returned HTTP 200 at 15:48:25 and 15:50:09 UTC. Search history recorded both submissions as empty. A scoped cache-only replay of the broad VN search for “Ví da” with all activity statuses returned the same 30 IDs as unified cache entry 201. The generic history replay template records the default active status. The active-only cache lookup missed. Render returned no HTTP log entries for the incident interval. The Gateway usage ledger contained zero provider dispatches from 15:44 through 15:55 UTC.
+
+The cached source pages were created under Gateway request `affe6656c4e44ac88637d6c37fc48a61` at 13:51 UTC. SerpApi returned HTTP 200 and 30 normalized IDs in entry 198. ToolzerHub returned HTTP 200 and 10 normalized IDs in entry 200. The ten IDs also appeared on the primary page. Each source recorded zero skipped and zero duplicate items. The unified response contained the 30 primary IDs and a continuation cursor. There were zero wallet offers after the Search filter. Phone cases, skin care and other unrelated offers explain the exclusions. Only normalized pages were retained. Byte-level upstream HTTP bodies could not be recovered from the Gateway.
+
+The old paid path requested the same unified cache identity again and stopped after one page. The customer path now probes a bounded set of quoted searches, product synonyms and the signed continuation through the Gateway. It returns the first cached page containing an eligible offer, or passes one untried query through the existing live admission checks. A cold broad cache miss can still use the original live query. A settled replay only reads cache. The customer’s original query controls ranking and exact matching. PostgreSQL candidates and the final filter include product-noun synonyms while retaining the material and other qualifiers. A differently accented source word such as “vì” cannot satisfy the product noun “ví”.
+
+The incident's exact, synonym and continuation cache entries all missed during verification. No advertising provider was called to obtain an acceptance result. Supplemental sources and per-job reservation remain the responsibility of the Gateway. On the traced page the supplemental source had zero additional IDs.
+
 ## Production keyword acceptance, 2026-12-03
 
 At 13:55 UTC an authenticated cache-only read from the Search backend credential returned HTTP 200, a cache hit, ten results and no Gateway error code. The Render environment for live deploy `dep-dc8n5ouq1p3s738kkmig` reported `DAILY_REQUEST_LIMIT=35`, `MAX_REQUESTS_PER_JOB=100`, a 90-second provider timeout, LIVE enabled and paid overage disabled. The earlier incident snapshot and the committed Render manifest specified 3 requests per job. Application access logging was disabled on Render. The five original failed customer submissions appear in Search history. The Gateway ledger and the quota guard identify the exhausted daily limit, which maps to HTTP 429 `QUOTA_EXCEEDED`. The original HTTP error bodies were unavailable.

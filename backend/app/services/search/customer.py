@@ -226,14 +226,14 @@ class CustomerSearchService:
             return local.model_copy(update={"upstream_status": decision.block_reason})
 
         cached = await self.orchestrator.cached_search(request, local)
-        if cached is not None and (cached.returned_count or cached.upstream_status.startswith("failed_")):
+        if isinstance(cached, LocalFirstSearchResponse):
             await self._record_search_telemetry_best_effort(gateway_served=cached.gateway_requests_made)
             return cached
         if cache_only:
             await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
         if uses_cycle:
-            result = await self.orchestrator.search(request, local_result=local)
+            result = await self.orchestrator.search(request, local_result=local, gateway_query=cached)
             await self._record_search_telemetry_best_effort(gateway_served=result.gateway_requests_made)
             return result
 
@@ -273,7 +273,7 @@ class CustomerSearchService:
             if not budget.allowed:
                 await self._record_search_telemetry_best_effort(local_served=1)
                 return local.model_copy(update={"upstream_status": "skipped_daily_gateway_budget"})
-        result = await self.orchestrator.search(request, local_result=local)
+        result = await self.orchestrator.search(request, local_result=local, gateway_query=cached)
         if result.upstream_attempted:
             await self.subscriptions.consume_customer_quota(
                 actor,

@@ -54,21 +54,24 @@ class SearchService:
         query: SearchQuery,
         *,
         pagination: PaginationState | None = None,
+        match_query: SearchQuery | None = None,
     ) -> SearchResponse:
         self.filters.validate(query, "search")
         seen = validate_pagination(query, pagination)
         # Pass all query fields including publisher_platforms to gateway
         response = await self.gateway.search_ads(**query.model_dump(exclude={"mode"}))
-        return self._search_response(response, query, seen)
+        return self._search_response(response, query, seen, match_query=match_query)
 
-    async def cached_search(self, query: SearchQuery) -> SearchResponse | None:
+    async def cached_search(
+        self, query: SearchQuery, *, match_query: SearchQuery | None = None,
+    ) -> SearchResponse | None:
         self.filters.validate(query, "search")
         response = await self.gateway.search_ads(**query.model_dump(exclude={"mode"}), cache_only=True)
         if response.get("cache") == "miss" and response.get("data") is None:
             return None
         if response.get("cache") not in {"hit", "stale"}:
             raise GatewayResponseError()
-        return self._search_response(response, query, frozenset())
+        return self._search_response(response, query, frozenset(), match_query=match_query)
 
     async def cached_page(self, query: PageAdsQuery) -> SearchResponse | None:
         self.filters.validate(query, "page")
@@ -165,6 +168,7 @@ class SearchService:
         response: dict[str, Any],
         query: SearchQuery | PageAdsQuery,
         seen: frozenset[str],
+        *, match_query: SearchQuery | None = None,
     ) -> SearchResponse:
         self._validate_provider(response, query.provider)
         try:
@@ -192,9 +196,10 @@ class SearchService:
         ):
             raise GatewayResponseError()
         if isinstance(query, SearchQuery):
-            if query.exact_match:
-                ads = [ad for ad in ads if matches_exact_phrase(ad, query.keyword)]
-            items = rank_ads(ads, query.keyword, query.mode)
+            submitted = match_query or query
+            if submitted.exact_match:
+                ads = [ad for ad in ads if matches_exact_phrase(ad, submitted.keyword)]
+            items = rank_ads(ads, submitted.keyword, submitted.mode)
         else:
             items = [SearchAd.model_validate(ad.model_dump()) for ad in ads]
 

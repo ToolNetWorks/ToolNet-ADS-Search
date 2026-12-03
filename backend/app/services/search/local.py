@@ -65,7 +65,10 @@ from backend.app.services.search.pagination import (
 )
 from backend.app.services.search.relevance import matches_product, score_ad
 from backend.app.services.search.schemas import RelevanceScore
-from backend.app.utils.text_normalization import normalize_search_text
+from backend.app.utils.text_normalization import (
+    normalize_search_text,
+    product_noun_queries,
+)
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -174,12 +177,13 @@ class LocalSearchService:
         items = [self._to_local_search_ad(row, query=query) for row in page.rows]
         if query.keyword and not (query.keyword.isdecimal() or "." in query.keyword):
             keyword_terms = set(normalize_search_text(query.keyword).split())
+            allow_page_name = not product_noun_queries(query.keyword)
             items = [
                 item
                 for item in items
                 if query.keyword in (item.library_id, item.page_id)
                 or (
-                    keyword_terms
+                    allow_page_name and keyword_terms
                     and keyword_terms.issubset(normalize_search_text(item.page_name).split())
                 )
                 or matches_product(item, query.keyword)

@@ -36,6 +36,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from sqlalchemy.sql import ColumnElement
 
 from backend.app.models import (
     SCORING_ALGORITHM_VERSION,
@@ -71,6 +72,8 @@ from backend.app.utils.domain_normalization import (
 from backend.app.utils.text_normalization import (
     dress_query_phrases,
     normalize_search_text,
+    product_noun_queries,
+    product_query_variants,
 )
 
 LocalSortField = Literal[
@@ -1052,15 +1055,13 @@ def _running_days_expressions() -> tuple[Any, Any, Any]:
 
 def _product_tsquery(keyword: str, *, exact: bool) -> Any:
     config = text("'simple'::regconfig")
-    result = func.plainto_tsquery(config, keyword)
+    result: ColumnElement[Any] = func.plainto_tsquery(config, keyword)
     if exact:
         return result
-    phrases = dress_query_phrases(keyword)
-    if not phrases:
-        return result
-    words = " " + " ".join(re.findall(r"[^\W_]+", keyword.casefold())) + " "
-    for alias in phrases[1:]:
-        variant = words.replace(f" {phrases[0]} ", f" {alias} ", 1)
+    variants = product_query_variants(keyword)[1:]
+    if product_noun_queries(keyword) and keyword != normalize_search_text(keyword):
+        variants += product_query_variants(normalize_search_text(keyword))
+    for variant in dict.fromkeys(variants):
         result = result.op("||")(func.plainto_tsquery(config, variant))
     return result
 
@@ -1582,7 +1583,7 @@ def _relevance_bp_expression(criteria: LocalAdSearchCriteria) -> Any:
     raw_trimmed = (criteria.keyword or "").strip()
     terms: list[Any] = []
 
-    family = dress_query_phrases(norm_kw)
+    family = dress_query_phrases(norm_kw) or product_query_variants(norm_kw)
     if family and not criteria.exact_match:
         featured = func.concat_ws(" ", Advertisement.title_normalized,
             Advertisement.description_normalized, func.left(Advertisement.body_normalized, 200))

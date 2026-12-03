@@ -29,6 +29,10 @@ from backend.app.services.search.relevance import matches_product, product_match
 from backend.app.services.search.schemas import PageAdsQuery, SearchAd, SearchResponse
 from backend.app.services.search.service import SearchService
 from backend.app.services.search.strategy import LocalFirstStrategy
+from backend.app.utils.text_normalization import (
+    product_noun_queries,
+    product_query_variants,
+)
 from backend.app.utils.url_safety import (
     cdn_media_url_for_storage,
     is_approved_cdn_media_url,
@@ -56,6 +60,7 @@ class LocalFirstSearchOrchestrator:
 
     async def search(
         self, request: LocalFirstSearchRequest, *, local_result: LocalFirstSearchResponse | None = None,
+        gateway_query: SearchQuery | None = None,
     ) -> LocalFirstSearchResponse:
         """Run local-first search flow without holding DB locks across Gateway HTTP."""
 
@@ -89,14 +94,15 @@ class LocalFirstSearchOrchestrator:
         assert self.search_service is not None
         assert self.collector_service is not None
 
-        gateway_query = self._build_gateway_query(request.query, self.search_service)
+        submitted = self._build_gateway_query(request.query, self.search_service)
+        gateway_query = gateway_query or submitted
         self.search_service.filters.validate(gateway_query, "search")
 
         # HTTP phase executes strictly outside any database transaction.
         responses: list[SearchResponse] = []
         gateway_requests_made = 0
         try:
-            first_page = await self.search_service.search(gateway_query)
+            first_page = await self.search_service.search(gateway_query, match_query=submitted)
             gateway_requests_made += 1
             responses.append(first_page)
 
@@ -127,17 +133,34 @@ class LocalFirstSearchOrchestrator:
 
     async def cached_search(
         self, request: LocalFirstSearchRequest, local: LocalFirstSearchResponse,
-    ) -> LocalFirstSearchResponse | None:
+    ) -> LocalFirstSearchResponse | SearchQuery | None:
+        """Serve relevant cached evidence, or identify the first untried Gateway query."""
         if self.search_service is None or self.collector_service is None:
             return None
-        query = self._build_gateway_query(request.query, self.search_service)
+        original = self._build_gateway_query(request.query, self.search_service)
         try:
-            page = await self.search_service.cached_search(query)
+            first = await self.search_service.cached_search(original)
+            if first is not None and any(matches_product(ad, original.keyword) for ad in first.data.items):
+                return await self._merge_pages(request, local, "auto", original, [first], 1)
+
+            pending = None
+            reads = 1
+            for query in _recovery_queries(original, first):
+                page = await self.search_service.cached_search(query, match_query=original)
+                reads += 1
+                if page is None:
+                    if pending is None:
+                        pending = query
+                    continue
+                if any(matches_product(ad, original.keyword) for ad in page.data.items):
+                    return await self._merge_pages(request, local, "auto", query, [page], reads)
+            if first is None:
+                return None
+            if pending is not None:
+                return pending
+            return await self._merge_pages(request, local, "auto", original, [first], reads)
         except ToolNetError as exc:
             return local.model_copy(update={"upstream_status": f"failed_{exc.code.lower()}", "partial_result": True})
-        if page is None:
-            return None
-        return await self._merge_pages(request, local, "auto", query, [page], 1)
 
     async def merge_page_results(
         self, query: LocalSearchQuery, local: LocalFirstSearchResponse, page: SearchResponse,
@@ -347,6 +370,20 @@ class LocalFirstSearchOrchestrator:
             mode=query.mode,
             publisher_platforms=publisher_platforms,
         )
+
+
+def _recovery_queries(original: SearchQuery, page: SearchResponse | None) -> list[SearchQuery]:
+    """After an irrelevant page, probe alternatives in cache before using one live job."""
+    queries = []
+    if not original.exact_match and len(original.keyword.split()) > 1:
+        names = product_noun_queries(original.keyword) or product_query_variants(original.keyword)
+        # Quoted retrieval avoids repeating an unordered search full of unrelated ads.
+        for keyword in (names or (original.keyword,))[:2]:
+            if len(keyword) <= 250:
+                queries.append(original.model_copy(update={"keyword": keyword, "exact_match": True}))
+    if page is not None and page.data.has_next_page and page.data.pagination.next_cursor:
+        queries.append(original.model_copy(update={"cursor": page.data.pagination.next_cursor}))
+    return queries
 
 
 def _storage_pages(response: SearchResponse, permitted: frozenset[str]) -> list[SearchResponse]:

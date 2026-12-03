@@ -1,5 +1,11 @@
 # ToolNet ADS Search — MASTER PLAN
 
+## Sự cố tìm “Ví da” ngày 03/12/2026
+
+Lúc 22:48 và 22:50 giờ Việt Nam, ADS Search trả HTTP 200 và ghi lịch sử 0 quảng cáo. Trang cache Gateway của truy vấn VN có 30 ID SerpApi, 10 ID ToolzerHub trùng với nguồn chính, 30 ID hợp nhất và 0 sản phẩm phù hợp. Sổ usage không ghi lượt provider mới trong khoảng báo lỗi. Hai request provider tạo trang cache trước đó đều thành công. Phản hồi HTTP thô của provider không được lưu.
+
+ADS Search kiểm tra các cụm từ chính xác, tên gọi tương đương và trang kế trong cache khi trang đầu không có sản phẩm phù hợp. Sau kiểm tra quyền và ngân sách, một lần gửi mới chỉ mở tối đa một job LIVE qua Gateway. Kết quả vẫn phải khớp sản phẩm của truy vấn gốc. Hạn mức FREE 100 lượt/30 ngày, ngân sách theo quota provider, tối đa 3 request/job và paid overage tắt. Bằng chứng truy vết và phạm vi nghiệm thu trong [báo cáo chất lượng tìm kiếm](docs/CRITICAL_SEARCH_RELEVANCE_STATUS.md).
+
 ## Chất lượng tìm kiếm tiếng Việt và ngân sách Gateway, 03/12/2026
 
 Đã kiểm tra cache của truy vấn **Váy body nữ** tại VN. Gateway trả 10 Library ID riêng biệt. Quy tắc trước đây yêu cầu các từ khóa tập trung ở phần mở đầu nên chỉ giữ một quảng cáo. Trang kết quả ưu tiên sản phẩm chính, tiếp theo là biến thể được chào bán rõ ràng trong danh mục. Khớp chính xác vẫn yêu cầu cụm từ nguyên văn theo ranh giới từ.

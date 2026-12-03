@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, event, text
+from sqlalchemy import delete, event, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -1056,3 +1056,28 @@ async def test_postgres_benchmark_and_explain_analyze_on_synthetic_dataset(
         )
         print(f"\n[EXPLAIN ANALYZE broad 'dep nam' (random_page_cost=1.1)]\n{broad_plan}")
         assert "ix_advertisements_search_vector" in broad_plan
+
+
+@pytest.mark.asyncio
+async def test_local_product_synonyms_keep_material_and_reject_accent_homophones(pg_search_ctx):
+    _, sessions, cleanup = pg_search_ctx
+    tag = uuid4().hex[:8]
+    now = datetime.now(UTC)
+    await _seed_fixture_dataset(sessions, cleanup, tag=tag, now=now)
+    copies = {
+        f"lib-{tag}-1": "Bóp nam da bò thật",
+        f"lib-{tag}-2": "Vì da nhạy cảm nên dùng kem",
+        f"lib-{tag}-3": "Vi da co ngan the",
+    }
+    async with sessions.begin() as db:
+        records = await db.scalars(select(Advertisement).where(Advertisement.library_id.in_(copies)))
+        for record in records:
+            record.title = copies[record.library_id]
+    service = LocalSearchService(settings=make_local_search_settings(),
+        policy_registry=make_policy_registry(make_storable_policy("toolzerhub"), make_storable_policy("rapidapi")),
+        session_factory=sessions.begin, clock=lambda: now)
+    for keyword in ("Ví da", "vi da", "Bóp da"):
+        result = await service.search(LocalSearchQuery(keyword=keyword))
+        assert {ad.library_id for ad in result.items if ad.library_id in copies} == {
+            f"lib-{tag}-1", f"lib-{tag}-3",
+        }
