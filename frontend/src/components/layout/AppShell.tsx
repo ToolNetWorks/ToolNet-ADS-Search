@@ -39,9 +39,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const searchUsage = usage?.operations.find((op) => op.operation_kind === "search");
   const planName = subscription?.plan.display_name ?? (authenticated ? "Chưa kích hoạt gói" : "Chưa đăng nhập");
-  const usageRatio = searchUsage?.daily_limit
-    ? searchUsage.used_today / searchUsage.daily_limit
-    : 0;
+  const limit = searchUsage?.cycle_limit ?? searchUsage?.daily_limit;
+  const used = searchUsage?.cycle_used ?? searchUsage?.used_today ?? 0;
+  const usageRatio = limit ? used / limit : 0;
   const quotaColor = usageRatio >= 0.9 ? "#DC2626" : usageRatio >= 0.7 ? "#F59E0B" : "#16A34A";
 
   const navBody = (
@@ -96,18 +96,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {searchUsage && (
             <div className="mt-2 space-y-1.5 text-xs text-zinc-600 tabular-nums">
               <div className="flex items-center justify-between">
-                <span>Quota hôm nay</span>
+                <span>{searchUsage.cycle_limit != null ? "Lượt tìm trong chu kỳ" : "Lượt tìm hôm nay"}</span>
                 <span className="font-medium text-zinc-900">
-                  {searchUsage.used_today} /{" "}
-                  {searchUsage.daily_limit === null ? "Fair-use" : searchUsage.daily_limit}
+                  {used} / {limit ?? "Theo gói"}
                 </span>
               </div>
-              {searchUsage.daily_limit !== null && searchUsage.daily_limit > 0 && (
+              {limit != null && limit > 0 && (
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
                   <div
                     className="h-full transition-[width]"
                     style={{
-                      width: `${Math.min(100, Math.round((searchUsage.used_today / searchUsage.daily_limit) * 100))}%`,
+                      width: `${Math.min(100, Math.round(usageRatio * 100))}%`,
                       backgroundColor: quotaColor,
                     }}
                   />
@@ -198,8 +197,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-2 text-xs text-zinc-500">
               <LayoutGrid className="h-3.5 w-3.5 text-zinc-400" />
               <span className="font-medium text-zinc-900">ToolNet ADS Search</span>
-              <span className="hidden sm:inline text-zinc-400">/</span>
-              <span className="hidden sm:inline">Kho dữ liệu nội bộ ưu tiên Local-first</span>
+
             </div>
           </div>
 

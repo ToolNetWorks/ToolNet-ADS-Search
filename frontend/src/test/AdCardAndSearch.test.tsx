@@ -159,7 +159,8 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
     fireEvent.click(screen.getByRole("button", { name: /Tải video/i }));
     await waitFor(() => {
       expect(resolveSpy).toHaveBeenCalledTimes(1);
-      expect(screen.getByText(/DOWNLOAD_UNAVAILABLE/i)).toBeInTheDocument();
+      expect(screen.getByText(/Chưa có CDN hợp lệ/i)).toBeInTheDocument();
+      expect(screen.queryByText(/DOWNLOAD_UNAVAILABLE/i)).not.toBeInTheDocument();
     });
   });
 

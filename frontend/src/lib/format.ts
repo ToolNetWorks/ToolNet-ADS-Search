@@ -122,7 +122,7 @@ export function translateMissingReasons(
 ): string {
   if (!reasonCodes || reasonCodes.length === 0) return fallback;
   const labels = reasonCodes
-    .map((code) => MISSING_REASON_LABELS[code] ?? code.replace(/_/g, " "))
+    .map((code) => MISSING_REASON_LABELS[code] ?? fallback)
     .filter((item, idx, arr) => Boolean(item) && arr.indexOf(item) === idx);
   return labels.length > 0 ? labels.join("; ") : fallback;
 }

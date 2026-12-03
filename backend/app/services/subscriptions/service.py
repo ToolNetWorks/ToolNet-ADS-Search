@@ -81,6 +81,7 @@ def _plan_row_to_summary(row: SubscriptionPlanRow) -> SubscriptionPlanSummary:
         currency=row.currency,
         is_active=row.is_active,
         is_public=row.is_public,
+        cycle_search_limit=row.cycle_search_limit,
         daily_search_limit=row.daily_search_limit,
         daily_image_recognition_limit=row.daily_image_recognition_limit,
         daily_video_recognition_limit=row.daily_video_recognition_limit,
@@ -120,6 +121,7 @@ def _plan_to_entitlements(
         subscription_status=status,
         can_use_advanced_filters=is_active and plan.can_use_advanced_filters,
         can_use_competitor_analytics=is_active and plan.can_use_competitor_analytics,
+        cycle_search_limit=plan.cycle_search_limit if is_active else None,
         daily_search_limit=plan.daily_search_limit if is_active else 0,
         daily_image_recognition_limit=plan.daily_image_recognition_limit if is_active else 0,
         daily_video_recognition_limit=plan.daily_video_recognition_limit if is_active else 0,
@@ -196,6 +198,17 @@ def _fail_closed_entitlements() -> ResolvedEntitlementSnapshot:
             max_concurrent_requests=1,
         ),
     )
+
+
+def _search_period(subscription: TenantSubscriptionSummary, now: datetime) -> tuple[datetime, datetime]:
+    if subscription.plan.cycle_search_limit is None:
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        return start, start + timedelta(days=1)
+    if subscription.starts_at is None:
+        raise SubscriptionExpiredError()
+    period = timedelta(days=subscription.plan.billing_cycle_days)
+    start = subscription.starts_at + ((now - subscription.starts_at) // period) * period
+    return start, start + period
 
 
 class SubscriptionService:
@@ -385,6 +398,7 @@ class SubscriptionService:
         provider_name: str | None = None,
         upstream_provider_quota_remaining: int | None = None,
         reject_duplicate: bool = False,
+        reserve_search: bool = False,
     ) -> QuotaConsumptionResult:
         """Enforce customer subscription limits separately from upstream provider quota."""
         if (
@@ -392,6 +406,12 @@ class SubscriptionService:
             and upstream_provider_quota_remaining < max(1, upstream_requests_made)
         ):
             raise UpstreamProviderQuotaExhaustedError()
+
+        if operation_kind == "search" and units == 1:
+            result = await self._meter_search(actor, idempotency_key, reserve_search)
+            if result.duplicate_replayed and reject_duplicate:
+                raise DuplicateIdempotencyKeyError()
+            return result
 
         entitlements = await self.resolve_entitlements(actor.tenant_id)
         if entitlements.subscription_status != "active":
@@ -436,6 +456,36 @@ class SubscriptionService:
             duplicate_replayed=replayed,
         )
 
+    async def _meter_search(self, actor: AuthenticatedActor, key: str, reserve: bool) -> QuotaConsumptionResult:
+        sub = await self.get_tenant_subscription(actor.tenant_id)
+        if sub is None or sub.status != "active":
+            raise SubscriptionExpiredError()
+        now = self._clock().astimezone(UTC)
+        start, end = _search_period(sub, now)
+        cycle = sub.plan.cycle_search_limit is not None
+        limit = sub.plan.cycle_search_limit if cycle else sub.plan.daily_search_limit
+        async with self._session_factory() as session:
+            repo = UsageMeteringRepository(session)
+            status, token, used = await repo.reserve_search(
+                actor.tenant_id, actor.user_id, key, start, end, now, limit,
+            )
+            if status == "pending":
+                raise DuplicateIdempotencyKeyError()
+            if status == "exhausted":
+                error = SearchQuotaExceededError()
+                error.message = f"Còn 0 lượt tìm kiếm. Hạn mức được cấp lại lúc {end:%H:%M ngày %d/%m/%Y} UTC."
+                raise error
+            if token is not None and not reserve:
+                await repo.finish_search(token, success=True)
+        return QuotaConsumptionResult(operation_kind="search", usage_day_utc=now.date(),
+            used_today=used, remaining_today=max(0, limit - used) if limit is not None else None,
+            daily_limit=sub.plan.daily_search_limit, duplicate_replayed=status == "replay",
+            reservation_id=token if reserve else None, uses_cycle=cycle)
+
+    async def finish_search(self, token: UUID, *, success: bool) -> None:
+        async with self._session_factory() as session:
+            await UsageMeteringRepository(session).finish_search(token, success=success)
+
     async def get_usage_summary(self, actor: AuthenticatedActor) -> WorkspaceUsageSummary:
         now = self._clock().astimezone(UTC)
         usage_day = now.date()
@@ -445,6 +495,17 @@ class SubscriptionService:
                 tenant_id=actor.tenant_id, user_id=actor.user_id, usage_day_utc=usage_day
             )
 
+        cycle_used = None
+        cycle_end = None
+        if entitlements.cycle_search_limit is not None:
+            sub = await self.get_tenant_subscription(actor.tenant_id)
+            if sub is not None:
+                start, end = _search_period(sub, now)
+                async with self._session_factory() as session:
+                    cycle_used = await UsageMeteringRepository(session).period_search_usage(
+                        actor.tenant_id, actor.user_id, start, end,
+                    )
+                cycle_end = end
         items: list[OperationUsageSummary] = []
         for op_kind, limit_field in _OPERATION_LIMIT_FIELD.items():
             used = used_map.get(op_kind, 0)
@@ -456,6 +517,9 @@ class SubscriptionService:
                     used_today=used,
                     daily_limit=limit,
                     remaining_today=rem,
+                    cycle_used=cycle_used if op_kind == "search" else None,
+                    cycle_limit=entitlements.cycle_search_limit if op_kind == "search" else None,
+                    cycle_resets_at=cycle_end if op_kind == "search" else None,
                 )
             )
         return WorkspaceUsageSummary(

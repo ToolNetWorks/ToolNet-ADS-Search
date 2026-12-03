@@ -14,6 +14,7 @@ from tests.fixtures.collector import make_policy_registry, make_storable_policy
 from tests.fixtures.local_search import (
     make_local_first_response,
     make_local_query,
+    make_local_search_ad,
     make_local_search_settings,
 )
 
@@ -33,6 +34,7 @@ async def test_customer_search_only_supplements_after_server_quota_gates(gate):
     orchestrator = LocalFirstSearchOrchestrator(
         local_service=local, search_service=AsyncMock(), collector_service=AsyncMock()
     )
+    orchestrator.cached_search = AsyncMock(return_value=None)
     orchestrator.search = AsyncMock(return_value=local_result)
     charged = SimpleNamespace(duplicate_replayed=False)
     reservation = SimpleNamespace(duplicate_replayed=gate == "replay")
@@ -110,3 +112,32 @@ def test_media_download_suffix_grant_and_analytics_missing_reasons():
     assert "missing_impressions_evidence" in ad.analytics.estimated_metrics.estimated_total_spend.reason_codes
     assert "missing_verified_cpm_benchmark" in ad.analytics.estimated_metrics.estimated_total_spend.reason_codes
     assert ad.analytics.burst_index.reason_codes == ("insufficient_baseline_window_coverage",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gateway_failure", [False, True])
+async def test_cycle_search_settles_once_and_does_not_reserve_a_refresh(gateway_failure):
+    query = make_local_query("Dép nam")
+    local = make_local_first_response([], query=query, evaluated_at=datetime.now(UTC))
+    ads = [] if gateway_failure else [make_local_search_ad("12345", last_seen_at=datetime.now(UTC))]
+    cached = local.model_copy(update={"items": ads, "returned_count": len(ads),
+                                      "upstream_status": "failed_quota_exceeded" if gateway_failure else "succeeded",
+                                      "gateway_cache_state": None if gateway_failure else "hit"})
+    orchestrator = LocalFirstSearchOrchestrator(
+        local_service=SimpleNamespace(search=AsyncMock(return_value=local),
+                                      settings=make_local_search_settings(ads_live_requests_enabled=True, collector_enabled=True)),
+        search_service=AsyncMock(), collector_service=AsyncMock(),
+    )
+    orchestrator.cached_search = AsyncMock(return_value=None if gateway_failure else cached)
+    orchestrator.search = AsyncMock(return_value=cached)
+    key = uuid4()
+    subscriptions = SimpleNamespace(
+        consume_customer_quota=AsyncMock(return_value=SimpleNamespace(
+            reservation_id=key, uses_cycle=True, duplicate_replayed=False)),
+        finish_search=AsyncMock(),
+    )
+    actor = SimpleNamespace(tenant_id=uuid4(), user_id=uuid4(), role="customer")
+    await CustomerSearchService(orchestrator, subscriptions, AsyncMock()).search(actor, query, idempotency_key="one")
+    subscriptions.consume_customer_quota.assert_awaited_once()
+    subscriptions.finish_search.assert_awaited_once_with(key, success=not gateway_failure)
+    assert orchestrator.search.await_count == int(gateway_failure)

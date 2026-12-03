@@ -35,3 +35,9 @@ Status: **DONE — Neon schema verified** (offline & PostgreSQL 17 integration v
   - `.venv/bin/alembic upgrade head`: `9e61a1f84c20 -> 4f799bf2c318 -> 661b47270aac (head)`.
   - `.venv/bin/alembic check`: `No new upgrade operations detected.`
   - Read-only pooled smoke test (`SET TRANSACTION READ ONLY`): verified `neon_db= toolnet-ads-search`, `alembic_version= 661b47270aac`, all `37` ORM tables present with **0 rows across all tables**, `SubscriptionService.list_plans()` returned `()`, and all live flags (`ads_live`, `vision_live`, `collector_live`, `video_source_live`) remained `False`.
+
+## FREE commercial search
+
+The search allowance is configured in `subscription_plans.cycle_search_limit`. Migration `a81c6279de30` updates the existing FREE plan to 100 searches per 30-day period anchored to subscription start. The meter counts historical search units in the same period. A short database transaction serializes admission per customer and records a zero-unit reservation. A successful search settles one unit in the ledger and daily reporting counter. Failed searches release their slot and abandoned reservations expire. The calculation uses the same ledger for local, cached and fresh results.
+
+Gateway keyword searches first probe the scope- and revision-specific cache. A miss never invokes a provider in cache-only mode. Normal collection stays subject to the Gateway daily request budget and native provider limits. FREE keyword submissions use the search allowance for both paths. Period and remaining-use information comes from the authenticated subscription API.

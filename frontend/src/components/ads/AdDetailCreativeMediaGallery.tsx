@@ -271,12 +271,6 @@ export function AdDetailCreativeMediaGallery({
               {ad.last_seen_at ? new Date(ad.last_seen_at).toLocaleDateString("vi-VN") : "—"}
             </dd>
           </div>
-          <div className="flex items-center justify-between py-2">
-            <dt className="text-zinc-500">Nguồn dữ liệu</dt>
-            <dd className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-800">
-              {ad.provider}
-            </dd>
-          </div>
         </dl>
       </div>
     </div>

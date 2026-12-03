@@ -88,7 +88,7 @@ export function CalibrationPanel({
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
-          ? `${err.code}: ${err.message}`
+          ? err.message
           : "Không thể hiệu chỉnh benchmark từ dữ liệu đã nhập.",
       );
     } finally {

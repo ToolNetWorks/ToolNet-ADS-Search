@@ -51,6 +51,8 @@ class SubscriptionPlanRow(UUIDPrimaryKey, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     is_public: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
 
+    cycle_search_limit: Mapped[int | None] = mapped_column(Integer)
+
     # Daily quotas (NULL means unlimited within fair-use / provider limits)
     daily_search_limit: Mapped[int | None] = mapped_column(Integer)
     daily_image_recognition_limit: Mapped[int | None] = mapped_column(Integer)

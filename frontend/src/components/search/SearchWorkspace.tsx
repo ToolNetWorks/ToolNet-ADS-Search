@@ -42,10 +42,10 @@ type InputMethod = "keyword" | "image" | "video_url";
 type WorkspaceViewMode = "discovery" | "search";
 
 const DISCOVERY_TABS: Array<{ id: DiscoveryTab; label: string; hint: string }> = [
-  { id: "all", label: "Tất cả quảng cáo", hint: "Khám phá ngẫu nhiên từ kho quảng cáo công khai dùng chung" },
+  { id: "all", label: "Tất cả quảng cáo", hint: "Khám phá quảng cáo công khai" },
   { id: "new_5d", label: "Quảng cáo mới", hint: "Quảng cáo mới xác minh trong 5 ngày gần đây" },
   { id: "active", label: "Đang hoạt động", hint: "Các mẫu quảng cáo đang chạy thực tế" },
-  { id: "ready_to_scale", label: "Sẵn sàng Scale", hint: "Quảng cáo có tín hiệu Scaling Score đạt ngưỡng" },
+  { id: "ready_to_scale", label: "Tiềm năng mở rộng", hint: "Quảng cáo có tín hiệu Scaling Score đạt ngưỡng" },
   { id: "weekly_breakout", label: "Đang bứt phá", hint: "Quảng cáo có tốc độ tăng trưởng bứt phá" },
 ];
 
@@ -67,7 +67,7 @@ const SORT_OPTIONS: Array<{ value: LocalSortField; label: string }> = [
 ];
 
 export function SearchWorkspace() {
-  const { authenticated, loading: authLoading, subscription } = useAuth();
+  const { authenticated, loading: authLoading, subscription, refreshWorkspace } = useAuth();
   const [inputMethod, setInputMethod] = useState<InputMethod>("keyword");
 
   // Query state — typing NEVER fires search; only form submit does.
@@ -102,10 +102,6 @@ export function SearchWorkspace() {
   const [items, setItems] = useState<LocalSearchAd[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
-  const [dataSourceKind, setDataSourceKind] = useState<"local" | "gateway" | "hybrid">("local");
-  const [scopeNote, setScopeNote] = useState<string>(
-    "Khám phá ngẫu nhiên thông minh từ kho quảng cáo công khai dùng chung.",
-  );
   const [freshnessLabel, setFreshnessLabel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -113,6 +109,7 @@ export function SearchWorkspace() {
 
   const sessionSeedRef = useRef<string>(createDiscoverySeed());
   const excludeSnapshotRef = useRef<string[]>([]);
+  const submissionKey = useRef<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const canAdvanced = subscription?.plan.can_use_advanced_filters ?? false;
@@ -190,6 +187,7 @@ export function SearchWorkspace() {
         if (mode === "search") {
           const resolvedSort =
             nextSort === "relevance" && !submittedKeyword ? "last_seen_at" : nextSort;
+          if (!append || !submissionKey.current) submissionKey.current = crypto.randomUUID();
           const res = await customerApi.searchAds({
             keyword: submittedKeyword,
             mode: exactMatch ? "exact" : "keyword",
@@ -200,39 +198,20 @@ export function SearchWorkspace() {
             page_size: 20,
             cursor: cursorVal,
             discovery_tab: activeTab,
-          });
+          }, submissionKey.current);
+          if (!append) void refreshWorkspace();
           const upstreamStatus = "upstream_status" in res ? String(res.upstream_status) : "";
-          if (upstreamStatus === "partial_source_restricted" || upstreamStatus === "failed_source_scope") {
-            setErrorMsg(res.returned_count > 0
-              ? "Một số quảng cáo không thể hiển thị; các kết quả phù hợp trong kho vẫn được giữ lại."
-              : "Chưa có quảng cáo phù hợp được phép hiển thị cho tìm kiếm này.");
-          } else if (upstreamStatus.includes("quota_exceeded")) {
-            setErrorMsg("Nguồn tìm kiếm đã hết hạn mức. Vui lòng thử lại sau.");
-          } else if (upstreamStatus.includes("timeout")) {
-            setErrorMsg("Nguồn tìm kiếm phản hồi quá chậm. Vui lòng thử lại.");
-          } else if (upstreamStatus.startsWith("failed_")) {
-            setErrorMsg("Không thể tải thêm quảng cáo từ nguồn tìm kiếm lúc này. Vui lòng thử lại.");
-          } else if (upstreamStatus === "skipped_budget_exhausted" || upstreamStatus === "skipped_daily_gateway_budget") {
-            setErrorMsg("Đã hết lượt tìm kiếm dữ liệu mới. Vui lòng thử lại sau.");
+          if (res.returned_count === 0 && upstreamStatus === "skipped_budget_exhausted") {
+            setErrorMsg(subscription?.plan.daily_upstream_refresh_limit === 0
+              ? "Gói hiện tại có 0 lượt tìm dữ liệu mới mỗi ngày."
+              : "Còn 0 lượt tìm dữ liệu mới. Hạn mức được cấp lại lúc 07:00 hằng ngày (giờ Việt Nam).");
+          } else if (res.returned_count === 0 && (upstreamStatus.startsWith("failed_") || upstreamStatus === "skipped_daily_gateway_budget")) {
+            setErrorMsg("Dịch vụ tìm kiếm dữ liệu mới đang tạm gián đoạn.");
           }
           setViewMode("search");
           setItems((prev) => (append ? mergeUniqueAds(prev, res.items) : res.items));
           setNextCursor(res.next_cursor);
           setHasMore(res.has_more);
-          setDataSourceKind(res.data_source);
-          setScopeNote(
-            upstreamStatus.startsWith("failed_") || upstreamStatus === "partial_source_restricted"
-              ? "Một phần dữ liệu từ nguồn tìm kiếm không thể hiển thị."
-              : res.returned_count === 0
-              ? "Chưa tìm thấy quảng cáo phù hợp với từ khóa của bạn."
-              : upstreamStatus === "succeeded_temporary"
-              ? "Kết quả chuẩn hóa từ Gateway, chỉ hiển thị tạm thời và không lưu vào kho dùng chung."
-              : res.data_source === "gateway"
-              ? "Kết quả tìm kiếm mới từ nguồn dữ liệu công khai và đã cập nhật vào kho dùng chung."
-              : res.data_source === "hybrid"
-                ? "Kết hợp kết quả trong kho dùng chung và dữ liệu mới thu thập theo từ khóa của bạn."
-                : "Kết quả tìm kiếm từ kho quảng cáo dùng chung theo từ khóa của bạn.",
-          );
           setFreshnessLabel(
             res.last_observed_at ? formatShortDate(res.last_observed_at) : null,
           );
@@ -246,7 +225,7 @@ export function SearchWorkspace() {
                 country: filters.country ?? undefined,
                 mode: exactMatch ? "exact" : "keyword",
                 returned_count: res.returned_count,
-                status: res.returned_count > 0 ? "completed" : "empty",
+                status: upstreamStatus.startsWith("failed_") ? "failed" : res.returned_count > 0 ? "completed" : "empty",
                 replay_query: {
                   provider: "auto",
                   country: filters.country ?? "VN",
@@ -285,11 +264,6 @@ export function SearchWorkspace() {
           setItems((prev) => (append ? mergeUniqueAds(prev, feed.items) : feed.items));
           setNextCursor(feed.next_cursor);
           setHasMore(feed.has_more);
-          setDataSourceKind("local");
-          setScopeNote(
-            feed.disclaimer ||
-              "Khám phá ngẫu nhiên thông minh từ kho quảng cáo công khai dùng chung.",
-          );
           setFreshnessLabel(
             feed.last_observed_at ? formatShortDate(feed.last_observed_at) : null,
           );
@@ -301,7 +275,9 @@ export function SearchWorkspace() {
           setHasMore(false);
         }
         if (err instanceof ApiClientError) {
-          setErrorMsg("Không thể tải dữ liệu quảng cáo lúc này. Vui lòng thử lại.");
+          setErrorMsg(err.code === "SEARCH_QUOTA_EXCEEDED"
+            ? err.message
+            : "Không thể tải dữ liệu quảng cáo lúc này. Vui lòng thử lại.");
         } else {
           setErrorMsg("Không thể tải dữ liệu quảng cáo lúc này.");
         }
@@ -315,6 +291,8 @@ export function SearchWorkspace() {
     },
     [
       authenticated,
+      subscription,
+      refreshWorkspace,
       buildFiltersPayload,
       exactMatch,
       items,
@@ -394,7 +372,7 @@ export function SearchWorkspace() {
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!authenticated) {
-      setErrorMsg("Vui lòng đăng nhập để tìm kiếm trong kho ADS Intelligence.");
+      setErrorMsg("Vui lòng đăng nhập để tìm kiếm quảng cáo.");
       return;
     }
     setAiSuggestionNote(null);
@@ -445,10 +423,6 @@ export function SearchWorkspace() {
             : "Không đủ căn cứ xác định sản phẩm chính từ ảnh.",
         );
         setViewMode("search");
-        setDataSourceKind(res.local_search?.data_source ?? "local");
-        setScopeNote(
-          "Kết quả khớp từ nhận diện hình ảnh sản phẩm (tự động đồng bộ vào kho dùng chung).",
-        );
         if (primary) setKeyword(primary);
         setItems(res.local_search?.items ?? []);
         setHasMore(res.local_search?.has_more ?? false);
@@ -458,7 +432,7 @@ export function SearchWorkspace() {
         setNextCursor(null);
         setHasMore(false);
         setErrorMsg(
-          err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Nhận diện ảnh thất bại.",
+          err instanceof ApiClientError ? err.message : "Nhận diện ảnh thất bại.",
         );
       } finally {
         setBusy(false);
@@ -474,8 +448,6 @@ export function SearchWorkspace() {
       if (videoUrlInput.trim()) {
         const res = await customerApi.searchVideoUrl(videoUrlInput.trim(), targetCountry);
         setViewMode("search");
-        setDataSourceKind("local");
-        setScopeNote("Kết quả tìm kiếm từ video/Reels URL (tự động đồng bộ vào kho dùng chung).");
         setAiSuggestionNote(
           res.url_recognition.recognition.product_name
             ? `Sản phẩm nhận diện từ URL: "${res.url_recognition.recognition.product_name}"`
@@ -488,10 +460,6 @@ export function SearchWorkspace() {
         const res = await customerApi.searchVideoFile(selectedFile, targetCountry);
         const primary = res.recognition.keywords.primary_keyword;
         setViewMode("search");
-        setDataSourceKind(res.local_search?.data_source ?? "local");
-        setScopeNote(
-          "Kết quả khớp từ phân tích video sản phẩm (tự động đồng bộ vào kho dùng chung).",
-        );
         if (primary) setKeyword(primary);
         setAiSuggestionNote(
           primary
@@ -509,7 +477,7 @@ export function SearchWorkspace() {
       setNextCursor(null);
       setHasMore(false);
       setErrorMsg(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Xử lý video/URL thất bại.",
+        err instanceof ApiClientError ? err.message : "Xử lý video/URL thất bại.",
       );
     } finally {
       setBusy(false);
@@ -549,8 +517,8 @@ export function SearchWorkspace() {
             </h1>
             <p className="text-xs text-zinc-500">
               {viewMode === "discovery"
-                ? "Khám phá ngẫu nhiên các mẫu quảng cáo thực tế từ kho dùng chung • Nhấn Làm mới để đổi nhóm quảng cáo"
-                : "Kết quả tìm kiếm trực tiếp theo từ khóa / bộ lọc của bạn và tự động cập nhật vào kho dùng chung"}
+                ? "Nhấn Làm mới để xem nhóm quảng cáo khác."
+                : "Quảng cáo phù hợp với từ khóa và bộ lọc bạn đã chọn."}
             </p>
           </div>
 
@@ -728,7 +696,7 @@ export function SearchWorkspace() {
             </div>
           )}
 
-          {/* Platform Filter Bar — Default All platforms */}
+          {/* Platform Filter Bar — Default Tất cả nền tảng */}
           <div className="flex flex-col gap-2 border-t border-zinc-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-xs font-medium text-zinc-500">Nền tảng:</span>
@@ -741,7 +709,7 @@ export function SearchWorkspace() {
                     : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
                 }`}
               >
-                All platforms
+                Tất cả nền tảng
               </button>
               {ALL_META_PLATFORMS.map((p) => {
                 const active = selectedPlatforms.includes(p.id);
@@ -913,9 +881,9 @@ export function SearchWorkspace() {
       {!authenticated && (
         <div className="flex flex-col items-start justify-between gap-3 rounded-xl border border-zinc-300 bg-white p-5 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-950">Đăng nhập để sử dụng kho dữ liệu ADS Intelligence</h2>
+            <h2 className="text-sm font-semibold text-zinc-950">Đăng nhập để tìm kiếm quảng cáo</h2>
             <p className="text-xs text-zinc-500">
-              Hệ thống kiểm soát quyền theo tài khoản và hạn mức gói thuê tháng phía backend.
+              Xem tính năng và hạn mức trong gói dịch vụ của bạn.
             </p>
           </div>
           <div className="flex gap-2">
@@ -1082,15 +1050,8 @@ export function SearchWorkspace() {
             <span className="inline-flex items-center gap-2">
               <Database className="h-3.5 w-3.5 shrink-0 text-[#0866FF]" />
               <span className="rounded bg-[#0866FF]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#0866FF]">
-                {viewMode === "discovery"
-                  ? "Khám phá quảng cáo"
-                  : dataSourceKind === "gateway"
-                    ? "Tìm kiếm mới + Kho dùng chung"
-                    : dataSourceKind === "hybrid"
-                      ? "Kho dùng chung + Tìm kiếm mới"
-                      : "Tìm kiếm trong kho"}
+                {viewMode === "discovery" ? "Khám phá quảng cáo" : "Kết quả tìm kiếm"}
               </span>
-              <span>{scopeNote}</span>
             </span>
             <span className="tabular-nums text-[11px] text-zinc-500">
               {freshnessLabel ? `Quan sát gần nhất: ${freshnessLabel} • ` : ""}
@@ -1127,7 +1088,7 @@ export function SearchWorkspace() {
               <div className="rounded-xl border border-zinc-200 bg-white p-10 text-center">
                 <Database className="mx-auto h-8 w-8 text-zinc-300" />
                 <div className="mt-2 text-sm font-medium text-zinc-900">
-                  Không có quảng cáo phù hợp với tiêu chí đang chọn
+                  Không tìm thấy quảng cáo phù hợp.
                 </div>
                 <p className="mt-1 text-xs text-zinc-500">
                   Thử nới lỏng bộ lọc, chọn Tất cả định dạng hoặc nhấn Làm mới quảng cáo.

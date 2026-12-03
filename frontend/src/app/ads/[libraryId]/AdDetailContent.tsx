@@ -113,7 +113,7 @@ function describeDetailError(error: unknown): DetailErrorState {
     return {
       title: "Quảng cáo không tồn tại",
       description:
-        "Không tìm thấy quảng cáo với Library ID này trong kho dữ liệu. Kiểm tra lại đường dẫn hoặc quay về thư viện.",
+        "Không tìm thấy quảng cáo có mã này. Kiểm tra lại đường dẫn hoặc quay về thư viện.",
       code: error.code,
       action: "retry",
     };
@@ -355,7 +355,7 @@ export function AdDetailContent() {
       }
       if (relatedMode === "creative_group" && !ad.creative_group_id) {
         setRelatedAds([]);
-        setRelatedNote("Chưa có nhóm creative đã được so sánh trong kho ADS.");
+        setRelatedNote("Chưa có nhóm creative đã được so sánh.");
         return;
       }
       try {
@@ -401,7 +401,7 @@ export function AdDetailContent() {
   const handleEnrichFromGateway = async () => {
     if (!ad || enrichBusy) return;
     setEnrichBusy(true);
-    setEnrichNote("Đang truy vấn bổ sung từ Gateway...");
+    setEnrichNote("Đang cập nhật chi tiết quảng cáo…");
     try {
       const res = await customerApi.enrichAdDetail(ad.library_id, ad.platform, "auto");
       setAd(res.ad);
@@ -413,7 +413,7 @@ export function AdDetailContent() {
       if (capRes) setCaps(capRes);
     } catch (err) {
       setEnrichNote(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể làm mới từ Gateway.",
+        err instanceof ApiClientError ? err.message : "Chưa thể cập nhật quảng cáo.",
       );
     } finally {
       setEnrichBusy(false);
@@ -437,7 +437,7 @@ export function AdDetailContent() {
       return;
     }
     setRelatedBusy(true);
-    setRelatedNote("Đang tải thêm dữ liệu liên quan qua Gateway...");
+    setRelatedNote("Đang tải quảng cáo liên quan…");
     try {
       const response = await customerApi.searchAds({
         keyword: null,
@@ -446,14 +446,14 @@ export function AdDetailContent() {
       });
       setRelatedNote(
         response.upstream_attempted
-          ? "Đã tải thêm dữ liệu vào kho ADS dùng chung."
-          : "Gateway không được gọi; hiển thị dữ liệu Neon hiện có.",
+          ? "Đã cập nhật quảng cáo liên quan."
+          : "Đang hiển thị quảng cáo hiện có.",
       );
       setRelatedReloadKey((value) => value + 1);
     } catch (err) {
       setRelatedNote(
         err instanceof ApiClientError
-          ? `${err.code}: ${err.message}`
+          ? err.message
           : "Không thể tải thêm quảng cáo liên quan.",
       );
     } finally {
@@ -492,7 +492,7 @@ export function AdDetailContent() {
       await customerApi.reportDownloadComplete(res.request_id).catch(() => null);
       setDlMessage(`Đã bắt đầu tải ${res.safe_filename}`);
     } catch (err) {
-      setDlMessage(err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể tải media.");
+      setDlMessage(err instanceof ApiClientError ? err.message : "Không thể tải media.");
     }
   };
 
@@ -524,9 +524,6 @@ export function AdDetailContent() {
             <div className="min-w-0 space-y-1.5">
               <div className="text-sm font-semibold text-zinc-950">{resolvedError.title}</div>
               <p className="text-xs text-zinc-600">{resolvedError.description}</p>
-              {resolvedError.code && (
-                <p className="font-mono text-[11px] text-zinc-500">Mã: {resolvedError.code}</p>
-              )}
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
@@ -569,7 +566,7 @@ export function AdDetailContent() {
             href="/"
             className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-medium text-zinc-800 hover:bg-zinc-50"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Kho & Tìm kiếm
+            <ArrowLeft className="h-3.5 w-3.5" /> Tìm kiếm quảng cáo
           </Link>
           <span>/</span>
           <span className="font-semibold text-zinc-950">Chi tiết quảng cáo</span>
@@ -875,12 +872,6 @@ export function AdDetailContent() {
                 <dt className="text-zinc-500">Lần quét gần nhất</dt>
                 <dd className="tabular-nums font-medium text-zinc-950">{formatShortDate(ad.last_seen_at)}</dd>
               </div>
-              <div className="flex items-center justify-between py-2">
-                <dt className="text-zinc-500">Nguồn dữ liệu</dt>
-                <dd className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-800">
-                  {ad.provider}
-                </dd>
-              </div>
             </dl>
           </div>
         </div>
@@ -1144,7 +1135,7 @@ export function AdDetailContent() {
                </div>
              ) : (
                <div className="flex flex-col gap-3 rounded-lg border border-zinc-100 bg-zinc-50 p-4 text-xs text-zinc-600 sm:flex-row sm:items-center sm:justify-between">
-                 <span>Chưa ghi nhận quảng cáo liên quan trong kho nội bộ theo tiêu chí đã chọn.</span>
+                 <span>Chưa ghi nhận quảng cáo liên quan theo tiêu chí đã chọn.</span>
                  <button
                    type="button"
                    onClick={() => void loadRelatedFromGateway()}
@@ -1152,7 +1143,7 @@ export function AdDetailContent() {
                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
                  >
                    {relatedBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                   Tải thêm qua Gateway
+                   Tải thêm quảng cáo
                  </button>
                </div>
              )}

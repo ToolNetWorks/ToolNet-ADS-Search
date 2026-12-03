@@ -769,3 +769,40 @@ async def test_pg_ai_search_routes_reserve_quota_and_reject_duplicate_idempotenc
             idempotency_key="after-cap",
             reject_duplicate=True,
         )
+
+
+@pytest.mark.asyncio
+async def test_free_cycle_reserves_last_slot_and_only_settles_success(pg_session_factory):
+    now = _Clock(datetime(2026, 12, 2, 16, tzinfo=UTC))
+    tx = tx_factory(pg_session_factory)
+    settings = Settings(_env_file=None)
+    service = SubscriptionService(settings=settings, session_factory=tx, clock=now)
+    await service.seed_plans([_sample_plans()[0].model_copy(update={
+        "daily_search_limit": None, "cycle_search_limit": 2, "daily_upstream_refresh_limit": 0,
+    })])
+    auth = AuthService(settings=settings, session_factory=tx, rate_limiter=PostgresRateLimiter(session_factory=tx),
+                       explicit_jwt_secret=TEST_JWT_SECRET, clock=now,
+                       on_tenant_registered=service.provision_default_free_subscription)
+    reg = await auth.register(RegisterRequest(email="cycle@example.com", password="StrongPass123!", full_name="Buyer"))
+    actor = AuthenticatedActor(tenant_id=reg.user.tenant_id, user_id=reg.user.user_id,
+        session_id=reg.session_id, role=reg.user.role, email=reg.user.email, full_name=reg.user.full_name)
+
+    async def reserve(key):
+        return await service.consume_customer_quota(actor, operation_kind="search", idempotency_key=key, reserve_search=True)
+
+    first = await reserve("first")
+    await service.finish_search(first.reservation_id, success=True)
+    assert (await reserve("first")).duplicate_replayed
+    now.advance(days=29)
+    last = await reserve("second")
+    with pytest.raises(SearchQuotaExceededError):
+        await reserve("third")
+    await service.finish_search(last.reservation_id, success=False)
+    retry = await reserve("second")
+    await service.finish_search(retry.reservation_id, success=True)
+    usage = await service.get_usage_summary(actor)
+    search = next(row for row in usage.operations if row.operation_kind == "search")
+    assert search.cycle_used == search.cycle_limit == 2 and search.used_today == 1
+    assert search.cycle_resets_at == now() + timedelta(days=1)
+    now.advance(days=1)
+    assert (await reserve("next-cycle")).remaining_today == 1

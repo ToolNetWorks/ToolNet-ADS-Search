@@ -158,7 +158,7 @@ export function AdCard({
         const isUnavailable = err.code === "DOWNLOAD_UNAVAILABLE" || err.status === 403 || err.status === 422;
         setDlState({
           status: isUnavailable ? "unavailable" : "error",
-          message: `${err.code}: ${err.message}`,
+          message: err.message,
         });
       } else {
         setDlState({ status: "error", message: "Không thể khởi tạo lượt tải." });

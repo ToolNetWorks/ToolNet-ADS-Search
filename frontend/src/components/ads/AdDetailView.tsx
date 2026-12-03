@@ -85,7 +85,7 @@ function describeDetailError(error: unknown): DetailErrorState {
     return {
       title: "Quảng cáo không tồn tại",
       description:
-        "Không tìm thấy quảng cáo với Library ID này trong kho dữ liệu. Kiểm tra lại đường dẫn hoặc quay về thư viện.",
+        "Không tìm thấy quảng cáo có mã này. Kiểm tra lại đường dẫn hoặc quay về thư viện.",
       code: error.code,
       action: "retry",
     };
@@ -197,7 +197,7 @@ export function AdDetailView() {
       }
       if (relatedMode === "creative_group" && !ad.creative_group_id) {
         setRelatedAds([]);
-        setRelatedNote("Chưa có nhóm creative đã được so sánh trong kho ADS.");
+        setRelatedNote("Chưa có nhóm creative đã được so sánh.");
         return;
       }
       try {
@@ -239,7 +239,7 @@ export function AdDetailView() {
   const handleEnrichFromGateway = async () => {
     if (!ad || enrichBusy) return;
     setEnrichBusy(true);
-    setEnrichNote("Đang truy vấn bổ sung từ Gateway...");
+    setEnrichNote("Đang cập nhật chi tiết quảng cáo…");
     try {
       const res = await customerApi.enrichAdDetail(ad.library_id, ad.platform, "auto");
       setAd(res.ad);
@@ -251,7 +251,7 @@ export function AdDetailView() {
       if (capRes) setCaps(capRes);
     } catch (err) {
       setEnrichNote(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể làm mới từ Gateway.",
+        err instanceof ApiClientError ? err.message : "Chưa thể cập nhật quảng cáo.",
       );
     } finally {
       setEnrichBusy(false);
@@ -275,7 +275,7 @@ export function AdDetailView() {
       return;
     }
     setRelatedBusy(true);
-    setRelatedNote("Đang tải thêm dữ liệu liên quan qua Gateway...");
+    setRelatedNote("Đang tải quảng cáo liên quan…");
     try {
       const response = await customerApi.searchAds({
         keyword: null,
@@ -284,14 +284,14 @@ export function AdDetailView() {
       });
       setRelatedNote(
         response.upstream_attempted
-          ? "Đã tải thêm dữ liệu vào kho ADS dùng chung."
-          : "Gateway không được gọi; hiển thị dữ liệu Neon hiện có.",
+          ? "Đã cập nhật quảng cáo liên quan."
+          : "Đang hiển thị quảng cáo hiện có.",
       );
       setRelatedReloadKey((value) => value + 1);
     } catch (err) {
       setRelatedNote(
         err instanceof ApiClientError
-          ? `${err.code}: ${err.message}`
+          ? err.message
           : "Không thể tải thêm quảng cáo liên quan.",
       );
     } finally {
@@ -330,7 +330,7 @@ export function AdDetailView() {
       await customerApi.reportDownloadComplete(res.request_id).catch(() => null);
       setDlMessage(`Đã bắt đầu tải ${res.safe_filename}`);
     } catch (err) {
-      setDlMessage(err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể tải media.");
+      setDlMessage(err instanceof ApiClientError ? err.message : "Không thể tải media.");
     }
   };
 

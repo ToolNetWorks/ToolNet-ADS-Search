@@ -56,6 +56,10 @@ class GatewayClient:
         ):
             raise GatewayUnavailableError()
 
+        if not isinstance(self._transport, httpx.MockTransport) and (
+            parts.netloc != "toolnet-ads-api.onrender.com" or parts.path.rstrip("/") not in {"", self.API_PREFIX}
+        ):
+            raise GatewayUnavailableError()
         path = parts.path.rstrip("/")
         if path.endswith(self.API_PREFIX):
             root = parts.geturl().rstrip("/")
@@ -119,12 +123,12 @@ class GatewayClient:
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         api_key = self._api_key()
-        url = f"{self._base_url()}{path}"
         if (
             not self.settings.ads_live_requests_enabled
             and not isinstance(self._transport, httpx.MockTransport)
         ):
             raise LiveRequestsDisabledError()
+        url = f"{self._base_url()}{path}"
 
         try:
             async with httpx.AsyncClient(
@@ -183,6 +187,7 @@ class GatewayClient:
         cursor: str | None = None,
         provider: str = "toolzerhub",
         publisher_platforms: list[str] | str | None = None,
+        cache_only: bool = False,
     ) -> dict[str, Any]:
         request = self._validate_request(
             SearchRequest,
@@ -196,6 +201,8 @@ class GatewayClient:
             provider=provider,
             publisher_platforms=publisher_platforms,
         )
+        if cache_only:
+            request["cache_only"] = True
         return await self._request("POST", "/ads/search", request)
 
     async def get_ad_details(

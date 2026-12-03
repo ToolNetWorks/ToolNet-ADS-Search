@@ -24,7 +24,7 @@ export default function HistoryPage() {
       setItems(page.items);
     } catch (err) {
       setErrorMsg(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể tải lịch sử.",
+        err instanceof ApiClientError ? err.message : "Không thể tải lịch sử.",
       );
     } finally {
       setBusy(false);
@@ -49,7 +49,7 @@ export default function HistoryPage() {
         [];
       setRerunResults(rerunItems);
     } catch (err) {
-      setErrorMsg(err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Lỗi thực hiện lại.");
+      setErrorMsg(err instanceof ApiClientError ? err.message : "Lỗi thực hiện lại.");
     } finally {
       setBusy(false);
     }
@@ -61,7 +61,7 @@ export default function HistoryPage() {
         <div>
           <h1 className="text-lg font-semibold text-zinc-950">Lịch sử tìm kiếm (TASK 14)</h1>
           <p className="text-xs text-zinc-500">
-            Mở lịch sử không tự gọi API upstream; thực hiện lại truy vấn chạy trên kho Local-first không tiêu tốn AI request.
+            Chọn một lần tìm kiếm để xem lại các quảng cáo phù hợp.
           </p>
         </div>
         {items.length > 0 && (
@@ -106,7 +106,7 @@ export default function HistoryPage() {
                     {h.keyword ?? "(Tìm kiếm không từ khóa / media)"}
                   </td>
                   <td className="px-4 py-3 text-zinc-600">
-                    {h.publisher_platforms.length ? h.publisher_platforms.join(", ") : "All platforms"}
+                    {h.publisher_platforms.length ? h.publisher_platforms.join(", ") : "Tất cả nền tảng"}
                   </td>
                   <td className="px-4 py-3 tabular-nums">{h.returned_count}</td>
                   <td className="px-4 py-3 tabular-nums text-zinc-500">
@@ -147,7 +147,7 @@ export default function HistoryPage() {
       {rerunResults && (
         <section className="space-y-3">
           <h2 className="text-sm font-semibold text-zinc-950">
-            Kết quả thực hiện lại trên kho Local-first ({rerunResults.length})
+            Kết quả tìm lại ({rerunResults.length})
           </h2>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {rerunResults.map((ad) => (

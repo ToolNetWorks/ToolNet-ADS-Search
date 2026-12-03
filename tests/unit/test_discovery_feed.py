@@ -220,6 +220,7 @@ async def test_customer_search_supplement_after_recognition_and_targeted_fanpage
     orchestrator = LocalFirstSearchOrchestrator(
         local_service=local, search_service=AsyncMock(), collector_service=AsyncMock()
     )
+    orchestrator.cached_search = AsyncMock(return_value=None)
     orchestrator.search = AsyncMock(return_value=enriched_resp)
     subscriptions = SimpleNamespace(
         consume_customer_quota=AsyncMock(

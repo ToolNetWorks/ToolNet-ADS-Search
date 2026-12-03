@@ -282,7 +282,7 @@ export function PlannerWorkspace() {
 
   const handleFetchBenchmarkSuggestions = async () => {
     if (!authenticated) {
-      setErrorMsg("Vui lòng đăng nhập để truy vấn Admin Benchmark Registry.");
+      setErrorMsg("Vui lòng đăng nhập để truy vấn số liệu tham chiếu.");
       return;
     }
     setBusyAction("suggest");
@@ -338,7 +338,7 @@ export function PlannerWorkspace() {
         );
       }
     } catch (err) {
-      setErrorMsg(err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể tra cứu Benchmark Registry.");
+      setErrorMsg(err instanceof ApiClientError ? err.message : "Không thể tra cứu số liệu tham chiếu.");
     } finally {
       setBusyAction(null);
     }
@@ -407,7 +407,7 @@ export function PlannerWorkspace() {
 
   const handleBuildAndSaveDraft = async () => {
     if (!authenticated) {
-      setErrorMsg("Đăng nhập để lưu kế hoạch vào tài khoản và kiểm tra Benchmark Registry.");
+      setErrorMsg("Đăng nhập để lưu kế hoạch vào tài khoản và kiểm tra số liệu tham chiếu.");
       return;
     }
     if (instantOutput.validationErrors.length > 0) {
@@ -444,7 +444,7 @@ export function PlannerWorkspace() {
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
-          ? `${err.code}: ${err.message}`
+          ? err.message
           : "Không thể tính toán/lưu kế hoạch lên máy chủ.",
       );
     } finally {
@@ -504,7 +504,7 @@ export function PlannerWorkspace() {
         `Tái lập snapshot thành công cho "${reproduced.plan.plan_name}" — Tổng ngân sách: ${fmtMetricVal(reproduced.plan.total_budget.value, reproduced.plan.currency)}.`,
       );
     } catch (err) {
-      setErrorMsg(err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể tái lập từ snapshot.");
+      setErrorMsg(err instanceof ApiClientError ? err.message : "Không thể tái lập từ snapshot.");
     } finally {
       setBusyAction(null);
     }
@@ -544,7 +544,7 @@ export function PlannerWorkspace() {
               Lập kế hoạch Ngân sách & Dự báo Hiệu suất Chiến dịch
             </h1>
             <p className="text-xs text-[#475467]">
-              Tính toán xác định bằng công thức toán học (Python Decimal), cập nhật tức thời không gọi AI/Gateway mỗi lần chỉnh input.{" "}
+              Ước tính thay đổi ngay khi bạn điều chỉnh kế hoạch.{" "}
               <strong className="text-[#111827]">CVR = Conversations / Reach</strong> (tính trên người tiếp cận, không tính trên Clicks).
             </p>
           </div>
@@ -1200,7 +1200,7 @@ export function PlannerWorkspace() {
 
           {/* Saved Drafts & Reproducibility */}
           <div className="rounded-xl border border-[#e3e8ef] bg-white p-4 space-y-3">
-            <h3 className="text-xs font-bold text-[#111827]">Kế hoạch đã lưu (Neon Campaign Drafts)</h3>
+            <h3 className="text-xs font-bold text-[#111827]">Kế hoạch đã lưu</h3>
             {!authenticated ? (
               <p className="text-xs text-[#667085]">Đăng nhập để lưu, mở lại, tái lập từ snapshot và xuất JSON/CSV.</p>
             ) : loadingDrafts ? (

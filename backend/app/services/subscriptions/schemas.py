@@ -35,6 +35,7 @@ class SubscriptionPlanCreate(BaseModel):
     is_active: bool = True
     is_public: bool = True
 
+    cycle_search_limit: int | None = Field(default=None, ge=0, le=1_000_000)
     daily_search_limit: int | None = Field(default=10, ge=0, le=1_000_000)
     daily_image_recognition_limit: int | None = Field(default=3, ge=0, le=1_000_000)
     daily_video_recognition_limit: int | None = Field(default=1, ge=0, le=1_000_000)
@@ -75,6 +76,7 @@ class SubscriptionPlanUpdate(BaseModel):
     price_amount: Decimal | None = Field(default=None, ge=0)
     is_active: bool | None = None
     is_public: bool | None = None
+    cycle_search_limit: int | None = Field(default=None, ge=0, le=1_000_000)
     daily_search_limit: int | None = Field(default=None, ge=0, le=1_000_000)
     daily_image_recognition_limit: int | None = Field(default=None, ge=0, le=1_000_000)
     daily_video_recognition_limit: int | None = Field(default=None, ge=0, le=1_000_000)
@@ -115,6 +117,7 @@ class SubscriptionPlanSummary(BaseModel):
     currency: str
     is_active: bool
     is_public: bool
+    cycle_search_limit: int | None = Field(default=None, ge=0, le=1_000_000)
     daily_search_limit: int | None
     daily_image_recognition_limit: int | None
     daily_video_recognition_limit: int | None
@@ -165,6 +168,7 @@ class ResolvedEntitlementSnapshot(BaseModel):
     subscription_status: SubscriptionStatus
     can_use_advanced_filters: bool
     can_use_competitor_analytics: bool
+    cycle_search_limit: int | None = Field(default=None, ge=0, le=1_000_000)
     daily_search_limit: int | None
     daily_image_recognition_limit: int | None
     daily_video_recognition_limit: int | None
@@ -185,9 +189,15 @@ class QuotaConsumptionResult(BaseModel):
     daily_limit: int | None = None
     remaining_today: int | None = None
     duplicate_replayed: bool = False
+    reservation_id: UUID | None = None
+    uses_cycle: bool = False
 
 
 class OperationUsageSummary(BaseModel):
+    cycle_used: int | None = None
+    cycle_limit: int | None = None
+    cycle_resets_at: datetime | None = None
+
     model_config = ConfigDict(frozen=True)
 
     operation_kind: UsageOperationKind

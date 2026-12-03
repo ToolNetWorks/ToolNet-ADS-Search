@@ -222,7 +222,7 @@ async function parseErrorResponse(res: Response): Promise<ApiClientError> {
   return new ApiClientError(
     res.status,
     `HTTP_${res.status}`,
-    `Không thể xử lý yêu cầu (HTTP ${res.status}).`,
+    "Không thể xử lý yêu cầu lúc này.",
   );
 }
 
@@ -439,10 +439,10 @@ export const customerApi = {
       body: JSON.stringify(query),
     }),
 
-  searchAds: (query: LocalSearchQueryInput) =>
+  searchAds: (query: LocalSearchQueryInput, submissionKey: string = crypto.randomUUID()) =>
     apiRequest<LocalFirstSearchResponse>("/search/ads", {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": submissionKey },
       body: JSON.stringify(query),
     }),
 

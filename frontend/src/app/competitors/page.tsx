@@ -35,7 +35,7 @@ export default function CompetitorsPage() {
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
-          ? `${err.code}: ${err.message}`
+          ? err.message
           : "Không thể phân tích đối thủ.",
       );
     } finally {

@@ -22,9 +22,10 @@ from backend.app.services.search.local_schemas import (
     LocalFirstSearchResponse,
     LocalSearchAd,
     LocalSearchQuery,
+    SearchExecutionMode,
 )
 from backend.app.services.search.relevance import matches_product
-from backend.app.services.search.schemas import SearchResponse
+from backend.app.services.search.schemas import SearchAd, SearchResponse
 from backend.app.services.search.service import SearchService
 from backend.app.services.search.strategy import LocalFirstStrategy
 from backend.app.utils.url_safety import (
@@ -53,14 +54,13 @@ class LocalFirstSearchOrchestrator:
         self.strategy = strategy or LocalFirstStrategy()
 
     async def search(
-        self, request: LocalFirstSearchRequest
+        self, request: LocalFirstSearchRequest, *, local_result: LocalFirstSearchResponse | None = None,
     ) -> LocalFirstSearchResponse:
         """Run local-first search flow without holding DB locks across Gateway HTTP."""
 
         mode = request.execution_mode or self.settings.local_search_default_mode
-        local_result = await self.local_service.search(
-            request.query, execution_mode=mode
-        )
+        if local_result is None:
+            local_result = await self.local_service.search(request.query, execution_mode=mode)
 
         decision = self.strategy.evaluate(
             request=request,
@@ -122,6 +122,28 @@ class LocalFirstSearchOrchestrator:
                 }
             )
 
+        return await self._merge_pages(request, local_result, mode, gateway_query, responses, gateway_requests_made)
+
+    async def cached_search(
+        self, request: LocalFirstSearchRequest, local: LocalFirstSearchResponse,
+    ) -> LocalFirstSearchResponse | None:
+        if self.search_service is None or self.collector_service is None:
+            return None
+        query = self._build_gateway_query(request.query, self.search_service)
+        try:
+            page = await self.search_service.cached_search(query)
+        except ToolNetError as exc:
+            return local.model_copy(update={"upstream_status": f"failed_{exc.code.lower()}", "partial_result": True})
+        if page is None:
+            return None
+        return await self._merge_pages(request, local, "auto", query, [page], 1)
+
+    async def _merge_pages(
+        self, request: LocalFirstSearchRequest, local_result: LocalFirstSearchResponse,
+        mode: SearchExecutionMode, gateway_query: SearchQuery, responses: list[SearchResponse],
+        gateway_requests_made: int,
+    ) -> LocalFirstSearchResponse:
+        assert self.collector_service is not None
         total_raw_items = sum(len(resp.data.items) for resp in responses)
         # Do not persist unrelated provider results into the shared search library.
         for index, response in enumerate(responses):
@@ -152,10 +174,14 @@ class LocalFirstSearchOrchestrator:
         has_persistable_response = False
         restricted_response_count = 0
         existing_ids = {
-            (item.platform, item.library_id) for item in local_result.items
+            item.library_id for item in local_result.items
         }
         country = request.query.filters.country or self.settings.default_country
-        for page_index, resp in enumerate(responses):
+        pages = []
+        for response in responses:
+            pages.extend(_storage_pages(response, self.local_service.policy_registry.storable_providers()))
+            pages.append(response)
+        for page_index, resp in enumerate(pages):
             if not resp.data.items:
                 continue
             source_policy = self.local_service.policy_registry.get(resp.data.provider)
@@ -216,11 +242,11 @@ class LocalFirstSearchOrchestrator:
             else local_result
         )
         if temporary_ads:
-            existing = {(item.platform, item.library_id) for item in refreshed.items}
+            existing = {item.library_id for item in refreshed.items}
             temporary_ads = [
                 item
                 for item in temporary_ads
-                if (item.platform, item.library_id) not in existing
+                if item.library_id not in existing
             ]
         result_items = [*refreshed.items, *temporary_ads]
         data_source = _resolve_data_source(
@@ -298,17 +324,45 @@ class LocalFirstSearchOrchestrator:
         )
 
 
+def _storage_pages(response: SearchResponse, permitted: frozenset[str]) -> list[SearchResponse]:
+    """Partition unified data by attested source before Collector applies its grants."""
+    if response.data.provider != "auto" or not permitted:
+        return []
+    groups: dict[str, list[SearchAd]] = {}
+    for ad in response.data.items:
+        source = ad.field_sources.get("library_id")
+        if source is None or source not in permitted:
+            continue
+        fields = {field for field, owner in ad.field_sources.items() if owner == source}
+        payload = ad.model_dump(include=fields & SearchAd.model_fields.keys())
+        extra = ad.model_extra or {}
+        owners = extra.get("media_sources", {})
+        provenance = extra.get("field_provenance", {})
+        if not isinstance(owners, dict) or not isinstance(provenance, dict):
+            continue
+        payload["media"] = [m for m in ad.media if owners.get(m.url) == source]
+        identity = provenance.get("library_id", {})
+        observed = identity.get("observed_at") if isinstance(identity, dict) else None
+        groups.setdefault(source, []).append(SearchAd.model_validate({
+            **payload, "provider": source, "observed_at": observed,
+            "field_sources": {field: source for field in fields},
+        }))
+    return [response.model_copy(update={"provider": source, "data": response.data.model_copy(
+        update={"provider": source, "items": items, "count": len(items)},
+    )}) for source, items in sorted(groups.items())]
+
+
 def _temporary_gateway_ads(
     *,
     response: SearchResponse,
     platform: str,
     policy: SourceStoragePolicy,
-    existing: set[tuple[str, str]],
+    existing: set[str],
 ) -> list[LocalSearchAd]:
     now = datetime.now(UTC)
     temporary: list[LocalSearchAd] = []
     for ad in response.data.items:
-        identity = (platform, ad.library_id)
+        identity = ad.library_id
         if identity in existing:
             continue
         existing.add(identity)

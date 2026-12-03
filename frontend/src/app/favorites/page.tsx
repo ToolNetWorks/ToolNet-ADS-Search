@@ -35,7 +35,7 @@ export default function FavoritesPage() {
       setNoteEdits(notes);
     } catch (err) {
       setErrorMsg(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể tải danh sách yêu thích.",
+        err instanceof ApiClientError ? err.message : "Không thể tải danh sách yêu thích.",
       );
     } finally {
       setBusy(false);

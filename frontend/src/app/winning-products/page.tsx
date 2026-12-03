@@ -29,7 +29,7 @@ export default function WinningProductsPage() {
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
-          ? `${err.code}: ${err.message}`
+          ? err.message
           : "Không thể tải danh sách sản phẩm WIN.",
       );
     } finally {

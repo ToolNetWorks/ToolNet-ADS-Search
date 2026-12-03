@@ -61,7 +61,7 @@ describe("Customer Dashboard Flows & API Client", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Tìm kiếm$/i }));
 
     expect(
-      screen.getByText(/Đăng nhập để sử dụng kho dữ liệu ADS Intelligence/i),
+      screen.getByText(/Đăng nhập để tìm kiếm quảng cáo/i),
     ).toBeInTheDocument();
     expect(searchSpy).not.toHaveBeenCalled();
   });
@@ -90,7 +90,7 @@ describe("Customer Dashboard Flows & API Client", () => {
     const imageSpy = vi
       .spyOn(customerApi, "searchImage")
       .mockRejectedValueOnce(
-        new ApiClientError(409, "DUPLICATE_IDEMPOTENCY_KEY", "Request already processed"),
+        new ApiClientError(409, "DUPLICATE_IDEMPOTENCY_KEY", "Yêu cầu này đã được xử lý"),
       );
 
     render(<SearchWorkspace />);
@@ -110,7 +110,8 @@ describe("Customer Dashboard Flows & API Client", () => {
 
     await waitFor(() => {
       expect(imageSpy).toHaveBeenCalledTimes(1);
-      expect(screen.getByText(/DUPLICATE_IDEMPOTENCY_KEY/i)).toBeInTheDocument();
+      expect(screen.getByText(/Yêu cầu này đã được xử lý/i)).toBeInTheDocument();
+      expect(screen.queryByText(/DUPLICATE_IDEMPOTENCY_KEY/i)).not.toBeInTheDocument();
     });
   });
 
@@ -191,7 +192,8 @@ describe("Customer Dashboard Flows & API Client", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Đăng nhập$/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/INVALID_CREDENTIALS/i)).toBeInTheDocument();
+      expect(screen.getByText(/Sai email hoặc mật khẩu/i)).toBeInTheDocument();
+      expect(screen.queryByText(/INVALID_CREDENTIALS/i)).not.toBeInTheDocument();
     });
     expect(mockPush).not.toHaveBeenCalled();
 

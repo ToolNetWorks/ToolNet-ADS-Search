@@ -15,7 +15,7 @@ const OPERATION_LABELS: Record<string, string> = {
   search: "Tìm kiếm ADS hàng ngày",
   image_recognition: "Nhận diện sản phẩm từ Ảnh",
   video_recognition: "Nhận diện Video / Reels",
-  upstream_refresh: "Làm mới dữ liệu Upstream",
+  upstream_refresh: "Tìm dữ liệu mới",
   media_download: "Tải media ADS (authorized)",
 };
 
@@ -61,7 +61,7 @@ export default function AccountPage() {
       const order = await customerApi.createCheckout(planCode);
       setCheckout(order);
     } catch (err) {
-      setMessage(err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Không thể tạo đơn thanh toán.");
+      setMessage(err instanceof ApiClientError ? err.message : "Không thể tạo đơn thanh toán.");
     } finally {
       setBusy(false);
     }
@@ -170,7 +170,7 @@ export default function AccountPage() {
           {/* Daily Usage Quotas */}
           <section className="rounded-xl border border-zinc-200 bg-white p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-zinc-950">Hạn mức sử dụng hôm nay (UTC)</h2>
+              <h2 className="text-sm font-semibold text-zinc-950">Hạn mức sử dụng</h2>
               <span className="rounded border border-zinc-300 bg-zinc-50 px-2 py-0.5 text-xs font-medium">
                 Gói: {subscription?.plan.display_name ?? "Chưa kích hoạt"} ({subscription?.status ?? "expired"})
               </span>
@@ -179,10 +179,10 @@ export default function AccountPage() {
             {usage ? (
               <div className="space-y-3">
                 {usage.operations.map((op) => {
-                  const pct =
-                    op.daily_limit && op.daily_limit > 0
-                      ? Math.min(100, Math.round((op.used_today / op.daily_limit) * 100))
-                      : 0;
+                  if (op.operation_kind === "upstream_refresh" && subscription?.plan.cycle_search_limit != null) return null;
+                  const limit = op.cycle_limit ?? op.daily_limit;
+                  const used = op.cycle_used ?? op.used_today;
+                  const pct = limit ? Math.min(100, Math.round(used / limit * 100)) : 0;
                   return (
                     <div key={op.operation_kind} className="space-y-1">
                       <div className="flex justify-between text-xs">
@@ -190,9 +190,10 @@ export default function AccountPage() {
                           {OPERATION_LABELS[op.operation_kind] ?? op.operation_kind}
                         </span>
                         <span className="font-mono font-medium tabular-nums">
-                          {op.used_today} / {op.daily_limit === null ? "Fair-use" : op.daily_limit}
+                          {used} / {limit ?? "Theo gói"}
                         </span>
                       </div>
+                      {op.cycle_resets_at && limit != null && <p className="text-xs text-zinc-500">Còn {Math.max(0, limit - used)} lượt · Cấp lại {new Date(op.cycle_resets_at).toLocaleString("vi-VN")}</p>}
                       <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100">
                         <div className="h-full bg-zinc-900" style={{ width: `${pct}%` }} />
                       </div>
@@ -216,7 +217,7 @@ export default function AccountPage() {
       {/* Configurable Subscription Plans */}
       <section className="space-y-3">
         <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-950">
-          <CreditCard className="h-4 w-4" /> Bảng gói thuê tháng (cấu hình từ backend)
+          <CreditCard className="h-4 w-4" /> Các gói dịch vụ
         </h2>
 
         {plans.length > 0 ? (
@@ -239,7 +240,7 @@ export default function AccountPage() {
                       <span className="text-xs font-normal text-zinc-500"> / {p.billing_cycle_days} ngày</span>
                     </div>
                     <ul className="space-y-1.5 text-xs text-zinc-600 tabular-nums">
-                      <li>• Search/ngày: {p.daily_search_limit ?? "Unlimited (fair-use)"}</li>
+                      <li>• {p.cycle_search_limit != null ? `${p.cycle_search_limit} lượt tìm mỗi ${p.billing_cycle_days} ngày` : `Lượt tìm mỗi ngày: ${p.daily_search_limit ?? "Theo gói"}`}</li>
                       <li>• Ảnh/ngày: {p.daily_image_recognition_limit ?? "Fair-use"}</li>
                       <li>• Video/ngày: {p.daily_video_recognition_limit ?? "Fair-use"}</li>
                       <li>• Tải media/ngày: {p.daily_media_download_limit ?? "Fair-use"}</li>

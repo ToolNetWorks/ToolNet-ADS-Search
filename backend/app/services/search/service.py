@@ -61,6 +61,15 @@ class SearchService:
         response = await self.gateway.search_ads(**query.model_dump(exclude={"mode"}))
         return self._search_response(response, query, seen)
 
+    async def cached_search(self, query: SearchQuery) -> SearchResponse | None:
+        self.filters.validate(query, "search")
+        response = await self.gateway.search_ads(**query.model_dump(exclude={"mode"}), cache_only=True)
+        if response.get("cache") == "miss" and response.get("data") is None:
+            return None
+        if response.get("cache") not in {"hit", "stale"}:
+            raise GatewayResponseError()
+        return self._search_response(response, query, frozenset())
+
     async def get_page_ads(
         self,
         query: PageAdsQuery,

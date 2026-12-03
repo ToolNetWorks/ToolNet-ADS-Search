@@ -88,17 +88,37 @@ class CustomerSearchService:
         idempotency_key: str,
         charge_search_unit: bool = True,
     ) -> LocalFirstSearchResponse:
-        fingerprint = hashlib.sha256(query.model_dump_json().encode()).hexdigest()
+        fingerprint = hashlib.sha256(query.model_copy(update={"cursor": None}).model_dump_json().encode()).hexdigest()
         submission_key = hashlib.sha256(
             f"{actor.user_id}:{idempotency_key}:{fingerprint}".encode()
         ).hexdigest()
+        charged = None
         duplicate_replayed = False
         if charge_search_unit:
             charged = await self.subscriptions.consume_customer_quota(
-                actor, operation_kind="search", idempotency_key=submission_key
+                actor, operation_kind="search", idempotency_key=submission_key, reserve_search=True
             )
             duplicate_replayed = bool(getattr(charged, "duplicate_replayed", False))
 
+        token = getattr(charged, "reservation_id", None)
+        success = False
+        try:
+            result = await self._submitted_search(actor, query, submission_key, fingerprint,
+                duplicate_replayed, getattr(charged, "uses_cycle", False))
+            success = not result.upstream_status.startswith("failed_") and (
+                result.returned_count > 0 or result.upstream_status not in {
+                    "skipped_budget_exhausted", "skipped_daily_gateway_budget",
+                }
+            )
+            return result
+        finally:
+            if token is not None:
+                await self.subscriptions.finish_search(token, success=success)
+
+    async def _submitted_search(
+        self, actor: AuthenticatedActor, query: LocalSearchQuery, submission_key: str,
+        fingerprint: str, duplicate_replayed: bool, uses_cycle: bool,
+    ) -> LocalFirstSearchResponse:
         local = await self.orchestrator.local_service.search(query, execution_mode="auto")
         if duplicate_replayed:
             await self._record_search_telemetry_best_effort(local_served=1)
@@ -112,7 +132,7 @@ class CustomerSearchService:
                 query=query,
                 local=local,
                 submission_key=submission_key,
-                fingerprint=fingerprint,
+                fingerprint=fingerprint, uses_cycle=uses_cycle,
             )
             await self._record_search_telemetry_best_effort(
                 local_served=0 if supplemented.upstream_attempted and supplemented.upstream_status == "succeeded" else 1,
@@ -125,7 +145,7 @@ class CustomerSearchService:
             query=query,
             local=local,
             submission_key=submission_key,
-            fingerprint=fingerprint,
+            fingerprint=fingerprint, uses_cycle=uses_cycle,
         )
 
     async def supplement_after_recognition(
@@ -157,6 +177,7 @@ class CustomerSearchService:
         local: LocalFirstSearchResponse,
         submission_key: str,
         fingerprint: str,
+        uses_cycle: bool = False,
     ) -> LocalFirstSearchResponse:
         request = LocalFirstSearchRequest(
             query=query,
@@ -181,6 +202,15 @@ class CustomerSearchService:
         if not decision.should_call_upstream:
             await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": decision.block_reason})
+
+        cached = await self.orchestrator.cached_search(request, local)
+        if cached is not None and (cached.returned_count or cached.upstream_status.startswith("failed_")):
+            await self._record_search_telemetry_best_effort(gateway_served=cached.gateway_requests_made)
+            return cached
+        if uses_cycle:
+            result = await self.orchestrator.search(request, local_result=local)
+            await self._record_search_telemetry_best_effort(gateway_served=result.gateway_requests_made)
+            return result
 
         # Coalesce equivalent submissions for one minute, including concurrent users
         # within the same tenant. The persistent quota reservation survives restarts.
@@ -218,7 +248,7 @@ class CustomerSearchService:
             if not budget.allowed:
                 await self._record_search_telemetry_best_effort(local_served=1)
                 return local.model_copy(update={"upstream_status": "skipped_daily_gateway_budget"})
-        result = await self.orchestrator.search(request)
+        result = await self.orchestrator.search(request, local_result=local)
         if result.upstream_attempted:
             await self.subscriptions.consume_customer_quota(
                 actor,
@@ -228,28 +258,6 @@ class CustomerSearchService:
                 upstream_requests_made=1,
                 provider_name=query.provider,
             )
-            if result.upstream_status == "succeeded_temporary":
-                return result
-            if result.upstream_status == "succeeded":
-                await self._refresh_tracking_best_effort()
-                gateway_result = result
-                result = await self.orchestrator.local_service.search(query, execution_mode="auto")
-                gateway_count = gateway_result.gateway_requests_made
-                await self._record_search_telemetry_best_effort(
-                    local_served=0,
-                    gateway_served=gateway_count,
-                )
-                return result.model_copy(
-                    update={
-                        "data_source": gateway_result.data_source,
-                        "upstream_attempted": True,
-                        "upstream_status": "succeeded",
-                        "partial_result": False,
-                        "gateway_requests_made": gateway_count,
-                        "gateway_cache_state": gateway_result.gateway_cache_state,
-                        "upstream_scope_note": gateway_result.upstream_scope_note,
-                    }
-                )
         await self._record_search_telemetry_best_effort(
             local_served=1 if not result.upstream_attempted else 0,
             gateway_served=result.gateway_requests_made,
@@ -264,6 +272,7 @@ class CustomerSearchService:
         local: LocalFirstSearchResponse,
         submission_key: str,
         fingerprint: str,
+        uses_cycle: bool = False,
     ) -> LocalFirstSearchResponse:
         """Supplement Neon via Gateway for explicit Fanpage / Domain searches without keyword."""
         settings = self.orchestrator.settings
@@ -287,85 +296,69 @@ class CustomerSearchService:
         if query.filters.page_id is None and not target_keyword:
             return local
 
+        if not (query.filters.page_id and query.filters.page_id.isdigit()):
+            derived_keyword = target_keyword or query.filters.page_id
+            if not derived_keyword:
+                return local
+            return await self._evaluate_and_supplement(
+                actor=actor, query=query.model_copy(update={"keyword": derived_keyword}),
+                local=local, submission_key=submission_key, fingerprint=fingerprint, uses_cycle=uses_cycle,
+            )
+
         now = datetime.now(UTC)
         reservation_key = f"target-filter:{fingerprint}:{int(now.timestamp()) // 60}"
-        try:
-            reservation = await self.subscriptions.consume_customer_quota(
-                actor,
-                operation_kind="upstream_refresh",
-                idempotency_key=reservation_key,
-                provider_name=query.provider,
-            )
-        except UpstreamRefreshQuotaExceededError:
-            return local.model_copy(update={"upstream_status": "skipped_budget_exhausted"})
-        if reservation.duplicate_replayed:
-            return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
+        if not uses_cycle:
+            try:
+                reservation = await self.subscriptions.consume_customer_quota(
+                    actor,
+                    operation_kind="upstream_refresh",
+                    idempotency_key=reservation_key,
+                    provider_name=query.provider,
+                )
+            except UpstreamRefreshQuotaExceededError:
+                return local.model_copy(update={"upstream_status": "skipped_budget_exhausted"})
+            if reservation.duplicate_replayed:
+                return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
 
-        budget = await self.rate_limiter.check_and_consume(
-            policy=RateLimitPolicy(
-                scope_prefix="ads_gateway_daily",
-                limit=settings.ads_daily_request_limit,
-                window_seconds=86400,
-            ),
-            subject_key="all_customer_searches",
-            now=now,
-        )
-        if not budget.allowed:
-            return local.model_copy(update={"upstream_status": "skipped_daily_gateway_budget"})
+            budget = await self.rate_limiter.check_and_consume(
+                policy=RateLimitPolicy(
+                    scope_prefix="ads_gateway_daily",
+                    limit=settings.ads_daily_request_limit,
+                    window_seconds=86400,
+                ),
+                subject_key="all_customer_searches",
+                now=now,
+            )
+            if not budget.allowed:
+                return local.model_copy(update={"upstream_status": "skipped_daily_gateway_budget"})
 
         try:
-            numeric_page_id = (
-                query.filters.page_id
-                if query.filters.page_id is not None and query.filters.page_id.isdigit()
-                else None
+            page_resp = await search_service.get_page_ads(
+                PageAdsQuery(
+                    provider="auto",
+                    page_id=query.filters.page_id,
+                    country=query.filters.country or settings.default_country,
+                    page_size=min(query.page_size, 10),
+                )
             )
-            if numeric_page_id is not None:
-                page_resp = await search_service.get_page_ads(
-                    PageAdsQuery(
-                        provider="auto",
-                        page_id=numeric_page_id,
-                        country=query.filters.country or settings.default_country,
-                        page_size=min(query.page_size, 25),
-                    )
+            await collector_service.ingest_search_response(
+                IngestSearchRequest(
+                    response=page_resp,
+                    platform=query.filters.platform or "meta",
+                    operation="targeted_fanpage_search",
+                    idempotency_key=f"target:{actor.tenant_id}:{submission_key}",
                 )
-                await collector_service.ingest_search_response(
-                    IngestSearchRequest(
-                        response=page_resp,
-                        platform=query.filters.platform or "meta",
-                        operation="targeted_fanpage_search",
-                        idempotency_key=f"target:{actor.tenant_id}:{submission_key}",
-                    )
-                )
-            else:
-                derived_keyword = target_keyword or query.filters.page_id
-                if not derived_keyword:
-                    return local
-                derived_query = query.model_copy(
-                    update={"keyword": derived_keyword, "cursor": None}
-                )
-                await self.orchestrator.search(
-                    LocalFirstSearchRequest(
-                        query=derived_query,
-                        execution_mode="auto",
-                        idempotency_key=f"{actor.tenant_id}:{submission_key}",
-                        upstream_access=UpstreamAccessContext(
-                            authorized=True,
-                            remaining_customer_budget=1,
-                            provider_quota_available=True,
-                            max_upstream_pages=1,
-                            actor_scope=str(actor.tenant_id),
-                        ),
-                    )
-                )
+            )
         except ToolNetError as exc:
-            await self.subscriptions.consume_customer_quota(
-                actor,
-                operation_kind="upstream_refresh",
-                idempotency_key=f"attempt:{reservation_key}",
-                units=0,
-                upstream_requests_made=1,
-                provider_name=query.provider,
-            )
+            if not uses_cycle:
+                await self.subscriptions.consume_customer_quota(
+                    actor,
+                    operation_kind="upstream_refresh",
+                    idempotency_key=f"attempt:{reservation_key}",
+                    units=0,
+                    upstream_requests_made=1,
+                    provider_name=query.provider,
+                )
             return local.model_copy(
                 update={
                     "upstream_attempted": True,
@@ -375,15 +368,15 @@ class CustomerSearchService:
                 }
             )
 
-        await self.subscriptions.consume_customer_quota(
-            actor,
-            operation_kind="upstream_refresh",
-            idempotency_key=f"attempt:{reservation_key}",
-            units=0,
-            upstream_requests_made=1,
-            provider_name=query.provider,
-        )
-        await self._refresh_tracking_best_effort()
+        if not uses_cycle:
+            await self.subscriptions.consume_customer_quota(
+                actor,
+                operation_kind="upstream_refresh",
+                idempotency_key=f"attempt:{reservation_key}",
+                units=0,
+                upstream_requests_made=1,
+                provider_name=query.provider,
+            )
         refreshed = await self.orchestrator.local_service.search(query, execution_mode="auto")
         return refreshed.model_copy(
             update={
@@ -415,7 +408,7 @@ class CustomerSearchService:
             if 0 <= (datetime.now(UTC) - checked_at).total_seconds() < ttl:
                 return AdDetailEnrichmentResponse(
                     ad=current_ad, enrichment_attempted=False, enrichment_status="cached_details",
-                    message="Chi tiết đã được thu thập và còn hiệu lực trong kho Neon.",
+                    message="Chi tiết quảng cáo đã được cập nhật gần đây.",
                 )
         async with detail_refresh_lease(
             local._session_factory, platform=platform, library_id=library_id, ttl=ttl,
@@ -464,7 +457,7 @@ class CustomerSearchService:
                 enrichment_attempted=False,
                 enrichment_status="skipped_upstream_disabled",
                 gateway_requests_made=0,
-                message="Chức năng cập nhật trực tiếp từ Gateway hiện đang tắt.",
+                message="Tạm thời chưa thể cập nhật chi tiết quảng cáo.",
             )
         try:
             local_service.policy_registry.require_storable(
@@ -484,7 +477,7 @@ class CustomerSearchService:
                 enrichment_attempted=False,
                 enrichment_status="skipped_missing_page_id",
                 gateway_requests_made=0,
-                message="Quảng cáo thiếu Fanpage ID nên chưa thể truy vấn chi tiết từ Gateway.",
+                message="Chưa đủ thông tin để cập nhật chi tiết quảng cáo.",
             )
 
         submission_key = hashlib.sha256(
@@ -503,7 +496,7 @@ class CustomerSearchService:
                 enrichment_attempted=False,
                 enrichment_status="skipped_budget_exhausted",
                 gateway_requests_made=0,
-                message="Gói sử dụng đã hết hạn mức làm mới dữ liệu từ Gateway.",
+                message="Còn 0 lượt cập nhật chi tiết theo hạn mức hôm nay.",
             )
         if reservation.duplicate_replayed:
             return AdDetailEnrichmentResponse(
@@ -511,7 +504,7 @@ class CustomerSearchService:
                 enrichment_attempted=False,
                 enrichment_status="skipped_duplicate_submission",
                 gateway_requests_made=0,
-                message="Yêu cầu làm mới trùng Idempotency-Key; giữ nguyên dữ liệu hiện có.",
+                message="Chi tiết quảng cáo vừa được kiểm tra.",
             )
 
         now = datetime.now(UTC)
@@ -530,7 +523,7 @@ class CustomerSearchService:
                 enrichment_attempted=False,
                 enrichment_status="skipped_daily_gateway_budget",
                 gateway_requests_made=0,
-                message="Hệ thống đã chạm giới hạn truy vấn Gateway trong ngày.",
+                message="Dịch vụ tìm kiếm dữ liệu mới đang tạm gián đoạn.",
             )
 
         gateway_requests_made = 0
@@ -600,7 +593,7 @@ class CustomerSearchService:
                 enrichment_attempted=True,
                 enrichment_status=f"failed_{exc.code.lower()}",
                 gateway_requests_made=1,
-                message=f"Gateway không trả về dữ liệu chi tiết ({exc.code}); dữ liệu trong kho vẫn được giữ nguyên.",
+                message="Chưa thể cập nhật chi tiết quảng cáo.",
             )
 
         await self.subscriptions.consume_customer_quota(
@@ -624,5 +617,5 @@ class CustomerSearchService:
             enrichment_attempted=True,
             enrichment_status=status,
             gateway_requests_made=gateway_requests_made,
-            message="Đã đồng bộ thêm dữ liệu từ Gateway và lưu vào kho Neon.",
+            message="Đã cập nhật chi tiết quảng cáo.",
         )

@@ -31,7 +31,7 @@ export default function RegisterPage() {
       router.push("/");
     } catch (err) {
       setErrorMsg(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Đăng ký thất bại.",
+        err instanceof ApiClientError ? err.message : "Đăng ký thất bại.",
       );
     } finally {
       setBusy(false);

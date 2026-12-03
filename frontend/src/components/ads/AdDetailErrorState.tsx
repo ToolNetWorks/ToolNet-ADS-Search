@@ -41,9 +41,6 @@ export function AdDetailErrorState({ error, onRetry }: AdDetailErrorStateProps) 
           <div className="min-w-0 space-y-1.5">
             <div className="text-sm font-semibold text-zinc-950">{error.title}</div>
             <p className="text-xs text-zinc-600">{error.description}</p>
-            {error.code && (
-              <p className="font-mono text-[11px] text-zinc-500">Mã: {error.code}</p>
-            )}
           </div>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">

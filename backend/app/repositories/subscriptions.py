@@ -7,12 +7,12 @@ import hashlib
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -217,6 +217,71 @@ def _normalize_idempotency_key(idempotency_key: str) -> str:
 class UsageMeteringRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def period_search_usage(
+        self, tenant_id: UUID, user_id: UUID, start: datetime, end: datetime,
+    ) -> int:
+        rows = UsageLedgerEntryRow
+        return int(await self.session.scalar(select(func.sum(rows.units_consumed)).where(
+            rows.tenant_id == tenant_id, rows.user_id == user_id, rows.operation_kind == "search",
+            rows.recorded_at >= start, rows.recorded_at < end,
+        )) or 0)
+
+    async def reserve_search(
+        self, tenant_id: UUID, user_id: UUID, key: str, start: datetime, end: datetime,
+        now: datetime, limit: int | None,
+    ) -> tuple[str, UUID | None, int]:
+        """Serialize admission, then release the transaction before any Gateway I/O."""
+        rows = UsageLedgerEntryRow
+        owner = (rows.tenant_id == tenant_id, rows.user_id == user_id, rows.operation_kind == "search")
+        lock = int.from_bytes(hashlib.sha256(f"search:{tenant_id}:{user_id}".encode()).digest()[:8], signed=True)
+        await self.session.execute(select(func.pg_advisory_xact_lock(lock)))
+        # A dead request never consumes a credit. Reclaim its slot before admitting another.
+        await self.session.execute(delete(rows).where(*owner, rows.outcome == "pending",
+            rows.recorded_at < now - timedelta(minutes=15)))
+        normalized = _normalize_idempotency_key(key)
+        existing = await self.session.scalar(select(rows).where(
+            rows.tenant_id == tenant_id, rows.operation_kind == "search", rows.idempotency_key == normalized,
+        ))
+        used, pending = (await self.session.execute(select(
+            func.coalesce(func.sum(rows.units_consumed), 0),
+            func.count().filter(rows.outcome == "pending"),
+        ).where(*owner, rows.recorded_at >= start, rows.recorded_at < end))).one()
+        if existing is not None:
+            replay = existing.user_id == user_id and existing.outcome == "charged"
+            return ("replay" if replay else "pending"), None, used
+        if limit is not None and used + int(pending or 0) >= limit:
+            return "exhausted", None, used
+        token = uuid4()
+        self.session.add(rows(id=token, tenant_id=tenant_id, user_id=user_id, operation_kind="search",
+            idempotency_key=normalized, usage_day_utc=now.date(), units_consumed=0,
+            recorded_at=now, outcome="pending"))
+        await self.session.flush()
+        return "reserved", token, used + 1
+
+    async def finish_search(self, token: UUID, *, success: bool) -> None:
+        rows = UsageLedgerEntryRow
+        entry = await self.session.scalar(select(rows).where(rows.id == token).with_for_update())
+        if entry is None:
+            if success:
+                raise RuntimeError("Search reservation expired")
+            return
+        if entry.outcome != "pending":
+            return
+        if not success:
+            await self.session.delete(entry)
+            return
+        # Daily counters remain an accurate historical breakdown, including cycle plans.
+        entry.outcome = "charged"
+        entry.units_consumed = 1
+        counters = UsageDailyCounterRow
+        stmt = pg_insert(counters).values(id=uuid4(), tenant_id=entry.tenant_id,
+            user_id=entry.user_id, operation_kind="search", usage_day_utc=entry.usage_day_utc,
+            used_count=1)
+        await self.session.execute(stmt.on_conflict_do_update(
+            index_elements=[counters.tenant_id, counters.user_id, counters.usage_day_utc, counters.operation_kind],
+            set_={"used_count": counters.used_count + 1, "updated_at": entry.recorded_at},
+        ))
 
     async def get_daily_used(
         self,

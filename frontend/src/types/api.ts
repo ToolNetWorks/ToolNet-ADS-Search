@@ -361,6 +361,7 @@ export interface SubscriptionPlanSummary {
   currency: string;
   is_active: boolean;
   is_public: boolean;
+  cycle_search_limit?: number | null;
   daily_search_limit: number | null;
   daily_image_recognition_limit: number | null;
   daily_video_recognition_limit: number | null;
@@ -396,6 +397,9 @@ export interface WorkspaceUsageSummary {
     used_today: number;
     daily_limit: number | null;
     remaining_today: number | null;
+    cycle_used?: number | null;
+    cycle_limit?: number | null;
+    cycle_resets_at?: string | null;
   }>;
 }
 

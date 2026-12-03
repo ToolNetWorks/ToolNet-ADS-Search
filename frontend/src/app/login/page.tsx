@@ -25,7 +25,7 @@ export default function LoginPage() {
       router.push(safeInternalPath(requested) ?? "/");
     } catch (err) {
       setErrorMsg(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Đăng nhập thất bại.",
+        err instanceof ApiClientError ? err.message : "Đăng nhập thất bại.",
       );
     } finally {
       setBusy(false);
