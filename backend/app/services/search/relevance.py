@@ -66,16 +66,28 @@ def score_ad(
 
 
 def matches_product(ad: NormalizedAd, query: str) -> bool:
-    """Require all query tokens in ad copy, preserving an accented query."""
-    terms = set(_matching_text(query, query).split())
-    if not terms:
+    """Match the featured product while allowing a qualifier later in the copy."""
+    words = _matching_text(query, query).split()
+    if not words:
         return False
-    # A product mentioned only late in copy is often an accessory or use case.
-    content = " ".join(
+
+    body = ad.body or ""
+    opening = tuple(
         _matching_text(value, query)
-        for value in (ad.title, (ad.body or "")[:200], ad.description)
+        for value in (ad.title, body[:200], ad.description)
     )
-    return terms <= set(content.split())
+    terms = set(words)
+    missing = terms.difference(" ".join(opening).split())
+    if not missing:
+        return True
+    if len(missing) != 1 or len(terms) < 3:
+        return False
+
+    # A later qualifier counts only if the other words form one featured phrase.
+    featured_phrase = " ".join(word for word in words if word not in missing)
+    if not any(_contains_phrase(field, featured_phrase) for field in opening):
+        return False
+    return missing.issubset(_matching_text(body, query).split())
 
 
 def rank_ads(ads: list[NormalizedAd], query: str, mode: SearchMode) -> list[SearchAd]:

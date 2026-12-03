@@ -89,3 +89,15 @@ def test_product_match_rejects_late_accessory_mention():
     cleaner = ad(title="Bột tẩy trắng", body="Bột tẩy trắng quần áo. " * 12 + "Dùng cho giày dép")
     assert not matches_product(cleaner, "dép")
     assert matches_product(ad(body="Dép nam êm chân, giá tốt"), "dép")
+
+
+@pytest.mark.parametrize("query", ["Váy body nữ", "vay body nu"])
+def test_featured_product_can_have_a_qualifier_later_in_the_copy(query):
+    copy = "Link mua váy body. " + "Có nhiều màu để chọn. " * 12
+    assert matches_product(ad(body=copy + "Bộ sưu tập thời trang nữ."), query)
+    assert not matches_product(ad(body=copy), query)
+
+
+def test_late_outfit_suggestion_does_not_make_a_bag_a_dress():
+    copy = "Túi xách nữ. " + "Mẫu túi mới về cửa hàng. " * 12
+    assert not matches_product(ad(body=copy + "Có thể phối với váy body."), "Váy body nữ")

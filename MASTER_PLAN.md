@@ -3,6 +3,12 @@
 Updated: 2026-12-03 (UTC+7) | Roadmap v0.3
 Repository: ToolNetWorks/ToolNet-ADS-Search
 
+## P0 — Tìm kiếm LIVE “Váy body nữ” trên production, 03/12/2026
+
+- Lịch sử Search ghi nhận 5 lần thất bại, 0 quảng cáo, từ 13:27 đến 13:31 UTC. Gateway cache miss và đã dùng hết trần nội bộ 20 request/ngày. Render đã triển khai commit `8767722` với trần 35/ngày UTC, tối đa 3/job. Gói FREE đang hoạt động có 100 lượt/30 ngày và không có trần tìm kiếm theo ngày.
+- Một lượt LIVE từ website lúc 13:47 UTC, request ID Gateway `940dbe49c126481994c2c8ee7a906667`. SerpApi và ToolzerHub cùng trả HTTP 200. Gateway trả 10 quảng cáo hợp nhất. Quota còn lại của hai kết nối chính lần lượt là 245 → 244 và 71 → 70. Usage Gateway tăng 20 → 22. Bộ lọc Search ban đầu loại cả 10 vì yêu cầu mọi từ xuất hiện trong tiêu đề, mô tả hoặc 200 ký tự đầu của nội dung.
+- Đã sửa bộ lọc dùng chung cho Neon và Gateway. Với quảng cáo có cụm sản phẩm ở phần đầu, cho phép kiểm chứng một từ bổ nghĩa ở phần sau. Từng từ của truy vấn vẫn phải có bằng chứng. Kiểm tra lại lúc 13:53 UTC với cùng khóa idempotency dùng Gateway cache hit. API khách hàng trả HTTP 200 và 1 kết quả. Trình duyệt hiển thị đúng 1 thẻ, Library ID `1440685301449255`. Neon có bản ghi nguồn ToolzerHub cho ID này. Tổng phí của tài khoản nghiệm thu là 1/100 lượt cho cả hai lần hiển thị.
+
 ## Unified ADS API v2 — đã nghiệm thu Webshare trên production (03/12/2026)
 
 - Đã cấp key riêng qua chức năng quản trị Gateway cho ADS Search với bốn quyền `providers:read`, `ads:search`, `ads:details`, `ads:page`. Backend, collector và tracker dùng credential từ file VPS quyền 0600. Key Ali giữ nguyên.
