@@ -27,6 +27,8 @@ Repository: ToolNetWorks/ToolNet-ADS-Search
 
 Gateway dùng tối đa 3 request upstream/job theo Render và `render.yaml`, với `DAILY_REQUEST_LIMIT=provider_quota` và paid overage tắt. Đã kiểm tra trên PostgreSQL cục bộ việc quyết toán hai lần, rollback khi lỗi, retry cùng khóa sau lỗi và hai request tranh lượt cuối. Các trường hợp này chỉ ghi một lượt cho một lần gửi thành công. Bước chốt cấu hình không gửi request tìm quảng cáo.
 
+Run CI `47139266290` dừng ở Ruff do bốn khối import sai thứ tự. Đã sắp xếp lại import và khai báo kiểu của năm cột trả về từ truy vấn đặt chỗ tìm kiếm. Ruff và bước Mypy của workflow (53 file) đều đạt khi kiểm tra cục bộ.
+
 ### Nghiệm thu production, 03/12/2026
 
 Render chạy `3eb753a`. VPS chạy backend `76a97fa` và frontend tìm kiếm từ `9fa9324`. Chromium gửi tìm kiếm thường tại ads.toolnet.tech, dùng lại khóa của một lượt đã quyết toán để chỉ đọc cache. Gateway trả HTTP 200, `provider=auto`, `cache=hit`, không có mã lỗi, 10 quảng cáo từ dữ liệu SerpApi và ToolzerHub. API khách hàng trả HTTP 200 và 4 quảng cáo. Bốn Library ID hiển thị trên DOM trùng với API, quảng cáo 1440685301449255 đứng đầu. Không có quảng cáo nào chứa toàn bộ cụm “Váy body nữ” nguyên văn trong tiêu đề hoặc nội dung.

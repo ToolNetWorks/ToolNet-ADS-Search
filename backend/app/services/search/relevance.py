@@ -3,7 +3,10 @@ import unicodedata
 
 from backend.app.schemas.ads import NormalizedAd
 from backend.app.services.search.schemas import RelevanceScore, SearchAd, SearchMode
-from backend.app.utils.text_normalization import dress_query_phrases, normalize_search_text
+from backend.app.utils.text_normalization import (
+    dress_query_phrases,
+    normalize_search_text,
+)
 
 
 def normalize_text(value: str | None) -> str:

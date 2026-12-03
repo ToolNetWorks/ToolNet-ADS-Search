@@ -68,7 +68,10 @@ from backend.app.utils.domain_normalization import (
     normalize_domain_search_fragment,
     parse_domain_or_url_input,
 )
-from backend.app.utils.text_normalization import dress_query_phrases, normalize_search_text
+from backend.app.utils.text_normalization import (
+    dress_query_phrases,
+    normalize_search_text,
+)
 
 LocalSortField = Literal[
     "relevance",

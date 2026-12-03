@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, func, literal, select, true, update
+from sqlalchemy import Select, and_, delete, func, literal, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -278,9 +278,9 @@ class UsageMeteringRepository:
         ).on_conflict_do_nothing(
             index_elements=[rows.tenant_id, rows.operation_kind, rows.idempotency_key],
         ).returning(rows.id).cte("admitted")
-        admission = select(usage.c.used, usage.c.pending, existing.c.user_id, existing.c.outcome, admitted.c.id).select_from(
-            usage.outerjoin(existing, true()).outerjoin(admitted, true()),
-        )
+        admission: Select[int, int, UUID | None, str | None, UUID | None] = select(
+            usage.c.used, usage.c.pending, existing.c.user_id, existing.c.outcome, admitted.c.id,
+        ).select_from(usage.outerjoin(existing, true()).outerjoin(admitted, true()))
         if charge_local:
             # A local-only search rolls back this counter and ledger entry together if its SELECT fails.
             counters = UsageDailyCounterRow
