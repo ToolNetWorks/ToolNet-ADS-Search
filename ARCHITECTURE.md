@@ -302,6 +302,45 @@ TASK 12 Neon acceptance verified pooled/direct connections to `toolnet-ads-searc
 
 `advertisements.publisher_platforms` is a JSONB array with a GIN containment index, validated as normalized lowercase nonempty strings by `Advertisement.validate_publisher_platforms`; it is the persisted distribution-platform list, distinct from the singular `platform` in the `(platform, library_id)` unique key. Local filtering uses JSONB `@>` with any/all semantics through `LocalSearchFilters.publisher_platforms`/`publisher_platform_match_all`; empty filters mean all platforms, with no fabricated Facebook default for missing data. One ad keeps one analytics/estimation record per `advertisement_id`, so a multi-platform ad must not produce doubled Reach, Spend or Impressions. No new migration is introduced by this documentation update.
 
+## Meta Ads Library Transparency Integration
+
+The transparency feature exposes EU/UK reach, targeting, delivery, creative variants and advertiser transparency from Meta Ads Library through the ADS Gateway.
+
+**Backend schema & storage**
+- `AdTransparency` schema (`backend/app/schemas/ad_transparency.py`) separates targeting (`target_ages`, `target_age_min/max`, `target_gender`, `target_locations`, `excluded_locations`), delivery (`audience_delivery_scope`, `age_country_gender_reach_breakdown`, `total_reach_by_location`), EU reach (`eu_total_reach`, `eu_demographic_breakdown`, `eu_country_breakdown`, `regional_audience`), creative variants (`creative_variants`, `has_multiple_versions`, `ad_variant_count`), and advertiser transparency (`beneficiary_payers`, `advertiser_information`, `eu_transparency`, `paid_for_by`).
+- Bounded JSON validation (`backend/app/utils/transparency_storage.py`): 256KB max, depth ≤ 8, keys ≤ 100 chars, lists ≤ 500 items, strings ≤ 16KB. Sanitized through `SourceStoragePolicy` media URL grants.
+- Collector persistence (`backend/app/services/collector/transparency.py`): `transparency_for_storage` validates and sanitizes under the same source/media grants; `source_reach_evidence` emits `AdMetricEvidence` with `geographic_scope="region:EU"`.
+
+**Single-flight detail refresh**
+- `AdDetailRepository` (`backend/app/repositories/ad_detail.py`) reuses `ApiRateLimitBucket` as a lease: key `ad_detail_refresh:{sha256(platform:library_id)}`, claim TTL 240s, settle 300s (failure) / 86400s (success).
+- `detail_refresh_lease` context manager (`backend/app/services/search/detail_refresh.py`) ensures only one caller per library ID triggers Gateway details; losers get cached data with `refresh_pending_or_cooldown` status.
+
+**Customer enrichment flow**
+- `CustomerSearchService.enrich_ad_detail` (`backend/app/services/search/customer.py`): checks `details_checked_at` against `local_search_freshness_seconds` (max 86400s); if fresh returns cached with `enrichment_status="cached_details"`. If stale, acquires lease, calls Gateway `meta_ad_details` with `provider="auto"`, merges transparency into existing ad (preserving known creative fields), ingests via Collector Mode A.
+
+**Gateway aggregation (ToolNet ADS API)**
+- Provider priority: Meta Official (0), SerpApi (1), ToolzerHub (2), RapidAPI (3). Field-level provenance and freshness tracking.
+- `MetaOfficialAdapter`: requests `impressions`, `spend`, `currency`, `estimated_audience_size`, `bylines` from Graph API.
+- `MetaOfficialNormalizer`: maps `target_ages`, `target_age_min/max`, `target_gender`, `target_locations` (split included/excluded), `excluded_locations`, `age_country_gender_reach_breakdown`, `total_reach_by_location`, `beneficiary_payers`, `impressions`, `spend`, `currency`, `estimated_audience_size`, `paid_for_by`.
+- `SerpApiNormalizer`: adds `currency`, `spend_text`, `impressions_text`, `estimated_audience_size_text`, `extra_texts`, `extra_links`, `creative_variants` from DCO `cards`.
+- `ToolzerHubNormalizer.normalize_details`: request-bound with `library_id`/`page_id` validation; emits `regional_audience`, `eu_demographic_breakdown`, `eu_country_breakdown`, `total_reach_by_location`.
+- `aggregation.py`: `REQUIRED_FIELDS` and `COLLECTED_FIELDS` include new transparency fields; merge preserves zero values and source provenance.
+
+**EU/UK reach separation**
+- `total_reach_by_location` stores per-country EU/UK reach; never summed into `global_reach`. `eu_total_reach` is the aggregate EU+UK figure. `audience_delivery_scope="EU_UK"` when breakdown is present.
+
+**Creative variants**
+- Exposed when source returns `display_format="dco"` with `cards` array. Each card becomes a variant with `title`, `body`, `description`, `cta_text`, `landing_url`, `media`. `collation_count` ≠ `ad_variant_count`; DCO cards are exposed without claiming total version count.
+
+**Frontend components**
+- `AudienceIntelligence.tsx`: `AudienceTargeting` (table + badges), `AudienceDelivery` (grouped bar chart + reach history + EU/UK selector), `AdvertiserTransparency` (beneficiary/payer, page categories/likes/avatar, paid_for_by).
+- `CreativeVariants.tsx`: tabs per variant, media grid, download actions.
+- `ads/[libraryId]/page.tsx`: auto-triggers enrichment on load; shows stale-while-revalidate UI.
+
+**API contract**
+- `POST /api/v1/search/ads/detail/enrich` → `AdDetailEnrichmentResponse` with `enrichment_attempted`, `enrichment_status` (`succeeded_from_details`/`succeeded_from_page`/`cached_details`/`refresh_pending_or_cooldown`/`quota_exceeded`/`provider_unavailable`), `message`.
+- `LocalSearchAd` extended with transparency fields: `regional_audience`, `eu_demographic_breakdown`, `eu_country_breakdown`, `total_reach_by_location`, `beneficiary_payers`, `advertiser_information`, `paid_for_by`, `details_checked_at`, `reach_history`.
+
 ## Provider integration pattern
 
 Services depend on an injected provider adapter or a stable provider-neutral contract. The ADS Gateway client is the only ADS upstream path and has no automatic retry/fallback. Vision requests are disabled by default; offline tests use `httpx.MockTransport`. Media URL ingestion is opt-in and requires its existing permission/host contract, DNS pinning, peer verification, redirect checks, byte/time limits and cleanup. New adapters require verified API/source contracts and explicit authorization; do not test against live providers by default.
