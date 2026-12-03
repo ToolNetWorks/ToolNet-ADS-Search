@@ -150,3 +150,12 @@ The records below describe the pre-deployment state and do not override the curr
 - Quick Tunnel hostnames are temporary; the active systemd supervisor reconciles new URLs, but the human Admin OTP handoff has not been exercised end-to-end.
 - Vendor storage terms have not been independently confirmed beyond the existing Neon `operator_authorized` permission record and its bounded 30-day/VN scope. TASK 04 Facebook/Instagram/TikTok source contracts are still blocked/unverified.
 - SePay/banking remain deferred. No schema migration or full-suite green signoff is implied by the live deployment.
+
+## GitHub Actions CI recovery, 2026-12-03
+
+[Run #19](https://github.com/ToolNetWorks/ToolNet-ADS-Search/actions/runs/47062832179) passed Backend, Customer, Admin and Production Docker Images on commit `53aba4f`. GitHub built all three production images.
+
+- Reproduced two of the nine run #17 failures on the synchronized baseline with isolated PostgreSQL 17. Cache replay replaced existing impression and click evidence. The collector now permits cached, source-timestamped records to fill missing metrics and restricts replacements to newer live/source revisions. Analytics refresh uses the evidence fingerprints actually written by PostgreSQL. The regression covers a hit, a later stale response, and a subsequent fresh update.
+- The other seven tests already passed on the baseline. Five exercised browser auth and write routes with the updated cookie, trusted-origin and double-submit CSRF fixtures. Two exercised keyword and detail responses with the updated normalized Gateway fixture.
+- Fixed the four run #18 Ruff findings. The worker now awaits the benchmark registry on its existing event loop. Database availability errors produce a structured warning containing only the exception type and fall back to the empty registry.
+- Local verification passed all 122 tests in the eight requested files and all 1,079 tests in the full suite. Ruff, scoped Mypy, offline startup, import DAG, secret scan and Alembic drift check passed. Both dashboards passed typecheck, lint, Vitest and build. All three Dockerfiles built locally. Database checks used a disposable loopback PostgreSQL 17 container.
