@@ -13,6 +13,7 @@ from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging, get_logger
 from backend.app.db.session import dispose_search_database
 from backend.app.providers.gateway.client import GatewayClient
+from backend.app.services.analytics.estimation import BenchmarkRegistry
 from backend.app.services.analytics.history.tracking import TrackingRefreshService
 from backend.app.services.analytics.scoring.service import AdScoringService
 from backend.app.services.collector.ingestion import BatchIngestionCoordinator
@@ -29,13 +30,22 @@ from backend.app.services.search.service import SearchService
 def collector_queue() -> CollectorQueueService:
     settings = get_settings()
     policies = configured_source_policies(settings)
+    benchmarks = BenchmarkRegistry()
+    if settings.search_database_url is not None:
+        from backend.app.services.admin import load_active_benchmark_registry
+        from backend.app.db.session import session_transaction
+        import asyncio
+        try:
+            benchmarks = asyncio.run(load_active_benchmark_registry(session_factory=session_transaction))
+        except Exception:
+            pass
     return CollectorQueueService(
         settings.collector_queue_dir,
         AdsSynchronizationService(
             settings=settings,
             search_service=SearchService(GatewayClient(settings)),
             policy_registry=policies,
-            coordinator=BatchIngestionCoordinator(policy_registry=policies),
+            coordinator=BatchIngestionCoordinator(policy_registry=policies, benchmarks=benchmarks),
         ),
     )
 

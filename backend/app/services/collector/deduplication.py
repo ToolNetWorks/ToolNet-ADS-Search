@@ -22,10 +22,8 @@ from backend.app.services.collector.provenance import (
     resolve_observation_timing,
 )
 from backend.app.services.collector.schemas import SkippedRecord
-from backend.app.services.collector.transparency import (
-    source_reach_evidence,
-    transparency_for_storage,
-)
+from backend.app.services.collector.source_metrics import build_source_metric_evidence
+from backend.app.services.collector.transparency import transparency_for_storage
 from backend.app.utils.domain_normalization import normalize_product_domain
 from backend.app.utils.url_safety import (
     cdn_media_url_for_storage,
@@ -408,12 +406,17 @@ def _validate_and_normalize_ad(
         source_observed_at=item_source_observed_at or source_observed_at,
         source_updated_at=item_source_updated_at,
     )
-    if (
-        ad.eu_total_reach is not None
-        and ad.field_sources.get("eu_total_reach", ad.provider) == expected_provider
-        and (cache_state not in {"hit", "stale"} or ad.observed_at)
-    ):
-        metrics = (*metrics, source_reach_evidence(ad, platform=platform, observed_at=observed_at))
+    if cache_state not in {"hit", "stale"} or ad.observed_at:
+        source_evidence = build_source_metric_evidence(
+            ad,
+            platform=platform,
+            country_code=country_code,
+            start_date=start_date,
+            end_date=end_date,
+            observed_at=observed_at,
+        )
+        if source_evidence is not None:
+            metrics = (*metrics, source_evidence)
 
     page_id = ad.page_id.strip() if isinstance(ad.page_id, str) else None
     if page_id == "":

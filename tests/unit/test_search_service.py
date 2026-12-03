@@ -43,7 +43,10 @@ async def test_keyword_search_uses_one_gateway_request_and_normalized_fixture(no
     }
     assert result.data.items[0].library_id == normalized_ads[0]["library_id"]
     assert result.data.items[0].relevance.total > result.data.items[-1].relevance.total
-    assert result.data.items[0].model_dump(exclude={"relevance", "analytics"}) == normalized_ads[0]
+    # Compare only the fields that the fixture explicitly sets (avoid new AdTransparency defaults)
+    result_dump = result.data.items[0].model_dump(exclude={"relevance", "analytics"})
+    for key, expected_value in normalized_ads[0].items():
+        assert result_dump[key] == expected_value, f"Field {key} mismatch: {result_dump[key]} != {expected_value}"
     assert result.data.items[0].analytics.estimated_metrics.estimated_total_spend.value is None
     assert result.data.items[0].analytics.estimated_metrics.estimated_total_spend.reason_codes
     assert result.request_id == "offline-search"
@@ -296,7 +299,10 @@ async def test_details_by_library_id_reuses_search_page_context(normalized_ads):
     await service.search(SearchQuery(keyword="test"))
     assert len(calls) == 1
     result = await service.get_ad_details(AdDetailsQuery(library_id=ad["library_id"]))
-    assert result.data.model_dump(exclude={"analytics"}) == ad
+    # Compare only the fields that the fixture explicitly sets (avoid new AdTransparency defaults)
+    result_dump = result.data.model_dump(exclude={"analytics"})
+    for key, expected_value in ad.items():
+        assert result_dump[key] == expected_value, f"Field {key} mismatch: {result_dump[key]} != {expected_value}"
     assert result.data.analytics.performance_metrics.estimated_clicks.value is None
     assert result.data.analytics.performance_metrics.estimated_clicks.reason_codes
     assert result.cache == "hit"

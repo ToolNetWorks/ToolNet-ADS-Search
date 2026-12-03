@@ -10,6 +10,7 @@ from pydantic import (
 )
 
 from backend.app.schemas.ad_transparency import AdTransparency
+from backend.app.utils.metric_ranges import parse_count_range
 
 # Official Meta publisher platforms (lowercase) - matches ADS API contract
 VALID_PUBLISHER_PLATFORMS = frozenset(
@@ -107,6 +108,25 @@ class NormalizedAd(AdTransparency):
     )
     media: list[AdMedia] = Field(default_factory=list)
     impressions: MetricRange | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def map_impressions_display_field(cls, value: Any) -> Any:
+        """Map ADS API ``impressions_with_index`` into the canonical range."""
+
+        if not isinstance(value, dict):
+            return value
+        if value.get("impressions") is not None:
+            return value
+        parsed = parse_count_range(value.get("impressions_with_index"))
+        if parsed is None:
+            return value
+        lower, upper = parsed
+        if lower is None and upper is None:
+            return value
+        payload = dict(value)
+        payload["impressions"] = {"lower": lower, "upper": upper}
+        return payload
 
     @model_validator(mode="before")
     @classmethod

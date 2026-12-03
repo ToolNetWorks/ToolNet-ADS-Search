@@ -2,14 +2,14 @@
 
 import React, { Suspense, lazy } from "react";
 
-const AdDetailContent = lazy(() =>
-  import("./AdDetailContent").then((mod) => ({ default: mod.AdDetailContent }))
+const AdDetailView = lazy(() =>
+  import("@/components/ads/AdDetailView").then((mod) => ({ default: mod.AdDetailView }))
 );
 
 export default function AdDetailPage() {
   return (
     <Suspense fallback={<div className="p-8 text-xs text-zinc-500">Đang tải...</div>}>
-      <AdDetailContent />
+      <AdDetailView />
     </Suspense>
   );
 }

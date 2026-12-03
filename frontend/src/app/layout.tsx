@@ -22,12 +22,19 @@ export const metadata: Metadata = {
     "Tìm kiếm quảng cáo Meta đa nền tảng theo từ khóa, hình ảnh, video, phân tích đối thủ và lập kế hoạch chiến dịch.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+  modal,
+}: {
+  children: React.ReactNode;
+  modal?: React.ReactNode;
+}) {
   return (
     <html lang="vi" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="font-sans">
         <AuthProvider>
           <AppShell>{children}</AppShell>
+          {modal}
         </AuthProvider>
       </body>
     </html>

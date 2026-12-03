@@ -214,6 +214,7 @@ def get_growth_history_service(
 def get_customer_search_service(
     settings: Annotated[Settings, Depends(get_app_settings)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
     local_search: Annotated[LocalSearchService, Depends(get_local_search_service)],
     subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
     tracking: Annotated[TrackingRefreshService, Depends(get_tracking_refresh_service)],
@@ -224,7 +225,7 @@ def get_customer_search_service(
             settings=settings,
             local_service=local_search,
             search_service=search,
-            collector_service=CollectorService(settings=settings, policy_registry=policies),
+            collector_service=CollectorService(settings=settings, policy_registry=policies, benchmarks=benchmarks),
         ),
         subscriptions,
         PostgresRateLimiter(session_factory=session_transaction),

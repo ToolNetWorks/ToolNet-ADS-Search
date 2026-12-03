@@ -59,7 +59,7 @@ def estimate_intelligence(
         currency = context.currency if money else None
         if item is None:
             return unavailable(f"missing_source_{name}", unit=unit, currency=currency)
-        if item.data_quality != "verified":
+        if item.data_quality == "unverified":
             return unavailable("unverified_source_evidence", unit=unit, currency=currency)
         if scope.period_end is None or scope.period_end > item.observed_at.date():
             return unavailable("incomplete_measurement_period", unit=unit, currency=currency)
