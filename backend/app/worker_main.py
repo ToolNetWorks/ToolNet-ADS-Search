@@ -47,7 +47,9 @@ async def run(kind: str) -> None:
     policies = configured_source_policies(settings)
     queue = collector_queue()
     tracking = TrackingRefreshService(
-        policies, AdScoringService(settings=settings, policy_registry=policies)
+        policies,
+        AdScoringService(settings=settings, policy_registry=policies),
+        synchronization=queue.synchronization,
     )
     lifecycle = JobLifecycleService()
     stop = asyncio.Event()
@@ -55,6 +57,7 @@ async def run(kind: str) -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     heartbeat = Path(f"/tmp/ads-search-{kind}.json")
+    last_successful_run_at: float | None = None
     logger.info(
         "worker_started", worker=kind, source_grants=len(policies.storable_providers())
     )
@@ -68,8 +71,24 @@ async def run(kind: str) -> None:
                         outcome["status"] = "blocked_source_policy"
                 else:
                     outcome = await tracking.run_once()
+            refresh_failed = outcome.get("refresh_status") in {
+                "failed",
+                "quota_exhausted",
+            }
+            if (
+                outcome.get("status") not in {"failed", "blocked_source_policy"}
+                and not refresh_failed
+            ):
+                last_successful_run_at = time.time()
             heartbeat.write_text(
-                json.dumps({"at": time.time(), "worker": kind, **outcome})
+                json.dumps(
+                    {
+                        "at": time.time(),
+                        "last_successful_run_at": last_successful_run_at,
+                        "worker": kind,
+                        **outcome,
+                    }
+                )
             )
             logger.info("worker_pass", worker=kind, **outcome)
             try:

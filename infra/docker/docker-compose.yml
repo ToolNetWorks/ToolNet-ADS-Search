@@ -17,7 +17,7 @@ services:
       APP_ENV: production
       API_HOST: 0.0.0.0
       API_PORT: "8000"
-      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      FORWARDED_ALLOW_IPS: 172.31.254.10
       ADS_API_BASE_URL: ${ADS_API_BASE_URL:?Use the verified Gateway URL from ENV}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://pending.invalid}
       JWT_SECRET: ${JWT_SECRET:?Generate a persistent JWT_SECRET in .env}
@@ -49,7 +49,7 @@ services:
           memory: 1024M
           pids: 256
     networks:
-      - app
+      - auth_proxy
 
   frontend:
     container_name: ads-search-frontend
@@ -159,7 +159,9 @@ services:
           memory: 128M
           pids: 64
     networks:
-      - app
+      app: {}
+      auth_proxy:
+        ipv4_address: 172.31.254.10
 
   collector:
     container_name: ads-search-collector
@@ -230,3 +232,8 @@ volumes:
 networks:
   app:
     driver: bridge
+  auth_proxy:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.254.0/24

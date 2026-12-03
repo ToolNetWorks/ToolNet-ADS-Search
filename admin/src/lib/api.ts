@@ -16,7 +16,20 @@ const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
   "http://localhost:8000/api/v1";
 
-const ADMIN_TOKEN_KEY = "toolnet_admin_tokens_v1";
+const CSRF_HEADER = "X-CSRF-Token";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
+
+function removeLegacyTokenStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem("toolnet_admin_tokens_v1");
+    window.sessionStorage.removeItem("toolnet_admin_tokens_v1");
+  } catch {
+    // Browser storage may be unavailable; the app never reads token values from it.
+  }
+}
+
+removeLegacyTokenStorage();
 
 export class AdminApiError extends Error {
   readonly status: number;
@@ -29,33 +42,58 @@ export class AdminApiError extends Error {
   }
 }
 
-export interface AdminTokens {
-  accessToken: string;
-  refreshToken: string;
+let csrfTokenCache: string | null = null;
+let csrfTokenPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<boolean> | null = null;
+
+function clearCsrfToken(): void {
+  csrfTokenCache = null;
 }
 
-export function getAdminTokens(): AdminTokens | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(ADMIN_TOKEN_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AdminTokens>;
-    if (parsed.accessToken && parsed.refreshToken) {
-      return { accessToken: parsed.accessToken, refreshToken: parsed.refreshToken };
+async function getCsrfToken(): Promise<string | null> {
+  if (csrfTokenCache) return csrfTokenCache;
+  if (csrfTokenPromise) return csrfTokenPromise;
+
+  csrfTokenPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/auth/csrf`, {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { csrf_token?: string };
+      csrfTokenCache = data.csrf_token || null;
+      return csrfTokenCache;
+    } catch {
+      return null;
+    } finally {
+      csrfTokenPromise = null;
     }
-    return null;
-  } catch {
-    return null;
-  }
+  })();
+
+  return csrfTokenPromise;
 }
 
-export function setAdminTokens(tokens: AdminTokens | null): void {
-  if (typeof window === "undefined") return;
-  if (!tokens) {
-    window.localStorage.removeItem(ADMIN_TOKEN_KEY);
-    return;
-  }
-  window.localStorage.setItem(ADMIN_TOKEN_KEY, JSON.stringify(tokens));
+async function refreshSession(): Promise<boolean> {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    try {
+      const csrfToken = await getCsrfToken();
+      if (!csrfToken) return false;
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers: { [CSRF_HEADER]: csrfToken },
+      });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
 }
 
 async function request<T>(
@@ -67,11 +105,20 @@ async function request<T>(
   if (!reqHeaders.has("Content-Type")) {
     reqHeaders.set("Content-Type", "application/json");
   }
-  const tokens = auth ? getAdminTokens() : null;
-  if (auth && tokens) {
-    reqHeaders.set("Authorization", `Bearer ${tokens.accessToken}`);
+  const method = (init.method ?? "GET").toUpperCase();
+  if (!SAFE_METHODS.has(method)) {
+    const csrfToken = await getCsrfToken();
+    if (!csrfToken) {
+      throw new AdminApiError(403, "CSRF_VALIDATION_FAILED", "Yêu cầu bảo mật không hợp lệ.");
+    }
+    reqHeaders.set(CSRF_HEADER, csrfToken);
   }
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers: reqHeaders });
+
+  const requestInit: RequestInit = { ...init, headers: reqHeaders, credentials: "include" };
+  let res = await fetch(`${API_BASE}${path}`, requestInit);
+  if (res.status === 401 && auth && (await refreshSession())) {
+    res = await fetch(`${API_BASE}${path}`, requestInit);
+  }
   if (!res.ok) {
     try {
       const errBody = (await res.json()) as { error?: { code?: string; message?: string } };
@@ -92,7 +139,6 @@ export const adminApi = {
   login: (email: string, password: string) =>
     request<{
       user: { user_id: string; email: string; full_name: string; role: "customer" | "admin" };
-      tokens: { access_token: string; refresh_token: string };
     }>("/auth/login", {
       method: "POST",
       auth: false,
@@ -107,8 +153,9 @@ export const adminApi = {
   logout: () =>
     request<{ revoked_sessions: number }>("/auth/logout", {
       method: "POST",
+      auth: false,
       body: JSON.stringify({ revoke_all: false }),
-    }),
+    }).finally(clearCsrfToken),
 
   getOverview: () => request<AdminOverviewStats>("/admin/overview"),
   listUsers: (emailQuery?: string) =>

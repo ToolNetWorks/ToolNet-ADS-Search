@@ -8,7 +8,7 @@ import AdminPoliciesPage from "@/app/policies/page";
 import AdminUsersPage from "@/app/users/page";
 import { AdminAuthProvider, useAdminAuth } from "@/context/AdminAuthContext";
 import * as AdminAuthContext from "@/context/AdminAuthContext";
-import { adminApi, AdminApiError, getAdminTokens, setAdminTokens } from "@/lib/api";
+import { adminApi, AdminApiError } from "@/lib/api";
 
 const mockPush = vi.fn();
 
@@ -45,8 +45,7 @@ describe("Admin Console Workflows & RBAC Guards", () => {
     window.localStorage.clear();
   });
 
-  it("clears stored tokens fail-closed when /users/me returns a non-admin role", async () => {
-    setAdminTokens({ accessToken: "tok", refreshToken: "ref" });
+  it("rejects a non-admin identity returned by /users/me", async () => {
     vi.spyOn(adminApi, "getProfile").mockResolvedValueOnce({
       user: {
         user_id: "u-cust",
@@ -65,7 +64,6 @@ describe("Admin Console Workflows & RBAC Guards", () => {
     await waitFor(() => {
       expect(screen.getByText("unauthenticated")).toBeInTheDocument();
     });
-    expect(getAdminTokens()).toBeNull();
   });
 
   it("renders error on failed admin login and redirects home on admin authentication", async () => {

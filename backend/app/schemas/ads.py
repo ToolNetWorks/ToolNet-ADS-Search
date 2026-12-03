@@ -9,6 +9,8 @@ from pydantic import (
     model_validator,
 )
 
+from backend.app.schemas.ad_transparency import AdTransparency
+
 # Official Meta publisher platforms (lowercase) - matches ADS API contract
 VALID_PUBLISHER_PLATFORMS = frozenset(
     {
@@ -71,7 +73,7 @@ class MetricRange(BaseModel):
     upper: int | None = None
 
 
-class NormalizedAd(BaseModel):
+class NormalizedAd(AdTransparency):
     """Provider-neutral ad record used across search and analytics domains.
 
     Matches ADS API NormalizedAd contract with:

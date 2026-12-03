@@ -12,7 +12,6 @@ import {
   ChevronUp,
   Copy,
   Download,
-  ExternalLink,
   Info,
   Layers,
   Loader2,
@@ -20,7 +19,6 @@ import {
   MessageCircle,
   Play,
   RefreshCw,
-  Store,
   TrendingUp,
   Users,
   Wallet,
@@ -36,11 +34,14 @@ import {
 } from "@/lib/format";
 import { PlatformBadgeList } from "@/components/ads/PlatformBadge";
 import { AdCard } from "@/components/ads/AdCard";
+import { AudienceTargeting, AudienceDelivery, AdvertiserTransparency } from "@/components/ads/AudienceIntelligence";
+import { CreativeVariants } from "@/components/ads/CreativeVariants";
 import type {
   AdDownloadCapabilities,
   AdvertisementHistory,
   AnalyticsMetric,
   LocalSearchAd,
+  RelatedAdsPage,
 } from "@/types/api";
 
 function MetricRow({ label, metric }: { label: string; metric: AnalyticsMetric }) {
@@ -85,13 +86,13 @@ function MetricRow({ label, metric }: { label: string; metric: AnalyticsMetric }
 }
 
 function SnapshotTrendChart({
-  points,
+  snapshots,
   metricMode,
 }: {
-  points: AdvertisementHistory["points"];
+  snapshots: AdvertisementHistory["snapshots"];
   metricMode: "impressions" | "creatives";
 }) {
-  const numericPoints = points
+  const numericPoints = snapshots
     .map((pt) => ({
       date: formatShortDate(pt.snapshot_date),
       value:
@@ -179,7 +180,10 @@ function AdDetailContent() {
   const [caps, setCaps] = useState<AdDownloadCapabilities | null>(null);
   const [history, setHistory] = useState<AdvertisementHistory | null>(null);
   const [relatedMode, setRelatedMode] = useState<"fanpage" | "domain" | "creative_group">("fanpage");
-  const [relatedAds, setRelatedAds] = useState<LocalSearchAd[]>([]);
+  const [relatedAds, setRelatedAds] = useState<RelatedAdsPage["items"]>([]);
+  const [relatedBusy, setRelatedBusy] = useState(false);
+  const [relatedNote, setRelatedNote] = useState<string | null>(null);
+  const [relatedReloadKey, setRelatedReloadKey] = useState(0);
   const [historyWindow, setHistoryWindow] = useState<"5d" | "7d" | "14d" | "30d">("30d");
   const [chartMetric, setChartMetric] = useState<"impressions" | "creatives">("impressions");
   const [selectedCreativeIdx, setSelectedCreativeIdx] = useState(0);
@@ -193,6 +197,7 @@ function AdDetailContent() {
   const [mediaLoadError, setMediaLoadError] = useState(false);
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const detailReady = ad !== null && ad.library_id === libraryId;
 
   useEffect(() => {
     let active = true;
@@ -203,6 +208,7 @@ function AdDetailContent() {
         const detail = await customerApi.getAdDetail(libraryId, platform);
         if (!active) return;
         setAd(detail);
+        setLoading(false);
         const capRes = await customerApi
           .inspectAdDownloads(detail.library_id, detail.platform)
           .catch(() => null);
@@ -236,16 +242,20 @@ function AdDetailContent() {
     let active = true;
     async function loadRelated() {
       if (!ad) return;
+      setRelatedNote(null);
       if (relatedMode === "fanpage" && !ad.page_id) {
         setRelatedAds([]);
+        setRelatedNote("Quảng cáo chưa có Page ID để tìm cùng Fanpage.");
         return;
       }
       if (relatedMode === "domain" && !ad.verified_domains.length) {
         setRelatedAds([]);
+        setRelatedNote("Chưa có landing domain đã xác minh để tìm quảng cáo cùng Domain.");
         return;
       }
       if (relatedMode === "creative_group" && !ad.creative_group_id) {
         setRelatedAds([]);
+        setRelatedNote("Chưa có nhóm creative đã được so sánh trong kho ADS.");
         return;
       }
       try {
@@ -266,11 +276,28 @@ function AdDetailContent() {
     return () => {
       active = false;
     };
-  }, [ad, relatedMode]);
+  }, [ad, relatedMode, relatedReloadKey]);
 
   useEffect(() => {
     setMediaLoadError(false);
   }, [ad?.library_id, selectedCreativeIdx]);
+
+  useEffect(() => {
+    if (!detailReady) return;
+    let active = true;
+    setEnrichBusy(true);
+    void customerApi.enrichAdDetail(libraryId, platform, "auto").then((response) => {
+      if (!active) return;
+      setAd(response.ad);
+      setEnrichNote(response.message);
+    }).catch((error: unknown) => {
+      if (active) setEnrichNote(error instanceof ApiClientError ? error.message : "Chưa thể bổ sung chi tiết; đang hiển thị dữ liệu đã lưu.");
+    }).finally(() => {
+      if (active) setEnrichBusy(false);
+    });
+    return () => { active = false; };
+    // The request starts once after local data arrives; server owns freshness/quota/single-flight.
+  }, [libraryId, platform, detailReady]);
 
   const handleEnrichFromGateway = async () => {
     if (!ad || enrichBusy) return;
@@ -279,6 +306,7 @@ function AdDetailContent() {
     try {
       const res = await customerApi.enrichAdDetail(ad.library_id, ad.platform, "auto");
       setAd(res.ad);
+      setRelatedReloadKey((value) => value + 1);
       setEnrichNote(res.message);
       const capRes = await customerApi
         .inspectAdDownloads(res.ad.library_id, res.ad.platform)
@@ -290,6 +318,47 @@ function AdDetailContent() {
       );
     } finally {
       setEnrichBusy(false);
+    }
+  };
+
+  const loadRelatedFromGateway = async () => {
+    if (!ad || relatedBusy) return;
+    const filters =
+      relatedMode === "fanpage" && ad.page_id
+        ? { page_id: ad.page_id }
+        : relatedMode === "domain" && ad.verified_domains[0]
+          ? { domain: ad.verified_domains[0] }
+          : ad.page_id
+            ? { page_id: ad.page_id }
+            : ad.verified_domains[0]
+              ? { domain: ad.verified_domains[0] }
+              : null;
+    if (!filters) {
+      setRelatedNote("Chưa có Page ID hoặc domain để tải thêm dữ liệu.");
+      return;
+    }
+    setRelatedBusy(true);
+    setRelatedNote("Đang tải thêm dữ liệu liên quan qua Gateway...");
+    try {
+      const response = await customerApi.searchAds({
+        keyword: null,
+        filters,
+        page_size: 25,
+      });
+      setRelatedNote(
+        response.upstream_attempted
+          ? "Đã tải thêm dữ liệu vào kho ADS dùng chung."
+          : "Gateway không được gọi; hiển thị dữ liệu Neon hiện có.",
+      );
+      setRelatedReloadKey((value) => value + 1);
+    } catch (err) {
+      setRelatedNote(
+        err instanceof ApiClientError
+          ? `${err.code}: ${err.message}`
+          : "Không thể tải thêm quảng cáo liên quan.",
+      );
+    } finally {
+      setRelatedBusy(false);
     }
   };
 
@@ -350,10 +419,6 @@ function AdDetailContent() {
   }
 
   const activeMedia = ad.media[selectedCreativeIdx] ?? ad.media[0];
-  const safePageUrl = safeExternalHref(ad.page_url);
-  const safeLandingUrl = safeExternalHref(ad.landing_url);
-  const metaHref = `https://www.facebook.com/ads/library/?id=${encodeURIComponent(ad.library_id)}`;
-  const initials = (ad.page_name || "AD").slice(0, 2).toUpperCase();
 
   return (
     <div className="space-y-5">
@@ -378,7 +443,7 @@ function AdDetailContent() {
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-50"
           >
             {enrichBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-            Làm mới từ Gateway
+             Cập nhật dữ liệu quảng cáo
           </button>
           <button
             type="button"
@@ -453,7 +518,8 @@ function AdDetailContent() {
       {/* Main Two-Column Reference Architecture */}
       <div className="grid gap-5 lg:grid-cols-12">
         {/* Left Column: Creative Player + Thumbnail Strip + Technical Metadata Card */}
-        <div className="space-y-4 lg:col-span-4">
+        <div className="min-w-0 space-y-4 lg:col-span-5">
+          <CreativeVariants ad={ad} onDownload={(kind, index) => void triggerDownload(kind, index)} />
           <div className="rounded-xl border border-zinc-200 bg-white p-3.5 space-y-3">
             <div className="relative aspect-[4/3] overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 flex items-center justify-center">
               {activeMedia && !mediaLoadError ? (
@@ -473,7 +539,7 @@ function AdDetailContent() {
                         alt={ad.title || ad.library_id}
                         referrerPolicy="no-referrer"
                         onError={() => setMediaLoadError(true)}
-                        className="h-full w-full object-cover"
+                     className="h-full w-full object-contain"
                       />
                     )}
                     <button
@@ -521,8 +587,8 @@ function AdDetailContent() {
 
             {/* Thumbnail selector strip */}
             {ad.media.length > 1 && (
-              <div className="grid grid-cols-4 gap-2">
-                {ad.media.slice(0, 8).map((m, idx) => {
+              <div className="grid max-h-56 grid-cols-4 gap-2 overflow-y-auto">
+                {ad.media.map((m, idx) => {
                   const thumb = safeExternalHref(m.thumbnail_url ?? m.url);
                   return (
                     <button
@@ -644,7 +710,11 @@ function AdDetailContent() {
               <div className="flex items-center justify-between py-2">
                 <dt className="text-zinc-500">Thời gian chạy</dt>
                 <dd className="tabular-nums font-medium text-zinc-950">
-                  {ad.running_days !== null && ad.running_days !== undefined
+                   {ad.active_duration_seconds != null
+                     ? ad.active_duration_seconds < 86400
+                       ? `${(ad.active_duration_seconds / 3600).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} giờ (nguồn)`
+                       : `${(ad.active_duration_seconds / 86400).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} ngày (nguồn)`
+                     : ad.running_days !== null && ad.running_days !== undefined
                     ? `${ad.running_days} ngày`
                     : "Chưa đủ dữ liệu"}
                 </dd>
@@ -676,73 +746,16 @@ function AdDetailContent() {
         </div>
 
         {/* Right Column: Fanpage + KPI Bento + SVG Line Chart + Related Ads */}
-        <div className="space-y-4 lg:col-span-8">
+        <div className="min-w-0 space-y-4 lg:col-span-7">
+          <AudienceTargeting ad={ad} />
+          <AdvertiserTransparency ad={ad} />
           {/* Top Split Card: Fanpage Copy + KPI Bento */}
-          <div className="grid gap-4 rounded-xl border border-zinc-200 bg-white p-5 xl:grid-cols-12">
+          <div className="rounded-xl border border-zinc-200 bg-white p-5">
             {/* Fanpage + Copy */}
-            <div className="space-y-3 xl:col-span-5 xl:border-r xl:border-zinc-100 xl:pr-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-zinc-100 text-xs font-bold text-zinc-900">
-                  {initials}
-                </div>
-                <div className="min-w-0">
-                  <h1 className="truncate text-base font-semibold text-zinc-950">
-                    {ad.page_name || "Fanpage chưa rõ"}
-                  </h1>
-                  <div className="truncate text-[11px] text-zinc-500">
-                    ID: {ad.page_id ?? "N/A"} {ad.category ? `• ${ad.category}` : ""}
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap gap-2 text-[11px]">
-                    {safePageUrl && (
-                      <a
-                        href={safePageUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-0.5 font-medium text-zinc-900 hover:underline"
-                      >
-                        Xem Fanpage <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                    <a
-                      href={metaHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-0.5 text-zinc-600 hover:text-zinc-950 hover:underline"
-                    >
-                      Meta Ads Library <ExternalLink className="h-3 w-3" />
-                    </a>
-                  </div>
-                </div>
-              </div>
-
-              {ad.title && <h2 className="text-xs font-semibold text-zinc-900">{ad.title}</h2>}
-              <p className="whitespace-pre-line text-xs leading-relaxed text-zinc-700">
-                {ad.body || ad.description || "Không có nội dung bài quảng cáo."}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                {ad.cta_text && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-900 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-white">
-                    <Store className="h-3.5 w-3.5" /> {ad.cta_text}
-                  </span>
-                )}
-                {safeLandingUrl && (
-                  <a
-                    href={safeLandingUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex max-w-full items-center gap-1 truncate rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-medium text-zinc-800 hover:bg-zinc-100"
-                  >
-                    <span className="truncate">{safeLandingUrl}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
-                )}
-              </div>
-            </div>
 
             {/* KPI Bento Tiles (Strict real values or 'Chưa đủ dữ liệu') */}
-            <div className="space-y-2.5 xl:col-span-7">
-              <div className="grid grid-cols-3 gap-2.5">
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
                     <TrendingUp className="h-3.5 w-3.5 text-blue-600" /> Scaling Score
@@ -806,7 +819,7 @@ function AdDetailContent() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
                     <MousePointerClick className="h-3 w-3 text-violet-600" /> CTR
@@ -884,6 +897,11 @@ function AdDetailContent() {
             </div>
           )}
 
+        </div>
+      </div>
+
+      <AudienceDelivery ad={ad} />
+
           {/* Growth History Chart Card */}
           <section className="rounded-xl border border-zinc-200 bg-white p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -935,10 +953,10 @@ function AdDetailContent() {
               </div>
             </div>
 
-            <SnapshotTrendChart
-              points={history?.points ?? []}
-              metricMode={chartMetric}
-            />
+             <SnapshotTrendChart
+               snapshots={history?.snapshots ?? []}
+               metricMode={chartMetric}
+             />
           </section>
 
           {/* Related Ads Strip */}
@@ -969,20 +987,36 @@ function AdDetailContent() {
               </div>
             </div>
 
-            {relatedAds.length > 0 ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {relatedAds.slice(0, 4).map((rel) => (
-                  <AdCard key={`${rel.platform}:${rel.library_id}`} ad={rel} />
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-4 text-xs text-zinc-500">
-                Chưa ghi nhận quảng cáo liên quan trong kho nội bộ theo tiêu chí đã chọn.
-              </div>
-            )}
+             {relatedNote && (
+               <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                 {relatedNote}
+               </div>
+             )}
+
+             {relatedAds.length > 0 ? (
+               <div className="grid gap-3 sm:grid-cols-2">
+                 {relatedAds.slice(0, 4).map((rel) => (
+                   <div key={`${rel.ad.platform}:${rel.ad.library_id}`} className="space-y-1.5">
+                     <AdCard ad={rel.ad} />
+                     <div className="px-1 text-[10px] text-zinc-500">{rel.relation_note}</div>
+                   </div>
+                 ))}
+               </div>
+             ) : (
+               <div className="flex flex-col gap-3 rounded-lg border border-zinc-100 bg-zinc-50 p-4 text-xs text-zinc-600 sm:flex-row sm:items-center sm:justify-between">
+                 <span>Chưa ghi nhận quảng cáo liên quan trong kho nội bộ theo tiêu chí đã chọn.</span>
+                 <button
+                   type="button"
+                   onClick={() => void loadRelatedFromGateway()}
+                   disabled={relatedBusy}
+                   className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
+                 >
+                   {relatedBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                   Tải thêm qua Gateway
+                 </button>
+               </div>
+             )}
           </section>
-        </div>
-      </div>
     </div>
   );
 }

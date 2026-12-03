@@ -5,6 +5,8 @@ from typing import Any
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import JSON
 
+from backend.app.utils.transparency_storage import bounded_transparency
+
 JSONDocument = JSON().with_variant(JSONB(), "postgresql")
 
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
@@ -22,6 +24,8 @@ OBSERVATION_METADATA_KEYS = frozenset(
         "country_code",
         "language",
         "retention_policy_reference",
+        "ad_transparency",
+        "details_checked_at",
     }
 )
 PERMISSION_METADATA_KEYS = frozenset(
@@ -66,6 +70,9 @@ def safe_source_metadata(
 
     sanitized: dict[str, Any] = {}
     for key, item in value.items():
+        if key == "ad_transparency" and isinstance(item, dict):
+            sanitized[key] = bounded_transparency(item)
+            continue
         if item is None or isinstance(item, bool):
             sanitized[key] = item
             continue
@@ -107,6 +114,7 @@ def safe_source_metadata(
             continue
         raise ValueError("Provenance metadata must contain small scalar values only.")
 
-    if len(json.dumps(sanitized, ensure_ascii=False, allow_nan=False)) > 4096:
+    scalar_metadata = {key: item for key, item in sanitized.items() if key != "ad_transparency"}
+    if len(json.dumps(scalar_metadata, ensure_ascii=False, allow_nan=False)) > 4096:
         raise ValueError("Provenance metadata exceeds its storage limit.")
     return sanitized

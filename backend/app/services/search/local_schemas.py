@@ -387,6 +387,8 @@ class LocalSearchAd(SearchAd):
     """Local advertisement search result preserving NormalizedAd & SearchAd compatibility."""
 
     advertisement_id: UUID | None = None
+    reach_history: list[dict[str, Any]] = Field(default_factory=list)
+    details_checked_at: str | None = None
     platform: str
     status: LocalAdStatus
     country_code: str | None = None

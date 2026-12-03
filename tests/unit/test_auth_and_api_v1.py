@@ -67,7 +67,7 @@ async def test_proxy_headers_isolate_rate_limits_across_docker_nginx_bridge() ->
     from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
     limiter = InMemoryRateLimiter()
-    trusted = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    trusted = "172.31.254.2"
 
     async def echo_client_app(scope, receive, send):
         client_host = scope.get("client", ("", 0))[0]
@@ -83,7 +83,7 @@ async def test_proxy_headers_isolate_rate_limits_across_docker_nginx_bridge() ->
 
     wrapped = ProxyHeadersMiddleware(echo_client_app, trusted_hosts=trusted)
 
-    # Simulate Docker nginx bridge peer IP 172.18.0.5 forwarding two distinct client IPs
+    # Only the isolated nginx proxy-network address may supply forwarded client IPs.
     async def call_via_peer(peer_ip: str, forwarded_for: str) -> str:
         captured: list[bytes] = []
 
@@ -109,14 +109,16 @@ async def test_proxy_headers_isolate_rate_limits_across_docker_nginx_bridge() ->
         return b"".join(captured).decode("utf-8")
 
     # Trusted Docker bridge proxy preserves real client IPs
-    ip_a = await call_via_peer("172.18.0.5", "203.0.113.10")
-    ip_b = await call_via_peer("172.18.0.5", "198.51.100.22")
+    ip_a = await call_via_peer("172.31.254.2", "203.0.113.10")
+    ip_b = await call_via_peer("172.31.254.2", "198.51.100.22")
     assert ip_a == "203.0.113.10"
     assert ip_b == "198.51.100.22"
 
     # Untrusted external IP cannot spoof X-Forwarded-For
     untrusted_ip = await call_via_peer("198.51.100.99", "203.0.113.10")
     assert untrusted_ip == "198.51.100.99"
+    untrusted_container = await call_via_peer("172.18.0.5", "203.0.113.10")
+    assert untrusted_container == "172.18.0.5"
 
     # Register policy per resolved IP allows separate users independently
     reg_policy = RateLimitPolicy(scope_prefix="auth_register", limit=1, window_seconds=3600)
@@ -201,29 +203,54 @@ async def test_in_memory_rate_limiter_enforces_fixed_window() -> None:
     assert r_next.remaining == 1
 
 
-def test_api_v1_requires_authentication_for_protected_routes_offline() -> None:
-    app = create_app()
-    with TestClient(app) as client:
-        health = client.get("/api/v1/health")
-        assert health.status_code == 200
-        assert health.json()["status"] == "ok"
-        assert health.json()["database"] == "not_checked"
+def test_api_v1_requires_authentication_for_protected_routes_offline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.app.core.config import get_settings
 
-        protected = [
-            ("GET", "/api/v1/users/me"),
-            ("GET", "/api/v1/history"),
-            ("GET", "/api/v1/favorites"),
-            ("GET", "/api/v1/campaigns/drafts"),
-            ("POST", "/api/v1/search/local"),
-            ("GET", "/api/v1/discovery/library"),
-            ("GET", "/api/v1/analytics/growth-overview"),
-            ("POST", "/api/v1/media/ads/inspect"),
-        ]
-        for method, path in protected:
-            resp = client.request(method, path)
-            assert resp.status_code == 401, (method, path, resp.text)
-            assert resp.json()["error"]["code"] == "AUTHENTICATION_ERROR"
-            assert resp.headers["X-Request-ID"]
+    monkeypatch.setenv(
+        "CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001"
+    )
+    get_settings.cache_clear()
+    app = create_app()
+    try:
+        with TestClient(app) as client:
+            health = client.get("/api/v1/health")
+            assert health.status_code == 200
+            assert health.json()["status"] == "ok"
+            assert health.json()["database"] == "not_checked"
+
+            protected = [
+                ("GET", "/api/v1/users/me"),
+                ("GET", "/api/v1/history"),
+                ("GET", "/api/v1/favorites"),
+                ("GET", "/api/v1/campaigns/drafts"),
+                ("POST", "/api/v1/search/local"),
+                ("GET", "/api/v1/discovery/library"),
+                ("GET", "/api/v1/analytics/growth-overview"),
+                ("POST", "/api/v1/media/ads/inspect"),
+            ]
+            for method, path in protected:
+                headers = None
+                if method == "POST":
+                    csrf = "valid-offline-csrf-test-value"
+                    headers = {
+                        "Origin": "http://localhost:3000",
+                        "X-CSRF-Token": csrf,
+                        "Cookie": f"__Host-toolnet-customer-csrf={csrf}",
+                    }
+                resp = client.request(method, path, headers=headers)
+                assert resp.status_code == 401, (method, path, resp.text)
+                assert resp.json()["error"]["code"] == "AUTHENTICATION_ERROR"
+                assert resp.headers["X-Request-ID"]
+
+            bearer = client.get(
+                "/api/v1/users/me",
+                headers={"Authorization": "Bearer not-a-cookie-session"},
+            )
+            assert bearer.status_code == 401
+    finally:
+        get_settings.cache_clear()
 
 
 def test_api_v1_authenticated_dependency_delegates_cleanly() -> None:

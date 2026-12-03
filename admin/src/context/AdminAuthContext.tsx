@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { adminApi, getAdminTokens, setAdminTokens } from "@/lib/api";
+import { adminApi } from "@/lib/api";
 
 interface AdminIdentity {
   user_id: string;
@@ -24,16 +24,9 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   const [admin, setAdmin] = useState<AdminIdentity | null>(null);
 
   const loadSession = useCallback(async () => {
-    const tokens = getAdminTokens();
-    if (!tokens) {
-      setAdmin(null);
-      setLoading(false);
-      return;
-    }
     try {
       const profile = await adminApi.getProfile();
       if (profile.user.role !== "admin") {
-        setAdminTokens(null);
         setAdmin(null);
       } else {
         setAdmin({
@@ -44,7 +37,6 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
         });
       }
     } catch {
-      setAdminTokens(null);
       setAdmin(null);
     } finally {
       setLoading(false);
@@ -60,10 +52,6 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     if (res.user.role !== "admin") {
       throw new Error("INSUFFICIENT_ROLE: Tài khoản không có quyền Admin.");
     }
-    setAdminTokens({
-      accessToken: res.tokens.access_token,
-      refreshToken: res.tokens.refresh_token,
-    });
     setAdmin({
       user_id: res.user.user_id,
       email: res.user.email,
@@ -76,9 +64,8 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await adminApi.logout();
     } catch {
-      // ignore expired token
+      // The server logout also revokes via the refresh cookie when access expired.
     } finally {
-      setAdminTokens(null);
       setAdmin(null);
     }
   }, []);

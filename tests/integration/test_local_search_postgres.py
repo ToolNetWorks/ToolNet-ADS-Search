@@ -539,6 +539,11 @@ async def test_postgres_vietnamese_exact_filters_sorting_keyset_and_source_polic
     lib_res = await service.search(LocalSearchQuery(keyword=f"lib-{tag}-2"))
     assert [item.library_id for item in lib_res.items] == [f"lib-{tag}-2"]
 
+    page_id = f"pg-dep-{tag}"
+    page_id_res = await service.search(LocalSearchQuery(keyword=page_id))
+    assert page_id_res.items
+    assert all(item.page_id == page_id for item in page_id_res.items)
+
     domain_res = await service.search(LocalSearchQuery(keyword=f"brandvn-{tag}.com.vn"))
     assert [item.library_id for item in domain_res.items] == [f"lib-{tag}-1"]
 

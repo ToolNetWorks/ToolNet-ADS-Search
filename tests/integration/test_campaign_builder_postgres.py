@@ -550,7 +550,11 @@ async def test_pg_v2_draft_saves_snapshot_and_reproduces_after_benchmark_change(
     )
     from backend.app.core.config import Settings
     from backend.app.repositories.campaign import PostgresCampaignDraftStore
-    from backend.app.services.auth import AuthService, PostgresRateLimiter, RegisterRequest
+    from backend.app.services.auth import (
+        AuthService,
+        PostgresRateLimiter,
+        RegisterRequest,
+    )
 
     auth_svc = AuthService(
         settings=Settings(_env_file=None),  # type: ignore[call-arg]

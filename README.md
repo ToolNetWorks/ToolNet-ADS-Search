@@ -50,7 +50,8 @@ docker compose --env-file .env -p ads-search -f infra/docker/docker-compose.yml 
 ```
 
 - Các cổng ứng dụng nội bộ chỉ lắng nghe qua `nginx` trên loopback (`127.0.0.1:8080` và `127.0.0.1:8081`).
-- Backend nhận IP client thực từ proxy qua `FORWARDED_ALLOW_IPS` để rate limit hoạt động tách biệt theo từng người dùng.
+- Backend chỉ tin forwarded headers từ nginx trên mạng proxy cô lập (`FORWARDED_ALLOW_IPS` trỏ tới IP nginx cố định); rate limit dùng IP client đã được proxy xác thực.
+- Auth dùng cookie Secure/HttpOnly riêng cho Customer/Admin và CSRF token cho request ghi dữ liệu; không lưu JWT trong browser storage.
 - Tài liệu kiến trúc chi tiết: [ARCHITECTURE.md](./ARCHITECTURE.md) và lộ trình dự án: [MASTER_PLAN.md](./MASTER_PLAN.md).
 
 ## Trạng thái sản phẩm hiện tại

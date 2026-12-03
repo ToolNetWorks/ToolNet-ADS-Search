@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { customerApi, getStoredTokens, setStoredTokens } from "@/lib/api";
+import { clearCsrfToken, customerApi } from "@/lib/api";
 import type {
   TenantSubscriptionSummary,
   TenantSummary,
@@ -37,15 +37,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [usage, setUsage] = useState<WorkspaceUsageSummary | null>(null);
 
   const refreshWorkspace = useCallback(async () => {
-    const tokens = getStoredTokens();
-    if (!tokens) {
-      setUser(null);
-      setTenant(null);
-      setSubscription(null);
-      setUsage(null);
-      setLoading(false);
-      return;
-    }
     try {
       const [profile, sub, usg] = await Promise.all([
         customerApi.getProfile(),
@@ -57,7 +48,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSubscription(sub);
       setUsage(usg);
     } catch {
-      setStoredTokens(null);
       setUser(null);
       setTenant(null);
       setSubscription(null);
@@ -73,11 +63,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(
     async (email: string, password: string) => {
-      const res = await customerApi.login({ email, password });
-      setStoredTokens({
-        accessToken: res.tokens.access_token,
-        refreshToken: res.tokens.refresh_token,
-      });
+      await customerApi.login({ email, password });
       await refreshWorkspace();
     },
     [refreshWorkspace],
@@ -90,11 +76,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       full_name: string;
       workspace_name?: string;
     }) => {
-      const res = await customerApi.register(payload);
-      setStoredTokens({
-        accessToken: res.tokens.access_token,
-        refreshToken: res.tokens.refresh_token,
-      });
+      await customerApi.register(payload);
       await refreshWorkspace();
     },
     [refreshWorkspace],
@@ -104,9 +86,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await customerApi.logout(revokeAll);
     } catch {
-      // Clear local tokens even when server session already expired
+      // The server clears HttpOnly cookies even when their session has expired.
     } finally {
-      setStoredTokens(null);
+      clearCsrfToken();
       setUser(null);
       setTenant(null);
       setSubscription(null);

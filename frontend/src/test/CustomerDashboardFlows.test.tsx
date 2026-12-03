@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import LoginPage from "@/app/login/page";
 import { SearchWorkspace } from "@/components/search/SearchWorkspace";
 import * as AuthContext from "@/context/AuthContext";
-import { ApiClientError, customerApi, setStoredTokens } from "@/lib/api";
+import { ApiClientError, customerApi } from "@/lib/api";
 
 const mockPush = vi.fn();
 
@@ -205,12 +205,14 @@ describe("Customer Dashboard Flows & API Client", () => {
   });
 
   it("sends unique Idempotency-Key headers on searchImage, searchVideoFile, and searchVideoUrl", async () => {
-    setStoredTokens({ accessToken: "acc-1", refreshToken: "ref-1" });
-    const fetchMock = vi.fn().mockImplementation(async () =>
-      new Response(JSON.stringify({}), {
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) =>
+      new Response(
+        JSON.stringify(String(input).endsWith("/auth/csrf") ? { csrf_token: "csrf-test" } : {}),
+        {
         status: 200,
         headers: { "Content-Type": "application/json" },
-      }),
+        },
+      ),
     );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -219,9 +221,15 @@ describe("Customer Dashboard Flows & API Client", () => {
     await customerApi.searchVideoFile(file, "VN");
     await customerApi.searchVideoUrl("https://www.instagram.com/reel/C0123456789/", "VN");
 
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    const keys = fetchMock.mock.calls.map((call) => {
+    const searchCalls = fetchMock.mock.calls.filter((call) =>
+      String(call[0]).includes("/search/"),
+    );
+    expect(searchCalls).toHaveLength(3);
+    const keys = searchCalls.map((call) => {
       const init = call[1] as RequestInit;
+      expect(init.credentials).toBe("include");
+      expect(new Headers(init.headers).has("Authorization")).toBe(false);
+      expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("csrf-test");
       return new Headers(init.headers).get("Idempotency-Key");
     });
     expect(keys.every((k) => typeof k === "string" && k.length > 0)).toBe(true);

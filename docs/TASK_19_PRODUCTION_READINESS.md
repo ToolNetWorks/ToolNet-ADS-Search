@@ -5,6 +5,33 @@
 - **Alembic Head**: `c72a1fb32644`; dedicated Neon identity and all 40 ORM tables inspected read-only. No migration/reset was run. Production data is now present.
 - **Runtime**: Gateway, collector and configured Vision enabled; social video URL sources, automatic source scans, destructive cleanup and SePay remain disabled.
 
+## Customer dashboard 502 recovery — 2026-12-03
+
+Both the public Customer homepage and its loopback nginx listener returned HTTP 502, while the tunnel remained active, the API returned 200 and nginx could reach the frontend directly at its current Docker address. Nginx error logs showed connection refusal at the frontend's previous container address. The frontend had been recreated after nginx started, leaving the statically resolved `proxy_pass http://frontend:3000` address stale.
+
+A validated nginx reload immediately restored the public Customer homepage to HTTP 200. The mounted source configuration now gives both frontend and admin their own shared upstream zones with `resolve`, reusing Docker DNS at `127.0.0.11` and the existing 10-second validity setting, following the backend's existing dynamic upstream pattern. The candidate passed `nginx -t` in a disposable container using the running nginx image, and the mounted runtime configuration passed `nginx -t` before reload. No application image/container recreation or database operation was needed.
+
+Post-change HTTP checks passed: public Customer homepage, `/login`, `/api/v1/health` and `/api/v1/ready` all **200**; local Admin homepage **200**; Customer access to the Admin API remains **403**. The existing public Customer URL was retained and is not recorded in Git. Container recreation was not deliberately triggered as a production test.
+
+## CI recovery — 2026-12-03
+
+GitHub Actions run `46997171963` for commit `4e148a5d7f4c2dc3e50bda81893e458b97ec20c8` failed at backend Ruff rule `I001` in `tests/integration/test_campaign_builder_postgres.py:551`. Customer Frontend and Admin Console jobs passed; backend steps after Ruff and the dependent image-build job were skipped.
+
+Recovery changes:
+
+- Format the campaign integration-test import without changing test behavior.
+- Update the database foundation test's expected revision from superseded `c72a1fb32644` to existing head `f2a9c4e1b803`.
+- Preserve exact Library ID/Page ID matches and normalized Fanpage-name token matches when applying local ad-copy relevance filtering. Existing campaign/local-search integration tests reproduce the regression; the metadata-search test now also asserts exact Page ID results.
+- Bring Customer Search and Discovery Feed test doubles up to the current subscription contract: provide `resolve_entitlements` and the actor role, and assert entitlement lookup follows the existing quota gates. Production quota/auth behavior is unchanged.
+
+Verification uses the failed commit plus these fixes in a detached temporary worktree, excluding the active checkout's pre-existing uncommitted auth changes. The first broad integration attempt against the existing local test database was contaminated by leftover benchmark rows; it is not clean CI acceptance evidence. That database was preserved, and verification switched to a new disposable, loopback-only PostgreSQL 17.12 container with an empty test database and all live flags disabled.
+
+Confirmed checks: affected PostgreSQL tests **18 passed**; Ruff across backend/tests/migrations; workflow-scoped Mypy **52 source files** plus Mypy on the changed local search service; socket-blocked reverse imports of **265 modules**; offline startup with **86 OpenAPI paths**; AST DAG/boundary checks; tracked-file secret scan; fresh ephemeral `alembic upgrade head` and `alembic check` with no drift. Production Neon was not accessed or migrated.
+
+The first clean full pytest run reported **1064 passed, 3 failed**: all PostgreSQL integration cases passed, while three Customer Search/Discovery Feed cases failed because their subscription/actor mocks predated entitlement resolution. After correcting only those mocks and adding lookup assertions, the affected unit files pass **10 tests**. The final full offline run on fresh PostgreSQL 17 completed with **1067 passed, 0 failed, 0 skipped** in **140.00 seconds**, with one existing Starlette/httpx deprecation warning. The final combined Mypy scope passed **53 source files**; offline startup/DAG/secret checks passed again.
+
+No commit, push, workflow rerun or deployment has been performed for this recovery; the historical failed run is not a green CI result.
+
 ## Current live acceptance
 
 Customer Dashboard and Admin Dashboard run behind separate runtime Quick Tunnel URLs stored privately on the VPS (never recorded in Git).

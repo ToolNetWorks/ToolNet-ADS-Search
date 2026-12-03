@@ -45,7 +45,7 @@ def normalize_metric_evidence(evidence: AdMetricEvidence) -> tuple[SourceMetric,
         eu_shared = {**shared, "metric_scope": evidence.metric_scope.model_copy(update={"geographic_scope": "region:EU"})}
         records.append(SourceMetric.model_validate({
             **eu_shared, "metric_name": "eu_total_reach", "lower_bound": evidence.eu_total_reach,
-            "upper_bound": evidence.eu_total_reach, "unit": "people", "metric_classification": "SOURCE_REPORTED",
+            "upper_bound": evidence.eu_total_reach, "unit": "people", "metric_classification": "SOURCE_ESTIMATED",
             "limitations": ("EU-only reach; not Vietnam or global reach. Query country does not imply coverage.",),
         }))
     audience = evidence.estimated_audience_size

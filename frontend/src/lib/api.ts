@@ -34,12 +34,21 @@ const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
   "http://localhost:8000/api/v1";
 
-const TOKEN_STORAGE_KEY = "toolnet_customer_tokens_v1";
+const CSRF_ENDPOINT = "/auth/csrf";
+const CSRF_HEADER = "X-CSRF-Token";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
 
-export interface StoredTokens {
-  accessToken: string;
-  refreshToken: string;
+function removeLegacyTokenStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem("toolnet_customer_tokens_v1");
+    window.sessionStorage.removeItem("toolnet_customer_tokens_v1");
+  } catch {
+    // Browser storage may be unavailable; the app never reads token values from it.
+  }
 }
+
+removeLegacyTokenStorage();
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -55,28 +64,36 @@ export class ApiClientError extends Error {
   }
 }
 
-export function getStoredTokens(): StoredTokens | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(TOKEN_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredTokens>;
-    if (parsed.accessToken && parsed.refreshToken) {
-      return { accessToken: parsed.accessToken, refreshToken: parsed.refreshToken };
-    }
-    return null;
-  } catch {
-    return null;
-  }
+let csrfTokenCache: string | null = null;
+let csrfTokenPromise: Promise<string | null> | null = null;
+
+export function clearCsrfToken(): void {
+  csrfTokenCache = null;
 }
 
-export function setStoredTokens(tokens: StoredTokens | null): void {
-  if (typeof window === "undefined") return;
-  if (tokens === null) {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    return;
-  }
-  window.localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tokens));
+async function getCsrfToken(): Promise<string | null> {
+  if (csrfTokenCache) return csrfTokenCache;
+  if (csrfTokenPromise) return csrfTokenPromise;
+
+  csrfTokenPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}${CSRF_ENDPOINT}`, {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { csrf_token?: string };
+      csrfTokenCache = data.csrf_token || null;
+      return csrfTokenCache;
+    } catch {
+      return null;
+    } finally {
+      csrfTokenPromise = null;
+    }
+  })();
+
+  return csrfTokenPromise;
 }
 
 async function parseErrorResponse(res: Response): Promise<ApiClientError> {
@@ -100,34 +117,23 @@ async function parseErrorResponse(res: Response): Promise<ApiClientError> {
   );
 }
 
-let refreshPromise: Promise<StoredTokens | null> | null = null;
+let refreshPromise: Promise<boolean> | null = null;
 
-async function refreshSessionTokens(): Promise<StoredTokens | null> {
-  const current = getStoredTokens();
-  if (!current) return null;
+async function refreshSession(): Promise<boolean> {
   if (refreshPromise) return refreshPromise;
 
   refreshPromise = (async () => {
     try {
+      const csrfToken = await getCsrfToken();
+      if (!csrfToken) return false;
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: current.refreshToken }),
+        credentials: "include",
+        headers: { [CSRF_HEADER]: csrfToken },
       });
-      if (!res.ok) {
-        setStoredTokens(null);
-        return null;
-      }
-      const data = (await res.json()) as AuthResponse;
-      const updated: StoredTokens = {
-        accessToken: data.tokens.access_token,
-        refreshToken: data.tokens.refresh_token,
-      };
-      setStoredTokens(updated);
-      return updated;
+      return res.ok;
     } catch {
-      setStoredTokens(null);
-      return null;
+      return false;
     } finally {
       refreshPromise = null;
     }
@@ -147,18 +153,25 @@ export async function apiRequest<T>(
     reqHeaders.set("Content-Type", "application/json");
   }
 
-  let tokens = auth ? getStoredTokens() : null;
-  if (auth && tokens) {
-    reqHeaders.set("Authorization", `Bearer ${tokens.accessToken}`);
+  const method = (init.method ?? "GET").toUpperCase();
+  if (!SAFE_METHODS.has(method)) {
+    const csrfToken = await getCsrfToken();
+    if (!csrfToken) {
+      throw new ApiClientError(403, "CSRF_VALIDATION_FAILED", "Yêu cầu bảo mật không hợp lệ.");
+    }
+    reqHeaders.set(CSRF_HEADER, csrfToken);
   }
 
-  let res = await fetch(`${API_BASE}${path}`, { ...init, headers: reqHeaders });
-  if (res.status === 401 && auth && tokens) {
-    const refreshed = await refreshSessionTokens();
+  const requestInit: RequestInit = {
+    ...init,
+    headers: reqHeaders,
+    credentials: "include",
+  };
+  let res = await fetch(`${API_BASE}${path}`, requestInit);
+  if (res.status === 401 && auth) {
+    const refreshed = await refreshSession();
     if (refreshed) {
-      tokens = refreshed;
-      reqHeaders.set("Authorization", `Bearer ${tokens.accessToken}`);
-      res = await fetch(`${API_BASE}${path}`, { ...init, headers: reqHeaders });
+      res = await fetch(`${API_BASE}${path}`, requestInit);
     }
   }
 
@@ -191,6 +204,7 @@ export const customerApi = {
   logout: (revokeAll = false) =>
     apiRequest<{ revoked_sessions: number }>("/auth/logout", {
       method: "POST",
+      auth: false,
       body: JSON.stringify({ revoke_all: revokeAll }),
     }),
 

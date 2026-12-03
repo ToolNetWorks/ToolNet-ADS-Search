@@ -8,9 +8,12 @@ from sqlalchemy import and_, case, func, literal_column, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models import Advertisement
+from backend.app.models import Advertisement, AdvertisementSource
 from backend.app.repositories.base import BaseRepository
-from backend.app.repositories.source_policy import advertisement_source_policy_predicate
+from backend.app.repositories.source_policy import (
+    advertisement_source_policy_predicate,
+    valid_source_row_predicate,
+)
 from backend.app.utils.text_normalization import normalize_optional_search_text
 from backend.app.utils.url_safety import public_url_for_storage
 
@@ -52,6 +55,17 @@ class AdvertisementUpsertResult:
     was_updated: bool
 
 
+@dataclass(frozen=True)
+class TrackingPageTarget:
+    """One authorized Page scope that can refresh many known ads at once."""
+
+    platform: str
+    page_id: str
+    provider: str
+    country_code: str | None
+    oldest_ad_last_seen_at: datetime
+
+
 class AdvertisementRepository(BaseRepository[Advertisement]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, Advertisement)
@@ -81,6 +95,65 @@ class AdvertisementRepository(BaseRepository[Advertisement]):
         )
         rows = (await self.session.scalars(statement)).all()
         return {(row.platform, row.library_id): row for row in rows}
+
+    async def list_due_tracking_page_targets(
+        self,
+        *,
+        permitted_providers: frozenset[str],
+        provider_allowed_countries: Mapping[str, frozenset[str] | None],
+        evaluated_at: datetime,
+        stale_before: datetime,
+        limit: int,
+    ) -> list[TrackingPageTarget]:
+        """Return stale authorized Page scopes for bounded worker refreshes."""
+
+        if not permitted_providers or limit < 1:
+            return []
+
+        source_policy = valid_source_row_predicate(
+            permitted_providers=permitted_providers,
+            evaluated_at=evaluated_at,
+            provider_allowed_countries=provider_allowed_countries,
+        )
+        oldest_seen = func.min(Advertisement.last_seen_at).label("oldest_seen")
+        statement = (
+            select(
+                Advertisement.platform,
+                Advertisement.page_id,
+                AdvertisementSource.provider,
+                Advertisement.country_code,
+                oldest_seen,
+            )
+            .join(
+                AdvertisementSource,
+                AdvertisementSource.advertisement_id == Advertisement.id,
+            )
+            .where(
+                Advertisement.page_id.is_not(None),
+                Advertisement.last_seen_at <= stale_before,
+                source_policy,
+            )
+            .group_by(
+                Advertisement.platform,
+                Advertisement.page_id,
+                AdvertisementSource.provider,
+                Advertisement.country_code,
+            )
+            .order_by(oldest_seen.asc())
+            .limit(limit)
+        )
+        rows = (await self.session.execute(statement)).all()
+        return [
+            TrackingPageTarget(
+                platform=row.platform,
+                page_id=row.page_id,
+                provider=row.provider,
+                country_code=row.country_code,
+                oldest_ad_last_seen_at=row.oldest_seen,
+            )
+            for row in rows
+            if row.page_id is not None and row.oldest_seen is not None
+        ]
 
     async def upsert_many(
         self, records: Sequence[AdvertisementUpsert]
@@ -143,7 +216,11 @@ class AdvertisementRepository(BaseRepository[Advertisement]):
                 "start_date": item.start_date,
                 "end_date": item.end_date,
                 "publisher_platforms": sorted(
-                    {p.strip().casefold() for p in item.publisher_platforms if p.strip()}
+                    {
+                        p.strip().casefold()
+                        for p in item.publisher_platforms
+                        if p.strip()
+                    }
                 ),
                 "country_code": (
                     item.country_code.upper() if item.country_code else None
@@ -213,7 +290,10 @@ class AdvertisementRepository(BaseRepository[Advertisement]):
 
         def keep_newer_or_fill(column):
             return case(
-                (is_not_older, func.coalesce(column, getattr(Advertisement, column.name))),
+                (
+                    is_not_older,
+                    func.coalesce(column, getattr(Advertisement, column.name)),
+                ),
                 else_=getattr(Advertisement, column.name),
             )
 
@@ -455,7 +535,9 @@ def _determine_was_updated(
         )
     )
     filled_status = existing.status == "unknown" and item.status != "unknown"
-    filled_platforms = not existing.publisher_platforms and bool(item.publisher_platforms)
+    filled_platforms = not existing.publisher_platforms and bool(
+        item.publisher_platforms
+    )
     filled_impressions = (
         existing.impressions_min is None
         and existing.impressions_max is None

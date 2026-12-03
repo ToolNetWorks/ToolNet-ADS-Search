@@ -152,6 +152,7 @@ class Settings(BaseSettings):
     job_timeout: int = Field(default=300, ge=1)
     job_retention_hours: int = Field(default=24, ge=1)
     worker_poll_seconds: int = Field(default=30, ge=5, le=300)
+    tracking_refresh_interval_seconds: int = Field(default=3600, ge=60, le=2_592_000)
     collector_queue_dir: Path = Path("/var/lib/ads-search/collector")
     collector_source_policies_json: str = "[]"
 

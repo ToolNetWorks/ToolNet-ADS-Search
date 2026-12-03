@@ -361,3 +361,8 @@ async def test_pg_auth_sessions_rate_limit_and_personal_data_lifecycle(
     # User B remains completely unaffected
     actor_b_after = await auth.authenticate_access_token(reg_b.tokens.access_token)
     assert actor_b_after.user_id == reg_b.user.user_id
+
+    revoked = await auth.logout_with_refresh_token(reg_b.tokens.refresh_token)
+    assert revoked == 1
+    with pytest.raises(SessionRevokedError):
+        await auth.authenticate_access_token(reg_b.tokens.access_token)

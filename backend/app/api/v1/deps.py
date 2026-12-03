@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from typing import Annotated
 
 from fastapi import Depends, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from backend.app.api.v1.auth_cookies import auth_cookie_names, auth_surface
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import AuthenticationError
 from backend.app.db.session import session_transaction
@@ -69,8 +69,6 @@ from backend.app.services.search.service import SearchService
 from backend.app.services.subscriptions import PaymentService, SubscriptionService
 from backend.app.services.vision import ProductRecognitionService
 from backend.app.utils.url_safety import APPROVED_CDN_MEDIA_HOST_SUFFIXES
-
-_BEARER = HTTPBearer(auto_error=False)
 
 
 @dataclass(frozen=True)
@@ -143,12 +141,13 @@ def get_user_management_service() -> UserManagementService:
 
 
 async def get_current_actor(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_BEARER)],
+    request: Request,
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthenticatedActor:
-    if credentials is None or credentials.scheme.casefold() != "bearer":
+    access_token = request.cookies.get(auth_cookie_names(auth_surface(request)).access)
+    if not access_token:
         raise AuthenticationError()
-    return await auth_service.authenticate_access_token(credentials.credentials)
+    return await auth_service.authenticate_access_token(access_token)
 
 
 async def require_admin_actor(

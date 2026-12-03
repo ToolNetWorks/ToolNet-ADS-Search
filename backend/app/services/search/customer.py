@@ -19,6 +19,7 @@ from backend.app.services.auth.rate_limit import (
 )
 from backend.app.services.collector.exceptions import SourceStorageDeniedError
 from backend.app.services.collector.schemas import IngestAdsRequest, IngestSearchRequest
+from backend.app.services.search.detail_refresh import detail_refresh_lease
 from backend.app.services.search.local import load_authorized_stored_ad
 from backend.app.services.search.local_schemas import (
     AdDetailEnrichmentResponse,
@@ -403,6 +404,43 @@ class CustomerSearchService:
         source: Literal["auto", "details", "page"] = "auto",
         idempotency_key: str,
     ) -> AdDetailEnrichmentResponse:
+        local = self.orchestrator.local_service
+        current_ad = await load_authorized_stored_ad(
+            platform=platform, library_id=library_id, policies=local.policy_registry,
+            benchmarks=local.benchmarks, session_factory=local._session_factory,
+        )
+        ttl = min(86400, self.orchestrator.settings.local_search_freshness_seconds)
+        if current_ad.details_checked_at:
+            checked_at = datetime.fromisoformat(current_ad.details_checked_at)
+            if 0 <= (datetime.now(UTC) - checked_at).total_seconds() < ttl:
+                return AdDetailEnrichmentResponse(
+                    ad=current_ad, enrichment_attempted=False, enrichment_status="cached_details",
+                    message="Chi tiết đã được thu thập và còn hiệu lực trong kho Neon.",
+                )
+        async with detail_refresh_lease(
+            local._session_factory, platform=platform, library_id=library_id, ttl=ttl,
+        ) as lease:
+            if not lease.acquired:
+                return AdDetailEnrichmentResponse(
+                    ad=current_ad, enrichment_attempted=False, enrichment_status="refresh_pending_or_cooldown",
+                    message="Chi tiết đang được cập nhật hoặc vừa được kiểm tra; dùng dữ liệu hiện có.",
+                )
+            response = await self._enrich_ad_detail_once(
+                actor, library_id=library_id, platform=platform,
+                source=source, idempotency_key=idempotency_key,
+            )
+            lease.succeeded = response.enrichment_status.startswith("succeeded")
+            return response
+
+    async def _enrich_ad_detail_once(
+        self,
+        actor: AuthenticatedActor,
+        *,
+        library_id: str,
+        platform: str = "meta",
+        source: Literal["auto", "details", "page"] = "auto",
+        idempotency_key: str,
+    ) -> AdDetailEnrichmentResponse:
         """Bounded single-ad Gateway Details/Page enrichment respecting quota & policies."""
         local_service = self.orchestrator.local_service
         current_ad = await load_authorized_stored_ad(
@@ -500,7 +538,9 @@ class CustomerSearchService:
             if source == "page":
                 page_resp = await search_service.get_page_ads(
                     PageAdsQuery(
-                        provider=current_ad.provider,
+                        # Let the ADS Gateway select the configured source; the
+                        # collector validates the returned provider before storage.
+                        provider="auto",
                         page_id=current_ad.page_id,
                         country=current_ad.country_code or settings.default_country,
                         page_size=10,
@@ -522,13 +562,22 @@ class CustomerSearchService:
                         provider="auto",
                         library_id=library_id,
                         page_id=current_ad.page_id,
+                        country=current_ad.country_code or settings.default_country,
                     )
                 )
                 gateway_requests_made = 1
+                detail_ad = detail_resp.data
+                if detail_ad.provider == current_ad.provider:
+                    # Details can contain only transparency; retain already-known creative facts.
+                    changes = {
+                        key: value for key, value in detail_ad.model_dump(exclude_none=True).items()
+                        if value != [] and value != {} and key != "analytics"
+                    }
+                    detail_ad = detail_ad.model_validate({**current_ad.model_dump(), **changes})
                 await collector_service.ingest_ads(
                     IngestAdsRequest(
-                        ads=[detail_resp.data],
-                        provider=current_ad.provider,
+                        ads=[detail_ad],
+                        provider=detail_resp.data.provider,
                         platform=platform,
                         operation="ad_details_enrichment",
                         cache_state=detail_resp.cache,

@@ -367,6 +367,28 @@ class AuthService:
             )
             return 1 if revoked else 0
 
+    async def logout_with_refresh_token(
+        self, refresh_token: str, *, revoke_all: bool = False
+    ) -> int:
+        """Revoke the refresh-token session when its access token has expired."""
+        now = self._clock().astimezone(UTC)
+        async with self._session_factory() as session:
+            sessions_repo = SessionRepository(session)
+            sess = await sessions_repo.get_by_refresh_hash(hash_refresh_token(refresh_token))
+            if sess is None or sess.revoked_at is not None or sess.expires_at <= now:
+                return 0
+            if revoke_all:
+                return await sessions_repo.revoke_all_for_user(
+                    user_id=sess.user_id, reason="user_logout_all", now=now
+                )
+            revoked = await sessions_repo.revoke_session(
+                session_id=sess.id,
+                user_id=sess.user_id,
+                reason="user_logout",
+                now=now,
+            )
+            return 1 if revoked else 0
+
     async def authenticate_access_token(self, token: str) -> AuthenticatedActor:
         now = self._clock().astimezone(UTC)
         claims = decode_access_token(

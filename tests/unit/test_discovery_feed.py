@@ -227,12 +227,15 @@ async def test_customer_search_supplement_after_recognition_and_targeted_fanpage
                 SimpleNamespace(duplicate_replayed=False),  # upstream_refresh reservation
                 SimpleNamespace(duplicate_replayed=False),  # attempt telemetry
             ]
-        )
+        ),
+        resolve_entitlements=AsyncMock(
+            return_value=SimpleNamespace(subscription_status="active", plan_code="pro")
+        ),
     )
     limiter = SimpleNamespace(
         check_and_consume=AsyncMock(return_value=SimpleNamespace(allowed=True))
     )
-    actor = SimpleNamespace(tenant_id=uuid4(), user_id=uuid4())
+    actor = SimpleNamespace(tenant_id=uuid4(), user_id=uuid4(), role="user")
 
     svc = CustomerSearchService(orchestrator, subscriptions, limiter)
     result = await svc.supplement_after_recognition(
@@ -244,6 +247,7 @@ async def test_customer_search_supplement_after_recognition_and_targeted_fanpage
 
     # First charge is upstream_refresh only — never double-charges "search" unit
     assert subscriptions.consume_customer_quota.await_count == 2
+    subscriptions.resolve_entitlements.assert_awaited_once_with(actor.tenant_id)
     assert subscriptions.consume_customer_quota.await_args_list[0].kwargs["operation_kind"] == "upstream_refresh"
     assert result.upstream_attempted is True
     assert result.upstream_status == "succeeded"

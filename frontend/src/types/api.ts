@@ -125,6 +125,45 @@ export interface AdAnalytics {
 }
 
 export interface LocalSearchAd {
+  page_avatar_url?: string | null;
+  cta_type?: string | null;
+  active_duration_seconds?: number | null;
+  ad_variant_count?: number | null;
+  has_multiple_versions?: boolean | null;
+  creative_variants?: Record<string, unknown>[] | null;
+  grouped_ad_ids?: string[] | null;
+  target_ages?: string[] | null;
+  target_age_min?: number | null;
+  target_age_max?: number | string | null;
+  target_gender?: string | null;
+  target_locations?: (Record<string, unknown> | string)[] | null;
+  excluded_locations?: (Record<string, unknown> | string)[] | null;
+  eu_total_reach?: number | null;
+  global_reach?: number | null;
+  total_reach_by_location?: Record<string, unknown>[] | null;
+  age_country_gender_reach_breakdown?: Record<string, unknown>[] | null;
+  eu_demographic_breakdown?: Record<string, unknown>[] | null;
+  eu_country_breakdown?: Record<string, unknown>[] | null;
+  audience_delivery_scope?: string | null;
+  regional_audience?: {
+    scope: string;
+    total_reach?: number | null;
+    target_age_min?: number | null;
+    target_age_max?: number | string | null;
+    target_gender?: string | null;
+    target_locations?: (Record<string, unknown> | string)[] | null;
+    age_country_gender_reach_breakdown?: Record<string, unknown>[] | null;
+  }[] | null;
+  reach_by_country?: Record<string, unknown>[] | Record<string, unknown> | null;
+  reach_by_age?: Record<string, unknown>[] | Record<string, unknown> | null;
+  reach_by_gender?: Record<string, unknown>[] | Record<string, unknown> | null;
+  beneficiary_payers?: Record<string, unknown>[] | Record<string, unknown> | null;
+  advertiser_information?: Record<string, unknown> | null;
+  paid_for_by?: string | null;
+  observed_at?: string | null;
+  field_sources?: Record<string, string>;
+  details_checked_at?: string | null;
+  reach_history?: { observed_at: string; provider: string; scope: string; reach: number }[];
   advertisement_id?: string | null;
   provider: string;
   platform: string;
@@ -217,6 +256,9 @@ export interface LocalFirstSearchResponse {
   freshness_status: string;
   coverage_status: string;
   last_observed_at: string | null;
+  upstream_attempted?: boolean;
+  upstream_status?: string;
+  gateway_requests_made?: number;
   freshness: {
     status: string;
     note: string;
@@ -297,13 +339,8 @@ export interface TenantSummary {
 export interface AuthResponse {
   user: UserSummary;
   tenant: TenantSummary;
-  tokens: {
-    token_type: string;
-    access_token: string;
-    expires_in_seconds: number;
-    refresh_token: string;
-  };
   session_id: string;
+  expires_in_seconds: number;
 }
 
 export interface SessionSummary {
@@ -459,22 +496,84 @@ export interface FanpageAnalysisResult {
 
 export interface AdvertisementHistory {
   advertisement_id: string;
-  points: Array<{
+  platform: string;
+  library_id: string;
+  page_id: string | null;
+  page_name: string | null;
+  title: string | null;
+  current_status: string;
+  start_date: string | null;
+  end_date: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  snapshots: Array<{
+    snapshot_id: string;
     snapshot_date: string;
     observed_at: string;
+    last_confirmed_at: string;
+    confirmation_count: number;
+    source_updated_at: string | null;
+    provider: string;
+    page_id: string | null;
     status: string;
     impressions_min: number | null;
     impressions_max: number | null;
-    creative_count: number | null;
+    creative_count: number;
+    creative_signature: string | null;
+    verified_domains: string[];
+    creative_group_id: string | null;
+    creative_group_key: string | null;
+    creative_group_classification: string | null;
+    creative_group_member_count: number | null;
+    observed_scope: string;
+    data_quality: string;
+    evidence: Record<string, unknown> | null;
   }>;
-  scope_note: string;
+  returned_snapshot_count: number;
+  has_more_snapshots: boolean;
+  next_snapshot_cursor: string | null;
+  data_coverage: {
+    window_start: string;
+    window_end: string;
+    requested_days: number;
+    observed_days: number;
+    missing_days: number;
+    coverage_ratio: number;
+    has_gaps: boolean;
+    missing_observation_dates: string[];
+    interpolated: boolean;
+  };
+  missing_observation_dates: string[];
+  provenance: {
+    observed_scope: string;
+    permitted_providers: string[];
+    report_cutoff_at_utc: string;
+    report_cutoff_date: string;
+    timezone_name: string;
+    latest_observation_at: string | null;
+    latest_confirmed_at: string | null;
+    methodology: string;
+    data_limitations: string[];
+    disclaimer: string;
+  };
 }
 
 export interface RelatedAdsPage {
-  items: LocalSearchAd[];
+  items: Array<{
+    ad: LocalSearchAd;
+    relation_reason: "same_fanpage" | "same_verified_domain" | "same_creative_group";
+    relation_reference: string;
+    relation_note: string;
+  }>;
   returned_count: number;
   has_more: boolean;
   next_cursor: string | null;
+  relation_reason?: string;
+  relation_reference?: string;
+  observed_scope?: string;
+  disclaimer?: string;
+  upstream_attempted?: boolean;
+  gateway_requests_made?: number;
 }
 
 export interface SearchHistoryItem {

@@ -186,6 +186,8 @@ class LocalAdObservationSummary:
     observed_scope: str | None
     message_destination_app: str | None = None
     messaging_destinations: tuple[str, ...] = ()
+    ad_transparency: dict[str, Any] = field(default_factory=dict)
+    details_checked_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -773,6 +775,31 @@ class AdSearchRepository:
     async def _load_latest_observations(
         self, ad_ids: Sequence[UUID]
     ) -> dict[UUID, LocalAdObservationSummary]:
+        is_detail = AdvertisementObservation.source_metadata["details_checked_at"].as_string().is_not(None)
+        detail_statement = (
+            select(AdvertisementObservation.advertisement_id, AdvertisementObservation.source_metadata,
+                   AdvertisementObservation.observed_at, is_detail.label("is_detail"))
+            .where(
+                AdvertisementObservation.advertisement_id.in_(ad_ids),
+                AdvertisementObservation.source_metadata["ad_transparency"].is_not(None),
+            )
+            .ext(distinct_on(AdvertisementObservation.advertisement_id, is_detail))
+            .order_by(AdvertisementObservation.advertisement_id, is_detail, AdvertisementObservation.observed_at.desc(), AdvertisementObservation.id.desc())
+        )
+        detail_rows = (await self.session.execute(detail_statement)).all()
+        details = {row.advertisement_id: row.source_metadata or {} for row in detail_rows if not row.is_detail}
+        for row in detail_rows:
+            if not row.is_detail:
+                continue
+            # Keep the audience bundle coherent; a sparse Search must not erase Details.
+            metadata = dict(row.source_metadata or {})
+            creative = details.get(row.advertisement_id, {}).get("ad_transparency", {})
+            facts = dict(metadata.get("ad_transparency", {}))
+            for name in ("creative_variants", "ad_variant_count", "has_multiple_versions", "grouped_ad_ids", "active_duration_seconds", "cta_type", "page_avatar_url"):
+                if name not in facts and name in creative:
+                    facts[name] = creative[name]
+            metadata["ad_transparency"] = facts
+            details[row.advertisement_id] = metadata
         statement = (
             select(
                 AdvertisementObservation.advertisement_id,
@@ -816,6 +843,8 @@ class AdSearchRepository:
                 observed_scope=observed_scope,
                 message_destination_app=dest_app,
                 messaging_destinations=messaging_destinations,
+                ad_transparency=details.get(row.advertisement_id, {}).get("ad_transparency", {}),
+                details_checked_at=details.get(row.advertisement_id, {}).get("details_checked_at"),
             )
         return result
 

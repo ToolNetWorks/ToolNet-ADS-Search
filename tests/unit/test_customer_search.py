@@ -36,17 +36,23 @@ async def test_customer_search_only_supplements_after_server_quota_gates(gate):
     orchestrator.search = AsyncMock(return_value=local_result)
     charged = SimpleNamespace(duplicate_replayed=False)
     reservation = SimpleNamespace(duplicate_replayed=gate == "replay")
-    subscriptions = SimpleNamespace(consume_customer_quota=AsyncMock(
-        side_effect=[charged, UpstreamRefreshQuotaExceededError() if gate == "quota" else reservation]
-    ))
+    subscriptions = SimpleNamespace(
+        consume_customer_quota=AsyncMock(
+            side_effect=[charged, UpstreamRefreshQuotaExceededError() if gate == "quota" else reservation]
+        ),
+        resolve_entitlements=AsyncMock(
+            return_value=SimpleNamespace(subscription_status="active", plan_code="pro")
+        ),
+    )
     limiter = SimpleNamespace(check_and_consume=AsyncMock(
         return_value=SimpleNamespace(allowed=gate != "daily")
     ))
-    actor = SimpleNamespace(tenant_id=uuid4(), user_id=uuid4())
+    actor = SimpleNamespace(tenant_id=uuid4(), user_id=uuid4(), role="user")
     service = CustomerSearchService(orchestrator, subscriptions, limiter)
     result = await service.search(actor, query, idempotency_key="submission")
     assert orchestrator.search.await_count == (1 if gate == "allowed" else 0)
     assert limiter.check_and_consume.await_count == (1 if gate in {"allowed", "daily"} else 0)
+    assert subscriptions.resolve_entitlements.await_count == (1 if gate in {"allowed", "daily"} else 0)
     assert result.items == []
     if gate == "replay":
         assert result.upstream_status == "skipped_duplicate_submission"

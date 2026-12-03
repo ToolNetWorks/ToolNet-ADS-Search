@@ -16,6 +16,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import DatabaseError, NotFoundError
 from backend.app.db.session import session_transaction
 from backend.app.models.duplicate import DUPLICATE_ALGORITHM_VERSION
+from backend.app.repositories.ad_detail import AdDetailRepository
 from backend.app.repositories.ad_search import (
     AdSearchRepository,
     LocalAdCursorKey,
@@ -171,7 +172,17 @@ class LocalSearchService:
 
         items = [self._to_local_search_ad(row, query=query) for row in page.rows]
         if query.keyword and not (query.keyword.isdecimal() or "." in query.keyword):
-            items = [item for item in items if matches_product(item, query.keyword)]
+            keyword_terms = set(normalize_search_text(query.keyword).split())
+            items = [
+                item
+                for item in items
+                if query.keyword in (item.library_id, item.page_id)
+                or (
+                    keyword_terms
+                    and keyword_terms.issubset(normalize_search_text(item.page_name).split())
+                )
+                or matches_product(item, query.keyword)
+            ]
         next_cursor = (
             encode_local_cursor(
                 page.rows[-1],
@@ -397,6 +408,8 @@ def row_to_local_search_ad(
         )
 
     return LocalSearchAd(
+        **(row.latest_observation.ad_transparency if row.latest_observation is not None else {}),
+        details_checked_at=(row.latest_observation.details_checked_at if row.latest_observation else None),
         analytics=_row_analytics(row, benchmarks=benchmarks),
         advertisement_id=row.id,
         provider=primary_provider,
@@ -695,14 +708,19 @@ async def load_authorized_stored_ad(
             scoring_algorithm_version=scoring.algorithm_version,
             scoring_config_version=scoring.config_version,
         )
+        reach_history = (
+            await AdDetailRepository(session).reach_history(rows[0].id, providers=permitted)
+            if rows else []
+        )
     if not rows:
         raise NotFoundError()
-    return row_to_local_search_ad(
+    ad = row_to_local_search_ad(
         rows[0],
         policy_registry=policies,
         query=LocalSearchQuery(page_size=1),
         benchmarks=benchmarks,
     )
+    return ad.model_copy(update={"reach_history": reach_history})
 
 
 def _build_relevance_score(

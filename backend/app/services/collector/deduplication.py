@@ -22,6 +22,10 @@ from backend.app.services.collector.provenance import (
     resolve_observation_timing,
 )
 from backend.app.services.collector.schemas import SkippedRecord
+from backend.app.services.collector.transparency import (
+    source_reach_evidence,
+    transparency_for_storage,
+)
 from backend.app.utils.domain_normalization import normalize_product_domain
 from backend.app.utils.url_safety import (
     cdn_media_url_for_storage,
@@ -354,6 +358,7 @@ def _validate_and_normalize_ad(
         return "invalid_library_id"
 
     extras = ad.model_extra or {}
+    extras = {**extras, **ad.model_dump(include={"observed_at", "page_avatar_url"}, exclude_none=True)}
     raw_metrics = extras.get("metric_evidence", [])
     if not isinstance(raw_metrics, (list, tuple)) or len(raw_metrics) > 20:
         return "invalid_metric_evidence"
@@ -403,6 +408,12 @@ def _validate_and_normalize_ad(
         source_observed_at=item_source_observed_at or source_observed_at,
         source_updated_at=item_source_updated_at,
     )
+    if (
+        ad.eu_total_reach is not None
+        and ad.field_sources.get("eu_total_reach", ad.provider) == expected_provider
+        and (cache_state not in {"hit", "stale"} or ad.observed_at)
+    ):
+        metrics = (*metrics, source_reach_evidence(ad, platform=platform, observed_at=observed_at))
 
     page_id = ad.page_id.strip() if isinstance(ad.page_id, str) else None
     if page_id == "":
@@ -477,8 +488,19 @@ def _validate_and_normalize_ad(
         message_destination_app=ad.message_destination_app,
         messaging_destinations=messaging_destinations,
     )
+    transparency = transparency_for_storage(ad, policy)
+    if transparency:
+        obs_metadata["ad_transparency"] = transparency
+        # A changed reach/targeting payload must not collide with an older cached observation.
+        obs_fp = hashlib.sha256(
+            (obs_fp + json.dumps(transparency, sort_keys=True, ensure_ascii=False)).encode()
+        ).hexdigest()
+    if operation == "ad_details_enrichment":
+        obs_metadata["details_checked_at"] = response_received_at.astimezone(UTC).isoformat()
 
-    is_verified_obs = allow_last_seen_advance and cache_state not in {"hit", "stale"}
+    is_verified_obs = allow_last_seen_advance and (
+        cache_state not in {"hit", "stale"} or item_source_observed_at is not None
+    )
     creative_sig = build_creative_signature(
         [
             (

@@ -45,7 +45,7 @@ _REAL_CONNECT = socket.socket.connect
 _REAL_CONNECT_EX = socket.socket.connect_ex
 _REAL_CREATE_CONNECTION = socket.create_connection
 _REAL_GETADDRINFO = socket.getaddrinfo
-EXPECTED_REVISION = "c72a1fb32644"
+EXPECTED_REVISION = "f2a9c4e1b803"
 
 
 def _validate_local_test_url() -> str:
