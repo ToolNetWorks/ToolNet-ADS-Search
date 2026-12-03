@@ -29,6 +29,43 @@ Nền tảng ADS Intelligence cho khách hàng thuê theo tháng: tìm quảng c
 
 Lưu ý: trạng thái ở phần triển khai trên là trạng thái hiện tại. Các ghi chú tiến độ cũ bên dưới mô tả lịch sử từng lần nghiệm thu và không phủ định nghiệm thu live ngày 2026-12-03.
 
+## TASK 16.1 — Commercial Subscription Plans & Monthly Credit Metering
+
+**Status: PLANNED / DEFERRED — 2026-12-03. Chỉ lưu kế hoạch, chưa triển khai.** Đây là phần mở rộng TASK 16, liên quan TASK 17/18; không tạo roadmap độc lập, không thay đổi tiến độ 19 TASK. Mô hình thương mại tham chiếu [SerpApi Pricing](https://serpapi.com/pricing): quota theo tháng, tách lượt tìm kiếm của khách hàng khỏi credit thu thập mới và quota thực của provider. Giá và quota dưới đây là đề xuất đã lưu để triển khai sau, không phải cấu hình production hiện tại.
+
+| Hạn mức / tính năng | FREE (`free`) | PRO (`pro`) | BUSINESS (`business`) |
+|---|---:|---:|---:|
+| Giá VND / 30 ngày | 0 | 299.000 | 799.000 |
+| Tìm kiếm / chu kỳ | 250 | 1.000 | 5.000 |
+| Credit thu thập mới / chu kỳ | 5 | 200 | 600 |
+| AI nhận diện ảnh / chu kỳ | 5 | 100 | 300 |
+| AI nhận diện video / chu kỳ | 0 | 30 | 100 |
+| Tải media / chu kỳ | 10 | 1.000 | 5.000 |
+| Quảng cáo yêu thích tối đa | 50 | 500 | 5.000 |
+| Khám phá kho ADS dùng chung | Có | Có | Có |
+| Bộ lọc nâng cao | Không | Có | Có |
+| Audience Intelligence | Không | Có | Có |
+| Scaling Score / Burst Index | Không | Có | Có |
+| Winning Products / phân tích đối thủ | Không | Có | Có |
+| Campaign Planner / xuất kế hoạch | Không | Có | Có |
+
+**Quy tắc metering và chi phí**
+
+- Chu kỳ 30 ngày theo subscription, kể cả chu kỳ quota của Free; không reset thủ công usage, không tự thay đổi gói khách hàng hiện hữu khi lưu kế hoạch. Giữ gói Free hiện tại cho đến khi triển khai được phê duyệt.
+- Discovery Feed và đọc kho Neon không phát sinh credit upstream; search cache hit chỉ tính quota tìm kiếm khách hàng nếu áp dụng, không trừ credit thu thập mới. Mở lại ADS Detail đã có dữ liệu hợp lệ không phát sinh credit upstream.
+- Thu thập mới, refresh và enrichment qua ToolNet ADS API: dùng hạn mức thu thập riêng; định nghĩa chính xác đơn vị tính và reservation/settlement trước triển khai, ghi nhận mỗi provider call/credit thật (bao gồm pagination, failover, aggregation) riêng với quota khách hàng. Không coi một request Gateway luôn tương đương một credit SerpApi. Không tính trùng request idempotent; không trừ credit upstream khi không phát sinh upstream call. AI ảnh/video dùng quota riêng.
+- Khi hết quota thu thập mới vẫn được khai thác kho hiện có trong quyền truy cập và hạn mức tìm kiếm còn lại. Không bán Unlimited; giữ rate limit, concurrency, quota thực provider, budget và paid overage tắt. Dữ liệu/media tuân thủ quyền sử dụng nguồn.
+- Giá vốn minh họa theo giả định SerpApi Starter $25/1.000 credit và tỷ giá 26.000 VND/USD: 650 VND/credit; nếu mỗi credit khách hàng tương ứng đúng một credit SerpApi, PRO dùng hết 200 có giá vốn SerpApi 130.000 VND, BUSINESS dùng hết 600 có giá vốn 390.000 VND. Phần doanh thu còn lại 169.000 / 409.000 VND chưa trừ AI, ToolzerHub, VPS, Render, Neon, Free, thuế, vận hành hoặc công suất mua không sử dụng. Xác minh lại bảng giá nhà cung cấp, chi phí aggregation và khả năng phục vụ thực tế trước khi chốt giá bán.
+
+**Checklist triển khai sau (chưa thực hiện)**
+
+- [ ] Hoàn thiện và nghiệm thu Gateway aggregation, pagination, quota/usage telemetry; đo số request và credit thực tế theo provider/cache/operation.
+- [ ] Kiểm tra cấu hình subscription hiện có trong Neon; bổ sung monthly metering theo chu kỳ với atomic reservation/settlement, idempotency, migration bảo toàn dữ liệu, expiry/renewal và giới hạn ngày hiện tại như guard nếu cần.
+- [ ] Dùng Subscription Engine hiện tại; cấu hình DB 3 gói công khai FREE/PRO/BUSINESS, không hardcode giá/quota vào frontend; giữ dữ liệu và subscription hiện hữu, không cấp gói Unlimited.
+- [ ] Admin Dashboard: CRUD giá, chu kỳ, quota tháng, feature flags, usage và chi phí theo khách hàng; cấp gói thủ công khi nghiệm thu. Customer Dashboard: bảng giá 3 gói, quota còn lại, ngày hết hạn, nâng cấp gói.
+- [ ] Kiểm tra quyền tính năng, cache hit/miss, quota cạn, concurrent/idempotent request, renewal và tenant isolation; nghiệm thu thật trong phạm vi quota. Không tạo dữ liệu giả, không tạo DB mới, không gọi trực tiếp provider từ ADS Search.
+- [ ] SePay tiếp tục DEFERRED cho đến khi nghiệm thu và có phê duyệt riêng. Chỉ sau khi được yêu cầu triển khai mới sửa code, migration, cấu hình production và deploy VPS. Guard Clauses / Early Return bắt buộc.
+
 ## Roadmap 19 task
 
 | Task | Module | Status | Đầu ra và tiêu chí nghiệm thu |
