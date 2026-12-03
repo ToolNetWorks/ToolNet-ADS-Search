@@ -255,3 +255,16 @@ def test_reported_cvr_carries_its_own_denominator(basis, count):
     assert result.estimated_conversation_rate.calculation_mode == "SOURCE"
     assert result.estimated_conversation_rate.conversion_basis == basis
     assert result.estimated_conversations.value == count
+
+def test_old_snapshot_is_recomputed_from_authorized_source_evidence_without_writes():
+    from backend.app.services.analytics.estimation.presentation import (
+        current_cached_analytics,
+    )
+
+    legacy = calculate().model_copy(update={"contract_version": "ads-intelligence-v1.0"})
+    current = current_cached_analytics(legacy, BenchmarkRegistry(), running_days=3)
+    assert current.contract_version == "ads-intelligence-v3.0"
+    assert current.estimated_metrics.estimated_total_spend.calculation_mode == "SOURCE"
+    assert current.performance_metrics.estimated_conversation_rate.conversion_basis == "reach"
+    assert current.cost_metrics.estimated_cpc.value == Decimal("0.5")
+    assert legacy.contract_version == "ads-intelligence-v1.0"

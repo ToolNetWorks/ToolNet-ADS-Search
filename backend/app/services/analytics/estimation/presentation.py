@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from backend.app.schemas.analytics import AdAnalytics, exact_metric
+from backend.app.schemas.analytics import ANALYTICS_VERSION, AdAnalytics, exact_metric
 from backend.app.schemas.metrics import SourceMetric
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.analytics.estimation.context import build_ad_analytics_context
@@ -25,6 +25,41 @@ def _observation_date(value: str | None) -> date | None:
         return date.fromisoformat(value[:10])
     except ValueError:
         return None
+
+
+def current_cached_analytics(
+    cached: AdAnalytics,
+    benchmarks: BenchmarkRegistry,
+    running_days: int | None,
+) -> AdAnalytics:
+    """Project compatible historical evidence without changing the stored snapshot."""
+    context = cached.comparison_context
+    if context is None or cached.updated_at is None:
+        return cached
+    needs_duration = (
+        running_days is not None
+        and cached.running_days_used is None
+        and any(item.kind == "daily_budget" for item in benchmarks.benchmarks)
+    )
+    if cached.contract_version == ANALYTICS_VERSION and not needs_duration:
+        return cached
+    scope = context.metric_scope
+    if running_days and scope.period_start and scope.period_end:
+        running_days = min(
+            running_days, (scope.period_end - scope.period_start).days + 1
+        )
+    evidence = [
+        SourceMetric.model_validate(item.model_dump(exclude={"status", "reason_codes"}))
+        for item in cached.source_metrics
+    ]
+    return estimate_intelligence(
+        source_metrics=evidence,
+        context=context,
+        benchmarks=benchmarks,
+        calculated_at=cached.updated_at,
+        active_days=running_days,
+        retention_expires_at=cached.expires_at,
+    )
 
 
 def observed_analytics(

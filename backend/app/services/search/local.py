@@ -41,7 +41,10 @@ from backend.app.schemas.analytics import (
 )
 from backend.app.schemas.metrics import metric_fingerprint
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
-from backend.app.services.analytics.estimation.presentation import observed_analytics
+from backend.app.services.analytics.estimation.presentation import (
+    current_cached_analytics,
+    observed_analytics,
+)
 from backend.app.services.collector.policy import SourcePolicyRegistry
 from backend.app.services.search.exceptions import (
     LocalSearchDisabledError,
@@ -529,7 +532,7 @@ def _row_analytics(
     benchmarks: BenchmarkRegistry | None = None,
 ) -> AdAnalytics:
     analytics = (
-        AdAnalytics.model_validate(row.analytics_payload)
+        current_cached_analytics(AdAnalytics.model_validate(row.analytics_payload), benchmarks or BenchmarkRegistry(), row.running_days)
         if row.analytics_payload is not None
         else AdAnalytics()
     )
