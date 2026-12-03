@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from time import monotonic
 
 from sqlalchemy import event, exc
 from sqlalchemy.engine import make_url
@@ -23,8 +24,7 @@ def _create_search_engine(settings: Settings) -> AsyncEngine:
     if database_url is None:
         raise RuntimeError("The ADS Search database is not configured.")
 
-    # AsyncPG does not implement libpq's channel_binding URL argument. Enforce
-    # TLS is supplied to asyncpg directly. Neon poolers support protocol-level prepares.
+    # Pass TLS directly to asyncpg. Neon poolers support protocol-level prepares.
     url = (
         make_url(database_url.get_secret_value())
         .set(drivername="postgresql+asyncpg")
@@ -53,13 +53,25 @@ def _create_search_engine(settings: Settings) -> AsyncEngine:
     )
 
     if neon_pool:
-        # Ping the idle driver directly. A health probe needs no BEGIN/ROLLBACK.
+        @event.listens_for(engine.sync_engine, "checkin")
+        def mark_last_use(connection, record):
+            if connection is not None:
+                record.info["last_use"] = monotonic()
+
         @event.listens_for(engine.sync_engine, "checkout")
-        def ping_driver(connection, record, proxy):
+        def ping_idle_driver(connection, record, proxy):
+            driver = connection.driver_connection
+            if driver.is_closed():
+                raise exc.DisconnectionError()
+            # Sequential reads in the same second have already exercised this socket.
+            if monotonic() - record.info.get("last_use", 0) < 1:
+                return
             try:
-                connection.run_async(lambda driver: driver.fetchval("SELECT 1"))
+                connection.run_async(lambda active: active.fetchval("SELECT 1"))
             except Exception as error:
-                if connection.driver_connection.is_closed() or isinstance(error, (OSError, TimeoutError)) or engine.dialect.is_disconnect(error, connection, None):
+                if driver.is_closed() or isinstance(error, (OSError, TimeoutError)):
+                    raise exc.DisconnectionError() from error
+                if engine.dialect.is_disconnect(error, connection, None):
                     raise exc.DisconnectionError() from error
                 raise
     return engine

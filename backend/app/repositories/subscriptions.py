@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy import and_, delete, func, literal, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -252,15 +252,19 @@ class UsageMeteringRepository:
         # A dead request never consumes a credit. Reclaim its slot before admitting another.
         await self.session.execute(delete(rows).where(*owner, rows.outcome == "pending",
             rows.recorded_at < now - timedelta(minutes=15)))
-        existing = await self.session.scalar(select(rows).where(
+        existing = select(rows.user_id, rows.outcome).where(
             rows.tenant_id == tenant_id, rows.operation_kind == "search", rows.idempotency_key == normalized,
-        ))
-        used, pending = (await self.session.execute(select(
-            func.coalesce(func.sum(rows.units_consumed), 0),
-            func.count().filter(rows.outcome == "pending"),
-        ).where(*owner, rows.recorded_at >= start, rows.recorded_at < end))).one()
-        if existing is not None:
-            replay = existing.user_id == user_id and existing.outcome == "charged"
+        ).subquery()
+        usage = select(
+            func.coalesce(func.sum(rows.units_consumed), 0).label("used"),
+            func.count().filter(rows.outcome == "pending").label("pending"),
+        ).where(*owner, rows.recorded_at >= start, rows.recorded_at < end).subquery()
+        used, pending, previous_user, outcome = (await self.session.execute(
+            select(usage.c.used, usage.c.pending, existing.c.user_id, existing.c.outcome)
+            .select_from(usage.outerjoin(existing, true()))
+        )).one()
+        if previous_user is not None:
+            replay = previous_user == user_id and outcome == "charged"
             return ("replay" if replay else "pending"), None, used
         if limit is not None and used + int(pending or 0) >= limit:
             return "exhausted", None, used
@@ -273,27 +277,28 @@ class UsageMeteringRepository:
 
     async def finish_search(self, token: UUID, *, success: bool) -> None:
         rows = UsageLedgerEntryRow
-        entry = await self.session.scalar(select(rows).where(rows.id == token).with_for_update())
-        if entry is None:
-            if success:
-                raise RuntimeError("Search reservation expired")
-            return
-        if entry.outcome != "pending":
-            return
+        pending = (rows.id == token, rows.outcome == "pending")
         if not success:
-            await self.session.delete(entry)
+            await self.session.execute(delete(rows).where(*pending))
             return
-        # Daily counters remain an accurate historical breakdown, including cycle plans.
-        entry.outcome = "charged"
-        entry.units_consumed = 1
+        # The conditional update emits a row once. Only that transition increments the counter.
+        charged = update(rows).where(*pending).values(outcome="charged", units_consumed=1).returning(
+            rows.tenant_id, rows.user_id, rows.usage_day_utc, rows.recorded_at,
+        ).cte("charged_search")
         counters = UsageDailyCounterRow
-        stmt = pg_insert(counters).values(id=uuid4(), tenant_id=entry.tenant_id,
-            user_id=entry.user_id, operation_kind="search", usage_day_utc=entry.usage_day_utc,
-            used_count=1)
-        await self.session.execute(stmt.on_conflict_do_update(
+        increment = pg_insert(counters).from_select(
+            ["id", "tenant_id", "user_id", "operation_kind", "usage_day_utc", "used_count", "updated_at"],
+            select(literal(uuid4()), charged.c.tenant_id, charged.c.user_id, literal("search"),
+                   charged.c.usage_day_utc, literal(1), charged.c.recorded_at),
+        )
+        updated = await self.session.scalar(increment.on_conflict_do_update(
             index_elements=[counters.tenant_id, counters.user_id, counters.usage_day_utc, counters.operation_kind],
-            set_={"used_count": counters.used_count + 1, "updated_at": entry.recorded_at},
-        ))
+            set_={"used_count": counters.used_count + 1, "updated_at": increment.excluded.updated_at},
+        ).returning(counters.id))
+        if updated is not None:
+            return
+        if await self.session.scalar(select(rows.id).where(rows.id == token)) is None:
+            raise RuntimeError("Search reservation expired")
 
     async def get_daily_used(
         self,

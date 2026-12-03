@@ -792,6 +792,8 @@ async def test_free_cycle_reserves_last_slot_and_only_settles_success(pg_session
 
     first = await reserve("first")
     await service.finish_search(first.reservation_id, success=True)
+    await service.finish_search(first.reservation_id, success=True)
+    await service.finish_search(first.reservation_id, success=False)
     assert (await reserve("first")).duplicate_replayed
     now.advance(days=29)
     last = await reserve("second")
