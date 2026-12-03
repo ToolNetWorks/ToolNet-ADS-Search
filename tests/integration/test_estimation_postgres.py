@@ -379,7 +379,8 @@ async def test_pg_estimation_benchmark_and_partial_indexes(pg_session_factory, p
         event.remove(pg_engine.sync_engine, "before_cursor_execute", count_sql)
     assert small.evaluated_count == 5 and large.evaluated_count == 100
     assert small_count == large_count == 3
-    assert search_count == 6 and len(page.items) == 20
+    assert len(page.items) == 20
+    assert search_count == 4
     async with factory.begin() as session:
         await session.execute(text("SET LOCAL enable_seqscan = off"))
         plans = []

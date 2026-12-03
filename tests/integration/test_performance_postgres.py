@@ -91,6 +91,7 @@ async def test_pg_ingestion_automatically_persists_fourteen_metrics_and_search_o
     event.listen(pg_engine.sync_engine,"before_cursor_execute",collect)
     try:
         first = await search(factory).search(LocalSearchQuery())
+        first_end = len(statements)
         second = await search(factory).search(LocalSearchQuery())
     finally:
         event.remove(pg_engine.sync_engine,"before_cursor_execute",collect)
@@ -100,7 +101,8 @@ async def test_pg_ingestion_automatically_persists_fourteen_metrics_and_search_o
     assert analytics.cost_metrics.estimated_cpc.value == Decimal("0.5")
     assert analytics.performance_metrics.estimated_conversation_rate.value == Decimal("0.01")
     assert analytics.data_quality == "AVAILABLE" and analytics.budget_projection.projected_budget.value is None
-    assert sum(operation in {"SELECT", "WITH"} for operation in statements) == 12  # unchanged six queries per page
+    for page_statements in (statements[:first_end], statements[first_end:]):
+        assert sum(operation in {"SELECT", "WITH"} for operation in page_statements) == 4
     assert not {"INSERT","UPDATE","DELETE"}.intersection(statements)
     assert first.items[0].analytics == second.items[0].analytics
     async with factory.begin() as session:

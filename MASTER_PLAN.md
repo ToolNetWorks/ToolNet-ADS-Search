@@ -27,7 +27,7 @@ Repository: ToolNetWorks/ToolNet-ADS-Search
 
 Gateway dùng tối đa 3 request upstream/job theo Render và `render.yaml`, với `DAILY_REQUEST_LIMIT=provider_quota` và paid overage tắt. Đã kiểm tra trên PostgreSQL cục bộ việc quyết toán hai lần, rollback khi lỗi, retry cùng khóa sau lỗi và hai request tranh lượt cuối. Các trường hợp này chỉ ghi một lượt cho một lần gửi thành công. Bước chốt cấu hình không gửi request tìm quảng cáo.
 
-Run CI `47139266290` dừng ở Ruff do bốn khối import sai thứ tự. Đã sắp xếp lại import và khai báo kiểu của năm cột trả về từ truy vấn đặt chỗ tìm kiếm. Ruff và bước Mypy của workflow (53 file) đều đạt khi kiểm tra cục bộ.
+Run CI `47139266290` dừng ở Ruff do bốn khối import sai thứ tự. Đã sắp xếp lại import và khai báo kiểu của năm cột trả về từ truy vấn đặt chỗ tìm kiếm. Ruff và bước Mypy của workflow (53 file) đều đạt khi kiểm tra cục bộ. Run tiếp theo xác nhận hai test PostgreSQL còn kỳ vọng 6 truy vấn/trang. Đã cập nhật thành 4 vì truy vấn chính lấy cả creative và tên miền, đồng thời kiểm tra số truy vấn riêng cho mỗi lần đọc.
 
 ### Nghiệm thu production, 03/12/2026
 
