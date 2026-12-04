@@ -515,7 +515,7 @@ export const customerApi = {
     apiRequest<import("@/types/api").AdDetailEnrichmentResponse>("/search/ads/detail/enrich", {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
-      body: JSON.stringify({ library_id: libraryId, platform, source, cache_only: true }),
+      body: JSON.stringify({ library_id: libraryId, platform, source, cache_only: false }),
       timeoutMs: API_TIMEOUTS.enrichment,
     }),
 

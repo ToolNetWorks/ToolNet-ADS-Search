@@ -22,7 +22,7 @@ from backend.app.services.auth.rate_limit import (
 from backend.app.services.collector.exceptions import SourceStorageDeniedError
 from backend.app.services.collector.schemas import IngestAdsRequest
 from backend.app.services.search.detail_refresh import detail_refresh_lease
-from backend.app.services.search.enrichment import missing_groups
+from backend.app.services.search.enrichment import merge_official_ad, missing_groups
 from backend.app.services.search.local import load_authorized_stored_ad
 from backend.app.services.search.local_schemas import (
     AdDetailEnrichmentResponse,
@@ -457,7 +457,7 @@ class CustomerSearchService:
                 actor, current_ad=current_ad, platform=platform,
                 source=source, cache_only=cache_only, idempotency_key=idempotency_key,
             )
-            lease.succeeded = response.enrichment_status == "succeeded_details"
+            lease.succeeded = response.enrichment_status in {"succeeded_details", "no_additional_detail", "succeeded_temporary"}
             return response
 
     async def _enrich_ad_detail_once(
@@ -477,8 +477,7 @@ class CustomerSearchService:
         collector_service = self.orchestrator.collector_service
         settings = self.orchestrator.settings
         if (
-            (not cache_only and not settings.ads_live_requests_enabled)
-            or not settings.collector_enabled
+            not settings.collector_enabled
             or search_service is None
             or collector_service is None
         ):
@@ -521,6 +520,19 @@ class CustomerSearchService:
                         ad=current_ad, enrichment_attempted=True, gateway_requests_made=calls,
                         enrichment_status="cache_miss", message="Đang hiển thị dữ liệu quảng cáo đã lưu.",
                     )
+                if not settings.ads_live_requests_enabled:
+                    return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=True,
+                        gateway_requests_made=calls, enrichment_status="skipped_upstream_disabled",
+                        message="Đang hiển thị dữ liệu quảng cáo đã lưu.")
+                grant = local_service.policy_registry.get(provider)
+                if provider != "auto" and (
+                    not (grant.allow_display or grant.storage_right == "storable")
+                    or grant.permission_status.casefold() in {"denied", "revoked", "expired", "unverified", "unknown", "suspended"}
+                    or (grant.allowed_countries is not None and country not in grant.allowed_countries)
+                ):
+                    return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=True,
+                        gateway_requests_made=calls, enrichment_status="skipped_source_permission",
+                        message="Đang hiển thị dữ liệu quảng cáo đã lưu.")
                 if not await self._detail_refresh_allowed(actor, submission_key, provider):
                     return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=True,
                         gateway_requests_made=calls, enrichment_status="skipped_budget_exhausted",
@@ -537,10 +549,16 @@ class CustomerSearchService:
             if matched is None:
                 return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=True, gateway_requests_made=calls,
                     enrichment_status="no_matching_detail", message="Đang hiển thị thông tin quảng cáo đã lưu.")
+            if provider != "auto":
+                # Only persist fields the supplemental source actually adds.
+                # Existing Meta facts keep their original owner and expiry.
+                matched = SearchAd.model_validate(merge_official_ad(current_ad, matched).model_dump())
             policy = local_service.policy_registry
             cache = detail.cache if detail else page.cache if page else None
             saved = False
             for part in storage_records(matched, policy.storable_providers()):
+                if provider != "auto" and part.provider != provider:
+                    continue
                 try:
                     policy.require_storable(part.provider, country_code=country)
                 except SourceStorageDeniedError:
@@ -553,12 +571,15 @@ class CustomerSearchService:
                 saved = saved or not result.counts.records_failed
             temporary = []
             for part in storage_records(matched, policy.displayable_providers() - policy.storable_providers()):
+                if provider != "auto" and part.provider != provider:
+                    continue
                 grant = policy.get(part.provider)
                 if grant.allowed_countries is None or country in grant.allowed_countries:
                     temporary.append((part, grant))
             if not saved and not temporary:
                 return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=True, gateway_requests_made=calls,
-                    enrichment_status="no_storable_detail", message="Đang hiển thị thông tin quảng cáo đã lưu.")
+                    enrichment_status="no_additional_detail" if matched.provider != provider and provider != "auto" else "no_storable_detail",
+                    message="Đang hiển thị thông tin quảng cáo đã lưu.")
         except ToolNetError as exc:
             return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=True, gateway_requests_made=calls,
                 enrichment_status=f"failed_{exc.code.lower()}", message="Chưa thể bổ sung chi tiết quảng cáo.")

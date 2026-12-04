@@ -1,5 +1,13 @@
 # ToolNet ADS Search — MASTER PLAN
 
+## FINAL — Smart Data Enrichment, 04/12/2026
+
+Hoàn thiện luồng Meta Official → Gateway Cache → LIVE có điều kiện → Neon trong các module hiện có. Meta giữ ưu tiên theo phạm vi nguồn. Search/Page kiểm tra cache bổ sung trước một request mới, không gọi Details hàng loạt. Details dùng lease PostgreSQL chung giữa khách hàng, chỉ ghép đúng Library ID và Page ID. Backend kiểm tra quyền nguồn/quốc gia, công tắc LIVE, quota khách hàng và ngân sách trước khi bổ sung; Gateway tiếp tục quyết định quota provider.
+
+Kiểm tra thiếu creative variants, hồ sơ Fanpage, video/thumbnail; hợp nhất giữ dữ liệu Meta hợp lệ, zero/false, nguồn từng trường và từng URL. Lưu riêng phần bổ sung theo quyền nguồn, không ghi lại dữ liệu Meta để kéo dài expiry. Đọc lại cache không gia hạn thời gian lưu. Collector lưu thêm projection chuẩn hóa trong JSON observation hiện có để cleanup dựng lại dữ liệu từ nguồn còn hạn; dữ liệu cũ thiếu căn cứ vẫn cách ly. Tracker chạy cleanup có giới hạn khi bật cấu hình hiện có.
+
+Giữ FREE 100 lượt/30 ngày, Gateway `DAILY_REQUEST_LIMIT=provider_quota`, `MAX_REQUESTS_PER_JOB=3`, `PROVIDER_ALLOW_OVERAGE=false`, Analytics Engine V3 và giao diện. Không reset Neon hoặc quota, không migration và không mở rộng quyền nguồn. Kiểm thử LIVE bằng provider chưa được thực hiện. Kết quả kiểm thử, trạng thái commit/push/VPS và giới hạn nghiệm thu được ghi tại [SMART_DATA_ENRICHMENT.md](docs/SMART_DATA_ENRICHMENT.md). Giữ nguyên 19 TASK chính và yêu cầu v0.3; TASK 04 IN PROGRESS, SePay DEFERRED.
+
 ## Tự động phân tích quảng cáo đối thủ ngày 04/12/2026
 
 Nút **Phân tích quảng cáo** mở chi tiêu, tiếp cận và bảng 15 chỉ số. Backend ưu tiên số liệu của quảng cáo và dùng benchmark cùng phạm vi để tính các khoảng thấp, cơ sở, cao. Khi chỉ có ngày chạy và ngân sách của chiến dịch khác, chi tiêu và tiếp cận hiển thị **Chưa đủ dữ liệu**. Giao diện chi tiết tự kiểm tra dữ liệu Details đã lưu tại Gateway và dùng kết quả Neon nếu cache trống. Campaign Planner có lối vào riêng tại `/campaigns`.

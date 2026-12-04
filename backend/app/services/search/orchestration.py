@@ -415,7 +415,13 @@ def storage_records(ad: SearchAd, permitted: frozenset[str]) -> list[SearchAd]:
         fields = {key for key, owner in ad.field_sources.items() if owner == source and key in NormalizedAd.model_fields}
         payload = ad.model_dump(include=fields)
         provenance = {k: v for k, v in ad.field_provenance.items() if k in fields}
-        media = [m for m in ad.media if ad.media_sources.get(m.url, ad.field_sources.get("media")) == source]
+        media = []
+        for item in ad.media:
+            url_owner = ad.media_sources.get(item.url, ad.field_sources.get("media"))
+            thumb_owner = ad.media_sources.get(item.thumbnail_url or "", url_owner)
+            if source not in {url_owner, thumb_owner}:
+                continue
+            media.append(item.model_copy(update={"thumbnail_url": item.thumbnail_url if thumb_owner == source else None}))
         timestamps = {info["observed_at"] for info in provenance.values() if isinstance(info.get("observed_at"), str)}
         if owners == {source}:
             payload.update(ad.model_dump(include={"data_completeness", "enrichment_status", "missing_fields"}))
@@ -425,7 +431,7 @@ def storage_records(ad: SearchAd, permitted: frozenset[str]) -> list[SearchAd]:
             "observed_at": next(iter(timestamps)) if len(timestamps) == 1 else None,
             "field_sources": dict.fromkeys(fields, source), "field_provenance": provenance,
             "field_status": {k: v for k, v in ad.field_status.items() if k in fields},
-            "media_sources": {m.url: source for m in media},
+            "media_sources": {url: source for m in media for url in (m.url, m.thumbnail_url) if url},
         }))
     return records
 

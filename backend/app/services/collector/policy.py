@@ -134,7 +134,9 @@ class SourcePolicyRegistry:
         return frozenset(
             provider
             for provider, policy in self._policies.items()
-            if policy.storage_right == "storable"
+            if policy.storage_right == "storable" and policy.permission_status.casefold() not in {
+                "denied", "revoked", "expired", "unverified", "unknown", "suspended", "cache_only",
+            }
         )
 
     def displayable_providers(self) -> frozenset[str]:
@@ -143,7 +145,9 @@ class SourcePolicyRegistry:
         return frozenset(
             provider
             for provider, policy in self._policies.items()
-            if policy.storage_right == "storable" or policy.allow_display
+            if (policy.storage_right == "storable" or policy.allow_display) and policy.permission_status.casefold() not in {
+                "denied", "revoked", "expired", "unverified", "unknown", "suspended", "cache_only",
+            }
         )
 
     def allowed_countries_by_provider(self) -> dict[str, frozenset[str] | None]:
@@ -152,7 +156,7 @@ class SourcePolicyRegistry:
         return {
             provider: policy.allowed_countries
             for provider, policy in self._policies.items()
-            if policy.storage_right == "storable" or policy.allow_display
+            if provider in self.displayable_providers()
         }
 
     def require_storable(
@@ -168,6 +172,8 @@ class SourcePolicyRegistry:
             raise SourceStorageDeniedError("denied")
         if policy.storage_right == "temporary_cache_only":
             raise SourceStorageDeniedError("temporary_cache_only")
+        if policy.permission_status.casefold() in {"denied", "revoked", "expired", "unverified", "unknown", "suspended", "cache_only"}:
+            raise SourceStorageDeniedError("denied")
         if (
             country_code is not None
             and country_code != "ALL"

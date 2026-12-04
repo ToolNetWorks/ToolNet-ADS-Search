@@ -277,7 +277,10 @@ class BatchIngestionCoordinator:
                     permission_status=perm_status,
                     permission_metadata=perm_meta,
                     retention_policy=ret_policy,
-                    retention_expires_at=ret_expires,
+                    retention_expires_at=(
+                        SourcePolicyRegistry.build_provenance_fields(policy, reference_time=ad.observed_at)[2]
+                        if ad.allow_last_seen_advance else ret_expires
+                    ),
                     observed_at=ad.observed_at,
                     allow_last_seen_advance=ad.allow_last_seen_advance,
                 )

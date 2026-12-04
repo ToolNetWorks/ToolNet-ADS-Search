@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -99,6 +99,12 @@ class AdvertisementSourceRepository(BaseRepository[AdvertisementSource]):
                 if allow_advance
                 else AdvertisementSource.last_seen_at
             )
+            expiry_expr: Any = func.least(AdvertisementSource.retention_expires_at, excluded.retention_expires_at)
+            if allow_advance:
+                expiry_expr = case(
+                    (excluded.last_seen_at > AdvertisementSource.last_seen_at, excluded.retention_expires_at),
+                    else_=expiry_expr,
+                )
             statement = insert_stmt.on_conflict_do_update(
                 index_elements=["advertisement_id", "provider"],
                 set_={
@@ -118,7 +124,8 @@ class AdvertisementSourceRepository(BaseRepository[AdvertisementSource]):
                         AdvertisementSource.permission_metadata,
                     ),
                     "retention_policy": excluded.retention_policy,
-                    "retention_expires_at": excluded.retention_expires_at,
+                    # A replay of the same cache observation cannot renew retention.
+                    "retention_expires_at": expiry_expr,
                     "first_seen_at": AdvertisementSource.first_seen_at,
                     "last_seen_at": last_seen_expr,
                 },

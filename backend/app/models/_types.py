@@ -26,6 +26,7 @@ OBSERVATION_METADATA_KEYS = frozenset(
         "retention_policy_reference",
         "ad_transparency",
         "details_checked_at",
+        "storage_record",
     }
 )
 PERMISSION_METADATA_KEYS = frozenset(
@@ -70,7 +71,7 @@ def safe_source_metadata(
 
     sanitized: dict[str, Any] = {}
     for key, item in value.items():
-        if key == "ad_transparency" and isinstance(item, dict):
+        if key in {"ad_transparency", "storage_record"} and isinstance(item, dict):
             sanitized[key] = bounded_transparency(item)
             continue
         if item is None or isinstance(item, bool):
@@ -114,7 +115,7 @@ def safe_source_metadata(
             continue
         raise ValueError("Provenance metadata must contain small scalar values only.")
 
-    scalar_metadata = {key: item for key, item in sanitized.items() if key != "ad_transparency"}
+    scalar_metadata = {key: item for key, item in sanitized.items() if key not in {"ad_transparency", "storage_record"}}
     if len(json.dumps(scalar_metadata, ensure_ascii=False, allow_nan=False)) > 4096:
         raise ValueError("Provenance metadata exceeds its storage limit.")
     return sanitized

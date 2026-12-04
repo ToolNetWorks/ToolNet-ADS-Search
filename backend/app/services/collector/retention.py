@@ -51,6 +51,8 @@ class RetentionReport(BaseModel):
     batch_size: int = Field(ge=1)
     ads_deleted: int = Field(ge=0)
     mixed_source_ads_quarantined: int = Field(ge=0)
+    mixed_source_ads_rebuilt: int = Field(default=0, ge=0)
+    expired_sources_deleted: int = Field(default=0, ge=0)
     sources_quarantined: int = Field(ge=0)
     creatives_deleted: int = Field(ge=0)
     creative_urls_cleared: int = Field(ge=0)
@@ -65,8 +67,8 @@ class RetentionReport(BaseModel):
     has_more_work: bool = False
     field_level_provenance_available: bool = False
     provenance_note: str = (
-        "Mixed-source ads with any expired or revoked source remain fail-closed "
-        "quarantined because advertisements do not store per-column provenance."
+        "Mixed ads with complete owned storage records are rebuilt from surviving sources. "
+        "Legacy ads without those records remain fail-closed quarantined."
     )
 
 
@@ -132,6 +134,8 @@ class RetentionService:
             batch_size=batch_size,
             ads_deleted=counts.ads_deleted,
             mixed_source_ads_quarantined=counts.mixed_source_ads_quarantined,
+            mixed_source_ads_rebuilt=counts.mixed_source_ads_rebuilt,
+            expired_sources_deleted=counts.expired_sources_deleted,
             sources_quarantined=counts.sources_quarantined,
             creatives_deleted=counts.creatives_deleted,
             creative_urls_cleared=counts.creative_urls_cleared,

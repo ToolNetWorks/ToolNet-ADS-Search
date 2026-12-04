@@ -178,3 +178,32 @@ async def test_detail_cache_miss_returns_stored_ad_without_quota_or_live_call():
     gateway.get_ad_details.assert_not_awaited()
     service.subscriptions.consume_customer_quota.assert_not_awaited()
     service.rate_limiter.check_and_consume.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gate", ["live", "disabled", "permission", "quota", "daily"])
+async def test_meta_detail_miss_requires_permission_quota_and_live_switch(gate):
+    gateway = SimpleNamespace(cached_details=AsyncMock(return_value=None), get_ad_details=AsyncMock())
+    policies = make_policy_registry(make_storable_policy("toolzerhub", allowed_countries=frozenset({"VN" if gate == "permission" else "PL"})))
+    settings = make_local_search_settings(ads_live_requests_enabled=gate != "disabled", collector_enabled=True)
+    subscriptions = SimpleNamespace(consume_customer_quota=AsyncMock(
+        side_effect=UpstreamRefreshQuotaExceededError() if gate == "quota" else None,
+        return_value=SimpleNamespace(duplicate_replayed=False),
+    ))
+    service = CustomerSearchService(
+        SimpleNamespace(settings=settings, local_service=SimpleNamespace(policy_registry=policies),
+                        search_service=gateway, collector_service=SimpleNamespace()),
+        subscriptions, SimpleNamespace(check_and_consume=AsyncMock(return_value=SimpleNamespace(allowed=gate != "daily"))),
+    )
+    ad = make_local_search_ad("12345", page_id="789", provider="meta_official").model_copy(
+        update={"providers": ["meta_official"], "country_code": "PL"},
+    )
+    # A mismatched Page ID returns the stored ad even after a permitted live attempt.
+    gateway.get_ad_details.return_value = SimpleNamespace(
+        data=ad.model_copy(update={"page_id": "999"}), cache="miss",
+    )
+    response = await service._enrich_ad_detail_once(SimpleNamespace(user_id=uuid4()), current_ad=ad, idempotency_key="one")
+    assert response.ad == ad
+    assert gateway.get_ad_details.await_count == int(gate == "live")
+    assert gateway.cached_details.call_args.args[0].provider == "toolzerhub"
+    assert subscriptions.consume_customer_quota.await_count == (2 if gate == "live" else int(gate in {"quota", "daily"}))

@@ -20,10 +20,11 @@ from backend.app.services.search.provider_routing import OfficialFirstRouting
 async def lifespan(app: FastAPI):
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
         settings = get_settings()
+        policies = configured_source_policies(settings)
         app.state.gateway_http = client
         app.state.ads_routing = OfficialFirstRouting(
             MetaOfficialClient(settings, client),
-            configured_source_policies(settings).get(PROVIDER),
+            policies.get(PROVIDER), policies=policies,
         )
         yield
 

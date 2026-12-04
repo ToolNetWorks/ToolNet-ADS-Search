@@ -19,6 +19,7 @@ def make_ad(
         "library_id": library_id,
         "page_id": page_id,
         "page_name": "Shop",
+        "page_likes": 0,
         "title": "Shoes",
         "body": "Leather shoes",
         "description": "Free shipping",
@@ -109,7 +110,36 @@ def test_gateway_supplements_image_video_cta_landing_and_creatives_with_source_o
     for field in ("media", "cta_text", "landing_url", "creative_variants"):
         assert getattr(merged, field) == getattr(secondary, field)
         assert merged.field_sources[field] == "toolzerhub"
-    assert merged.media_sources == {media.url: "toolzerhub" for media in secondary.media}
+    assert all(merged.media_sources[media.url] == "toolzerhub" for media in secondary.media)
+    assert merged.media_sources[secondary.media[-1].thumbnail_url] == "toolzerhub"
     assert merged.eu_total_reach == primary.eu_total_reach
     assert merged.field_sources["eu_total_reach"] == "meta_official"
     assert not {"media", "cta", "landing_page", "variants"} & missing_groups(merged)
+
+
+def test_partial_video_and_page_profile_require_supplementation():
+    ad = make_ad(display_format="VIDEO", page_likes=None, creative_variants=None, creative_count=3)
+    assert {"media", "fanpage", "variants"} <= missing_groups(ad)
+    video = ad.model_copy(update={"media": [AdMedia(type="video", url="https://cdn.example/ad.mp4")]})
+    assert "thumbnails" in missing_groups(video)
+
+
+def test_repeated_merge_preserves_existing_sources_and_adds_missing_video_thumbnail():
+    from backend.app.services.search.orchestration import storage_records
+    from backend.app.services.search.schemas import SearchAd
+
+    primary = make_ad(media=[AdMedia(type="video", url="https://cdn.example/ad.mp4")], cta_text=None)
+    first = merge_official_ad(primary, make_ad(provider="toolzerhub", cta_text="Buy now"))
+    second = merge_official_ad(first, make_ad(provider="serpapi", media=[
+        AdMedia(type="video", url="https://cdn.example/ad.mp4", thumbnail_url="https://cdn.example/thumb.jpg"),
+    ], page_avatar_url="https://cdn.example/avatar.jpg"))
+    assert second.field_sources["title"] == "meta_official"
+    assert second.field_sources["cta_text"] == "toolzerhub"
+    assert second.field_sources["page_avatar_url"] == "serpapi"
+    assert second.media_sources["https://cdn.example/ad.mp4"] == "meta_official"
+    assert second.media_sources["https://cdn.example/thumb.jpg"] == "serpapi"
+    parts = {part.provider: part for part in storage_records(SearchAd.model_validate(second.model_dump()),
+             frozenset({"meta_official", "toolzerhub", "serpapi"}))}
+    assert parts["meta_official"].media[0].thumbnail_url is None
+    assert parts["serpapi"].media[0].thumbnail_url == "https://cdn.example/thumb.jpg"
+    assert parts["toolzerhub"].cta_text == "Buy now"

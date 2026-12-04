@@ -67,6 +67,7 @@ def complete_ad(
         library_id=library_id,
         page_id=page_id,
         page_name="Shop",
+        page_likes=0,
         title="Shoes",
         body="Leather shoes",
         description="Free shipping",
@@ -84,7 +85,7 @@ def complete_ad(
         spend={"lower": 10, "upper": 20},
     )
 
-def gateway_page(items: list[NormalizedAd], *, provider: str = "toolzerhub", cache: str = "miss"):
+def gateway_page(items: list[NormalizedAd], *, provider: str = "toolzerhub", cache: str = "hit"):
     return httpx.Response(
         200,
         json={
@@ -170,6 +171,52 @@ async def test_vietnam_is_never_rewritten_to_an_eu_market_and_uses_gateway():
     assert body["country"] == "VN"
     assert body["provider"] == "auto"
 
+
+@pytest.mark.asyncio
+async def test_missing_media_probes_cache_before_one_live_supplement_for_concurrent_users():
+    def handler(request):
+        body = json.loads(request.content)
+        assert body["provider"] == "toolzerhub"
+        if body.get("cache_only"):
+            return httpx.Response(200, json={"success": True, "cache": "miss", "data": None})
+        return gateway_page([complete_ad(provider="toolzerhub")], cache="miss")
+
+    meta = StubMeta(ads=[complete_ad(with_media=False)])
+    gateway, calls = make_gateway(handler)
+    routing = OfficialFirstRouting(meta, make_policy())
+    query = SearchQuery(provider="auto", country="DE", keyword="shoes")
+    responses = await asyncio.gather(*(routing.fetch(query, gateway, cache_only=False) for _ in range(12)))
+    assert len(calls) == 2
+    assert json.loads(calls[0].content)["cache_only"] is True
+    assert not json.loads(calls[1].content).get("cache_only")
+    assert meta.calls == 1
+    assert all(response["data"]["items"][0]["media"] for response in responses)
+
+
+@pytest.mark.asyncio
+async def test_supplement_cache_failure_does_not_escalate_to_live():
+    meta = StubMeta(ads=[complete_ad(with_media=False)])
+    gateway, calls = make_gateway(lambda _: httpx.Response(503))
+    response = await OfficialFirstRouting(meta, make_policy()).fetch(
+        SearchQuery(provider="auto", country="DE", keyword="shoes"), gateway, cache_only=False,
+    )
+    assert response["data"]["items"][0]["title"] == "Shoes"
+    assert len(calls) == 1 and json.loads(calls[0].content)["cache_only"] is True
+
+
+@pytest.mark.asyncio
+async def test_supplement_cache_miss_without_country_permission_never_calls_live():
+    from tests.fixtures.collector import make_policy_registry
+
+    meta = StubMeta(ads=[complete_ad(with_media=False)])
+    gateway, calls = make_gateway(lambda _: httpx.Response(200, json={"success": True, "cache": "miss", "data": None}))
+    routing = OfficialFirstRouting(meta, make_policy(), policies=make_policy_registry(
+        make_storable_policy("toolzerhub", allowed_countries=frozenset({"VN"})),
+    ))
+    response = await routing.fetch(SearchQuery(provider="auto", country="DE", keyword="shoes"), gateway, cache_only=False)
+    assert response["data"]["items"][0]["title"] == "Shoes"
+    assert len(calls) == 1 and json.loads(calls[0].content)["cache_only"] is True
+
 @pytest.mark.asyncio
 async def test_meta_failure_falls_back_to_a_non_meta_gateway_provider():
     meta = StubMeta(error=ProviderTimeoutError())
@@ -217,7 +264,7 @@ async def test_missing_media_is_enriched_from_gateway_and_merged_by_library_and_
     assert item["media"][0]["url"] == "https://cdn.example/rich.jpg"
     assert item["field_sources"]["media"] == "toolzerhub"
     assert item["field_sources"]["title"] == "meta_official"
-    assert response["supplement_cache"] == "miss"
+    assert response["supplement_cache"] == "hit"
 
 @pytest.mark.asyncio
 async def test_enriched_page_is_cached_and_not_resupplemented():

@@ -135,6 +135,8 @@ class GatewayClient:
         api_key = self._api_key()
         if (
             not self.settings.ads_live_requests_enabled
+            and not (method == "POST" and path in {"/ads/search", "/ads/details", "/ads/page"}
+                     and payload is not None and payload.get("cache_only") is True)
             and not isinstance(self._transport, httpx.MockTransport)
         ):
             raise LiveRequestsDisabledError()

@@ -2,13 +2,13 @@
 
 from typing import Any
 
-from backend.app.schemas.ads import NormalizedAd
+from backend.app.schemas.ads import AdMedia, NormalizedAd
 
 GROUPS = {
     "content": ("body", "title", "description"),
     "media": ("media", "images", "videos"),
-    "variants": ("creative_variants", "ad_variant_count", "has_multiple_versions", "creative_count"),
-    "fanpage": ("page_name",),
+    "variants": ("creative_variants",),
+    "fanpage": ("page_avatar_url", "page_likes", "page_categories", "advertiser_information"),
     "landing_page": ("landing_url",),
     "cta": ("cta_text", "cta_type"),
     "reach": ("total_reach", "global_reach", "eu_total_reach", "uk_total_reach", "total_reach_by_location"),
@@ -34,7 +34,15 @@ def _supplied(ad: NormalizedAd, key: str) -> bool:
 
 
 def missing_groups(ad: NormalizedAd) -> set[str]:
-    return {group for group, keys in GROUPS.items() if not any(_supplied(ad, key) for key in keys)}
+    missing = {group for group, keys in GROUPS.items() if not any(_supplied(ad, key) for key in keys)}
+    if not _supplied(ad, "page_name"):
+        missing.add("fanpage")
+    video = bool(ad.videos) or any(item.type == "video" for item in ad.media)
+    if ad.display_format and "video" in ad.display_format.casefold() and not video:
+        missing.add("media")
+    if video and not ad.thumbnails and not any(item.thumbnail_url for item in ad.media if item.type == "video"):
+        missing.add("thumbnails")
+    return missing
 
 
 def merge_official_ad(primary: NormalizedAd, secondary: NormalizedAd) -> NormalizedAd:
@@ -43,10 +51,11 @@ def merge_official_ad(primary: NormalizedAd, secondary: NormalizedAd) -> Normali
     supplied = {key for key in NormalizedAd.model_fields if key not in _METADATA and _supplied(primary, key)}
     additions = {key for key in NormalizedAd.model_fields if key not in _METADATA
                  and key not in supplied and _supplied(secondary, key)}
-    if not additions:
+    media, media_owners = _merge_media(primary, secondary)
+    if not additions and media == primary.media:
         return primary
-    owners = dict.fromkeys(supplied, primary.provider)
-    owners.update({key: secondary.provider for key in additions})
+    owners = {key: primary.field_sources.get(key, primary.provider) for key in supplied}
+    owners.update({key: secondary.field_sources.get(key, secondary.provider) for key in additions})
     provenance: dict[str, dict[str, Any]] = {}
     for ad, keys in ((primary, supplied), (secondary, additions)):
         for key in keys:
@@ -57,8 +66,29 @@ def merge_official_ad(primary: NormalizedAd, secondary: NormalizedAd) -> Normali
                 provenance[key] = info
     return NormalizedAd.model_validate({
         **primary.model_dump(), **secondary.model_dump(include=additions), "provider": "auto",
-        "data_sources": [primary.provider, secondary.provider], "field_sources": owners,
-        "field_provenance": provenance, "media_sources": {m.url: secondary.provider for m in secondary.media}
-        if "media" in additions else primary.media_sources,
+        "data_sources": sorted((set(owners.values()) | set(media_owners.values())) - {"auto"}), "field_sources": owners,
+        "field_provenance": provenance, "media": media, "media_sources": media_owners,
         "field_status": {**primary.field_status, **{k: v for k, v in secondary.field_status.items() if k in additions}},
     })
+
+
+def _merge_media(primary: NormalizedAd, secondary: NormalizedAd) -> tuple[list[AdMedia], dict[str, str]]:
+    media = {(item.type, item.url): item for item in primary.media}
+    owners = dict(primary.media_sources)
+    for item in primary.media:
+        owners.setdefault(item.url, primary.field_sources.get("media", primary.provider))
+        if item.thumbnail_url:
+            owners.setdefault(item.thumbnail_url, owners[item.url])
+    for item in secondary.media:
+        owner = secondary.media_sources.get(item.url, secondary.field_sources.get("media", secondary.provider))
+        existing = media.get((item.type, item.url))
+        if existing is None:
+            media[(item.type, item.url)] = item
+            owners[item.url] = owner
+            if item.thumbnail_url:
+                owners[item.thumbnail_url] = secondary.media_sources.get(item.thumbnail_url, owner)
+            continue
+        if not existing.thumbnail_url and item.thumbnail_url:
+            media[(item.type, item.url)] = existing.model_copy(update={"thumbnail_url": item.thumbnail_url})
+            owners[item.thumbnail_url] = secondary.media_sources.get(item.thumbnail_url, owner)
+    return list(media.values()), owners

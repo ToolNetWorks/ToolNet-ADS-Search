@@ -62,7 +62,11 @@ def transparency_for_storage(ad: NormalizedAd, policy: SourceStoragePolicy) -> d
     if not any(key not in {"observed_at", "field_sources"} for key in facts):
         return {}
     sanitized = _sanitize_links(facts, policy)
-    return bounded_transparency({key: value for key, value in sanitized.items() if value is not None})
+    retained = {key: value for key, value in sanitized.items() if value is not None}
+    metadata = {"field_sources", "field_provenance", "field_status", "data_sources", "media_sources",
+                "observed_at", "data_completeness", "enrichment_status", "missing_fields"}
+    retained["field_sources"] = {key: ad.field_sources.get(key, ad.provider) for key in retained if key not in metadata}
+    return bounded_transparency(retained)
 
 
 def _sanitize_links(value: Any, policy: SourceStoragePolicy) -> Any:

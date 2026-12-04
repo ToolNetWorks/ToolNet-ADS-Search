@@ -24,11 +24,13 @@ from backend.app.services.collector.ingestion import BatchIngestionCoordinator
 from backend.app.services.collector.lifecycle import JobLifecycleService
 from backend.app.services.collector.policy import configured_source_policies
 from backend.app.services.collector.queue import CollectorQueueService
+from backend.app.services.collector.retention import RetentionService
 from backend.app.services.collector.synchronization import (
     AdsSynchronizationService,
     SyncRequest,
 )
 from backend.app.services.search.service import SearchService
+from backend.app.workers.maintenance import MaintenanceRunRequest, MaintenanceWorker
 
 
 async def _worker_benchmarks(settings: Settings) -> BenchmarkRegistry:
@@ -68,6 +70,11 @@ async def run(kind: str) -> None:
         synchronization=queue.synchronization,
     )
     lifecycle = JobLifecycleService()
+    maintenance = MaintenanceWorker(
+        lifecycle_service=lifecycle,
+        retention_service=RetentionService(settings=settings, policy_registry=policies),
+        settings=settings,
+    )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -86,6 +93,12 @@ async def run(kind: str) -> None:
                     if not policies.storable_providers():
                         outcome["status"] = "blocked_source_policy"
                 else:
+                    if settings.ads_retention_cleanup_enabled:
+                        result = await maintenance.run_once(MaintenanceRunRequest(
+                            detect_stale_jobs=False, dry_run=False,
+                        ))
+                        logger.info("retention_pass", report=result.retention_report.model_dump(mode="json")
+                                    if result.retention_report else None)
                     outcome = await tracking.run_once()
             refresh_failed = outcome.get("refresh_status") in {
                 "failed",

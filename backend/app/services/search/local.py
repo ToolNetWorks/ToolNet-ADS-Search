@@ -374,6 +374,7 @@ def row_to_local_search_ad(
     primary_provider = providers[0] if providers else "unknown"
 
     permitted_media: list[AdMedia] = []
+    media_sources: dict[str, str] = {}
     creative_media_types: set[str] = set()
     for creative in row.creatives:
         if creative.media_type in {"image", "video"}:
@@ -394,6 +395,9 @@ def row_to_local_search_ad(
                     thumbnail_url=creative.thumbnail_url,
                 )
             )
+            media_sources[creative.media_url] = creative.source_provider
+            if creative.thumbnail_url:
+                media_sources[creative.thumbnail_url] = creative.source_provider
 
     impressions = (
         MetricRange(lower=row.impressions_min, upper=row.impressions_max)
@@ -415,6 +419,7 @@ def row_to_local_search_ad(
         )
 
     facts = dict(row.latest_observation.ad_transparency) if row.latest_observation else {}
+    facts["media_sources"] = media_sources
     copy_fields = {key: facts.pop(key, None) for key in ("title", "body", "description", "cta_text", "page_name")}
     ad = LocalSearchAd(
         **facts,

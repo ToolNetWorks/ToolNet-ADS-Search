@@ -511,6 +511,26 @@ def _validate_and_normalize_ad(
         ).hexdigest()
     if operation == "ad_details_enrichment":
         obs_metadata["details_checked_at"] = response_received_at.astimezone(UTC).isoformat()
+    # A complete source-owned projection lets retention remove an expired
+    # provider without reusing its values from the shared advertisement row.
+    obs_metadata["storage_record"] = {
+        "version": 1, "page_id": page_id,
+        "title": _clean_short_str(ad.title, max_len=1000), "body": _clean_text(ad.body),
+        "description": _clean_text(ad.description), "cta": _clean_short_str(ad.cta_text, max_len=255),
+        "landing_url": safe_landing_url, "status": status,
+        "start_date": start_date.isoformat() if start_date else None,
+        "end_date": end_date.isoformat() if end_date else None,
+        "publisher_platforms": publisher_platforms, "country_code": country_code,
+        "language": language, "category": category,
+        "impressions_min": impressions_min, "impressions_max": impressions_max,
+        "domain_hostname": prepared_domain.hostname if prepared_domain else None,
+        "page_name": prepared_fanpage.page_name if prepared_fanpage and prepared_fanpage.has_source_page_name else None,
+        "page_url": prepared_fanpage.page_url if prepared_fanpage else None,
+        "avatar_url": prepared_fanpage.avatar_url if prepared_fanpage else None,
+        "followers": prepared_fanpage.followers if prepared_fanpage else None,
+        "likes": prepared_fanpage.likes if prepared_fanpage else None,
+    }
+    obs_fp = hashlib.sha256((obs_fp + json.dumps(obs_metadata["storage_record"], sort_keys=True, ensure_ascii=False)).encode()).hexdigest()
 
     is_verified_obs = allow_last_seen_advance and (
         cache_state not in {"hit", "stale"} or item_source_observed_at is not None

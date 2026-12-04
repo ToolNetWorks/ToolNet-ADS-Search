@@ -251,3 +251,20 @@ async def test_wrong_issued_key_is_rejected_before_http():
     client.settings.ads_api_expected_key_sha256 = "0" * 64
     with pytest.raises(GatewayAuthenticationError):
         await client.get_ad_details("123", "456", provider="auto", cache_only=True)
+@pytest.mark.asyncio
+async def test_live_disabled_still_allows_cache_only_without_live_escalation():
+    import httpx
+
+    from backend.app.core.exceptions import LiveRequestsDisabledError
+
+    settings = Settings(_env_file=None, ads_api_base_url="https://toolnet-ads-api.onrender.com",
+                        ads_api_internal_key="offline-test-key", ads_live_requests_enabled=False)
+    calls = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: calls.append(request) or httpx.Response(
+        200, json={"success": True, "cache": "miss", "data": None},
+    ))) as http:
+        gateway = GatewayClient(settings, client=http)
+        assert (await gateway.get_ad_details("123", "456", cache_only=True))["data"] is None
+        with pytest.raises(LiveRequestsDisabledError):
+            await gateway.get_ad_details("123", "456")
+    assert len(calls) == 1

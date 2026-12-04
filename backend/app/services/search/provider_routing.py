@@ -24,7 +24,10 @@ from backend.app.services.search.relevance import matches_product
 from backend.app.services.search.schemas import PageAdsQuery, SearchQuery
 
 if TYPE_CHECKING:
-    from backend.app.services.collector.policy import SourceStoragePolicy
+    from backend.app.services.collector.policy import (
+        SourcePolicyRegistry,
+        SourceStoragePolicy,
+    )
 
 COMMERCIAL_MARKETS = frozenset(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB"])
 ArchiveQuery = SearchQuery | PageAdsQuery
@@ -33,9 +36,11 @@ ArchiveQuery = SearchQuery | PageAdsQuery
 class OfficialFirstRouting:
     """Shared by requests using one backend credential and source-policy configuration."""
 
-    def __init__(self, meta: MetaOfficialClient, policy: SourceStoragePolicy) -> None:
+    def __init__(self, meta: MetaOfficialClient, policy: SourceStoragePolicy,
+                 *, policies: SourcePolicyRegistry | None = None) -> None:
         self.meta = meta
         self.policy = policy
+        self.policies = policies
         self._pending: dict[tuple[str, bool], asyncio.Task[dict[str, Any]]] = {}
         self._pages: OrderedDict[str, tuple[float, list[NormalizedAd]]] = OrderedDict()
 
@@ -90,7 +95,7 @@ class OfficialFirstRouting:
             except ProviderError:
                 if query.provider == PROVIDER:
                     raise
-                return await _gateway_page(query, gateway, _supplement_provider(query), False)
+                return await self._supplement(query, gateway, cache_only=False)
 
         if query.provider == PROVIDER:
             self._cache_page(query, official)
@@ -104,14 +109,14 @@ class OfficialFirstRouting:
         if isinstance(query, SearchQuery):
             official = [ad for ad in official if matches_product(ad, query.keyword)]
         if not official:
-            return await _gateway_page(query, gateway, _supplement_provider(query), cache_only)
+            return await self._supplement(query, gateway, cache_only=cache_only)
         self._cache_page(query, official)
         if not any(missing_groups(ad) for ad in official):
             return _official_page(official, hit)
 
         provider = _supplement_provider(query)
         try:
-            extra = await _gateway_page(query, gateway, provider, cache_only)
+            extra = await self._supplement(query, gateway, cache_only=cache_only)
             if extra["data"] is None:
                 return _official_page(official, hit)
             page = GatewayAdsPage.model_validate(extra["data"])
@@ -129,10 +134,33 @@ class OfficialFirstRouting:
         self._cache_page(query, ads)
         return _official_page(ads, hit, supplement_cache=extra.get("cache"))
 
+    async def _supplement(self, query: ArchiveQuery, gateway: GatewayClient, *, cache_only: bool) -> dict[str, Any]:
+        provider = _supplement_provider(query)
+        cached = await _gateway_page(query, gateway, provider, True)
+        if cached.get("cache") in {"hit", "stale"} and cached.get("data") is not None:
+            return cached
+        if cached.get("cache") != "miss" or cached.get("data") is not None:
+            raise GatewayResponseError()
+        if cache_only or not self.meta.settings.ads_live_requests_enabled:
+            return cached
+        if self.policies is not None:
+            grant = self.policies.get(provider)
+            if (not (grant.allow_display or grant.storage_right == "storable")
+                    or grant.permission_status.casefold() in {"denied", "revoked", "expired", "unverified", "unknown", "suspended"}
+                    or (grant.allowed_countries is not None and query.country not in grant.allowed_countries)):
+                return cached
+        return await _gateway_page(query, gateway, provider, False)
+
     def _cache_page(self, query: ArchiveQuery, ads: list[NormalizedAd]) -> None:
         if self.policy.storage_right not in {"storable", "temporary_cache_only"}:
             return
         ttl = min(self.meta.settings.search_cache_ttl, (self.policy.retention_period_days or 1) * 86400)
+        if self.policies is not None:
+            for source in {owner for ad in ads for owner in ad.data_sources}:
+                grant = self.policies.get(source)
+                if grant.storage_right not in {"storable", "temporary_cache_only"}:
+                    return
+                ttl = min(ttl, (grant.retention_period_days or 1) * 86400)
         self._pages[query.model_dump_json()] = (monotonic() + ttl, ads)
         if len(self._pages) > 32:
             self._pages.popitem(last=False)

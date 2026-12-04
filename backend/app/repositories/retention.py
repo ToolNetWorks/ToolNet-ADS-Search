@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, delete, exists, func, or_, select, tuple_, update
+from sqlalchemy import (
+    Table,
+    and_,
+    bindparam,
+    cast,
+    delete,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    tuple_,
+    update,
+)
+from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -23,6 +37,7 @@ from backend.app.models import (
     Fanpage,
     FanpageTrackingSnapshot,
 )
+from backend.app.models.domain import Domain, advertisement_domains
 from backend.app.repositories.duplicates import DuplicateRepository
 from backend.app.repositories.estimation import EstimationRepository
 from backend.app.repositories.ingestion import CollectorJobRepository
@@ -31,12 +46,15 @@ from backend.app.repositories.source_policy import (
     INVALID_PERMISSION_STATUSES,
     VALID_RETENTION_POLICIES,
 )
+from backend.app.utils.text_normalization import normalize_optional_search_text
 
 
 @dataclass(frozen=True)
 class RetentionExecutionCounts:
     ads_deleted: int = 0
     mixed_source_ads_quarantined: int = 0
+    mixed_source_ads_rebuilt: int = 0
+    expired_sources_deleted: int = 0
     sources_quarantined: int = 0
     creatives_deleted: int = 0
     creative_urls_cleared: int = 0
@@ -79,22 +97,16 @@ class RetentionRepository:
         valid_source_pred = ~bad_source_pred
 
         # 1. Ads with NO remaining valid source -> bounded cascade deletion.
+        purge_query = select(Advertisement.id).where(
+            exists().where(AdvertisementSource.advertisement_id == Advertisement.id, bad_source_pred),
+            ~exists().where(AdvertisementSource.advertisement_id == Advertisement.id, valid_source_pred),
+        ).order_by(Advertisement.id.asc()).limit(batch_size + 1)
+        if not dry_run:
+            purge_query = purge_query.with_for_update(of=Advertisement, skip_locked=True)
         purgeable_ad_ids = list(
             (
                 await self.session.scalars(
-                    select(Advertisement.id)
-                    .where(
-                        exists().where(
-                            AdvertisementSource.advertisement_id == Advertisement.id,
-                            bad_source_pred,
-                        ),
-                        ~exists().where(
-                            AdvertisementSource.advertisement_id == Advertisement.id,
-                            valid_source_pred,
-                        ),
-                    )
-                    .order_by(Advertisement.id.asc())
-                    .limit(batch_size + 1)
+                    purge_query
                 )
             ).all()
         )
@@ -154,27 +166,22 @@ class RetentionRepository:
                 AdTrackingSnapshot.provider == AdvertisementSource.provider,
             ),
         )
-        mixed_rows_all = (
-            await self.session.execute(
-                select(
-                    AdvertisementSource.id,
-                    AdvertisementSource.advertisement_id,
-                    AdvertisementSource.provider,
-                    AdvertisementSource.permission_metadata,
-                    AdvertisementSource.permission_status,
-                )
-                .where(
-                    bad_source_pred,
-                    exists().where(sibling_valid),
-                    needs_quarantine_work,
-                )
-                .order_by(
-                    AdvertisementSource.advertisement_id.asc(),
-                    AdvertisementSource.provider.asc(),
-                )
-                .limit(batch_size + 1)
+        mixed_query = (
+            select(
+                AdvertisementSource.id,
+                AdvertisementSource.advertisement_id,
+                AdvertisementSource.provider,
+                AdvertisementSource.permission_metadata,
+                AdvertisementSource.permission_status,
             )
-        ).all()
+            .join(Advertisement, Advertisement.id == AdvertisementSource.advertisement_id)
+            .where(bad_source_pred, exists().where(sibling_valid), needs_quarantine_work)
+            .order_by(AdvertisementSource.advertisement_id.asc(), AdvertisementSource.provider.asc())
+            .limit(batch_size + 1)
+        )
+        if not dry_run:
+            mixed_query = mixed_query.with_for_update(of=Advertisement, skip_locked=True)
+        mixed_rows_all = (await self.session.execute(mixed_query)).all()
         has_more_mixed = len(mixed_rows_all) > batch_size
         mixed_rows = mixed_rows_all[:batch_size]
 
@@ -214,6 +221,19 @@ class RetentionRepository:
                         permission_status="expired",
                     )
                 )
+
+        # Invalidate dependent evidence/estimates while the expired source row
+        # still exists. Deleting it first would cascade away evidence before
+        # analytics can identify the revoked dependency.
+        metric_counts = await EstimationRepository(self.session).cleanup(
+            evaluated_at=evaluated_at, revoked_providers=revoked_providers,
+            limit=batch_size, dry_run=dry_run,
+        )
+        rebuilt = await self._rebuild_owned_ads(
+            sorted(mixed_ad_ids), evaluated_at=evaluated_at,
+            revoked_providers=revoked_providers, dry_run=dry_run,
+        )
+        expired_sources_deleted = sum(ad_id in rebuilt for ad_id, _ in provider_pairs)
 
         # 3. Any stray non-public creative URLs.
         creative_url_ids = list(
@@ -359,14 +379,12 @@ class RetentionRepository:
                 dry_run=True,
             )
 
-        metric_counts = await EstimationRepository(self.session).cleanup(
-            evaluated_at=evaluated_at, revoked_providers=revoked_providers,
-            limit=batch_size, dry_run=dry_run,
-        )
         return RetentionExecutionCounts(
             ads_deleted=ads_deleted,
-            mixed_source_ads_quarantined=len(mixed_ad_ids),
-            sources_quarantined=sources_quarantined,
+            mixed_source_ads_quarantined=len(mixed_ad_ids - rebuilt),
+            mixed_source_ads_rebuilt=len(rebuilt),
+            expired_sources_deleted=expired_sources_deleted,
+            sources_quarantined=max(0, sources_quarantined - expired_sources_deleted),
             creatives_deleted=creatives_deleted,
             creative_urls_cleared=creative_urls_cleared,
             observations_deleted=observations_deleted,
@@ -388,6 +406,109 @@ class RetentionRepository:
                 or jobs_deleted == batch_size
             ),
         )
+
+    async def _rebuild_owned_ads(
+        self, ad_ids: list[UUID], *, evaluated_at: datetime,
+        revoked_providers: frozenset[str], dry_run: bool,
+    ) -> set[UUID]:
+        """Rebuild only ads whose surviving providers have complete owned projections."""
+        if not ad_ids:
+            return set()
+        source, obs = AdvertisementSource, AdvertisementObservation
+        valid = ~_bad_source_predicate(source, evaluated_at=evaluated_at, revoked_providers=revoked_providers)
+        record = obs.source_metadata["storage_record"]
+        owned = select(obs.advertisement_id, obs.provider, obs.observed_at, obs.id, record.label("record")).join(
+            source, and_(source.advertisement_id == obs.advertisement_id, source.provider == obs.provider),
+        ).join(Advertisement, Advertisement.id == obs.advertisement_id).where(
+            obs.advertisement_id.in_(ad_ids), valid, record["version"].as_integer() == 1,
+            or_(record["page_id"].as_string().is_(None), record["page_id"].as_string() == Advertisement.page_id),
+        ).cte("retained_owned_records")
+        covered = exists().where(owned.c.advertisement_id == source.advertisement_id, owned.c.provider == source.provider)
+        legacy = exists().where(obs.advertisement_id == source.advertisement_id, obs.provider == source.provider,
+                                or_(record["version"].as_integer().is_(None), record["version"].as_integer() != 1))
+        uncovered = set((await self.session.scalars(select(source.advertisement_id).where(
+            source.advertisement_id.in_(ad_ids), valid, or_(~covered, legacy),
+        ))).all())
+        eligible = set(ad_ids) - uncovered
+        if not eligible:
+            return set()
+        entries = func.jsonb_each(owned.c.record).table_valued("key", "value").alias("retained_field")
+        chosen = select(owned.c.advertisement_id, entries.c.key, entries.c.value).select_from(
+            owned.join(entries, literal(True)),
+        ).where(
+            owned.c.advertisement_id.in_(sorted(eligible)),
+            func.jsonb_typeof(entries.c.value) != "null",
+            entries.c.value.not_in([cast(literal(value), JSONB) for value in ('""', '[]', '{}')]),
+            ~and_(entries.c.key == "status", entries.c.value == cast(literal('"unknown"'), JSONB)),
+        ).ext(distinct_on(owned.c.advertisement_id, entries.c.key)).order_by(
+            owned.c.advertisement_id, entries.c.key, (owned.c.provider == "meta_official").desc(),
+            owned.c.observed_at.desc(), owned.c.id.desc(),
+        ).subquery()
+        records = (await self.session.execute(select(
+            chosen.c.advertisement_id, func.jsonb_object_agg(chosen.c.key, chosen.c.value).label("fields"),
+        ).group_by(chosen.c.advertisement_id))).all()
+        rebuilt = {row.advertisement_id for row in records}
+        if dry_run or not rebuilt:
+            return rebuilt
+        updates = []
+        domain_pairs = []
+        for row in records:
+            fields = row.fields
+            values = {key: fields.get(key) for key in (
+                "title", "body", "description", "cta", "landing_url", "country_code", "language", "category",
+                "impressions_min", "impressions_max",
+            )}
+            values.update({key: date.fromisoformat(fields[key]) if fields.get(key) else None for key in ("start_date", "end_date")})
+            if values["start_date"] and values["end_date"] and values["end_date"] < values["start_date"]:
+                values["end_date"] = None
+            if values["impressions_min"] is not None and values["impressions_max"] is not None and values["impressions_min"] > values["impressions_max"]:
+                values["impressions_max"] = None
+            values.update({f"{key}_normalized": normalize_optional_search_text(values[key]) for key in ("title", "body", "description")})
+            values.update(target_id=row.advertisement_id, status=fields.get("status", "unknown"),
+                          publisher_platforms=fields.get("publisher_platforms", []))
+            updates.append(values)
+            if fields.get("domain_hostname"):
+                domain_pairs.append((row.advertisement_id, fields["domain_hostname"]))
+        table = Advertisement.__table__
+        assert isinstance(table, Table)
+        await self.session.execute(update(table).where(table.c.id == bindparam("target_id")).values(
+            {key: bindparam(key) for key in updates[0] if key != "target_id"},
+        ), updates)
+        allowed_domain = exists().where(Domain.id == advertisement_domains.c.domain_id,
+                                        tuple_(advertisement_domains.c.advertisement_id, Domain.hostname).in_(domain_pairs))
+        await self.session.execute(delete(advertisement_domains).where(
+            advertisement_domains.c.advertisement_id.in_(sorted(rebuilt)), ~allowed_domain,
+        ))
+        await self.session.execute(delete(source).where(
+            source.advertisement_id.in_(sorted(rebuilt)),
+            _bad_source_predicate(source, evaluated_at=evaluated_at, revoked_providers=revoked_providers),
+        ))
+        await self._rebuild_owned_fanpages(records)
+        return rebuilt
+
+    async def _rebuild_owned_fanpages(self, records: Any) -> None:
+        ad_ids = [row.advertisement_id for row in records]
+        identities = dict((await self.session.execute(select(Advertisement.id, Advertisement.platform).where(Advertisement.id.in_(ad_ids)))).all())
+        pages = {}
+        for row in records:
+            fields = row.fields
+            page_id = fields.get("page_id")
+            if not page_id:
+                continue
+            name = fields.get("page_name") or page_id
+            pages[(identities[row.advertisement_id], page_id)] = {
+                "target_platform": identities[row.advertisement_id], "target_page": page_id,
+                "page_name": name, "page_name_normalized": normalize_optional_search_text(name),
+                **{key: fields.get(key) for key in ("page_url", "avatar_url", "followers", "likes")},
+            }
+        if not pages:
+            return
+        table = Fanpage.__table__
+        assert isinstance(table, Table)
+        first = next(iter(pages.values()))
+        await self.session.execute(update(table).where(
+            table.c.platform == bindparam("target_platform"), table.c.page_id == bindparam("target_page"),
+        ).values({key: bindparam(key) for key in first if not key.startswith("target_")}), list(pages.values()))
 
     async def _clean_mixed_creatives(
         self, pairs: list[tuple[UUID, str]], *, dry_run: bool
