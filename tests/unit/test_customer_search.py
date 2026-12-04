@@ -207,3 +207,22 @@ async def test_meta_detail_miss_requires_permission_quota_and_live_switch(gate):
     assert gateway.get_ad_details.await_count == int(gate == "live")
     assert gateway.cached_details.call_args.args[0].provider == "toolzerhub"
     assert subscriptions.consume_customer_quota.await_count == (2 if gate == "live" else int(gate in {"quota", "daily"}))
+
+
+@pytest.mark.asyncio
+async def test_gateway_fallback_only_persists_additions_to_existing_crawl_ad():
+    ad = make_local_search_ad("123456789", page_id="987654321", provider="crawl_ads").model_copy(
+        update={"providers": ["crawl_ads"], "country_code": "VN", "title": "Primary title", "eu_total_reach": 0})
+    secondary = ad.model_copy(update={"provider": "toolzerhub", "data_sources": ["toolzerhub"],
+        "title": "Secondary title", "eu_total_reach": 999, "uk_total_reach": 7, "field_sources": {}})
+    gateway = SimpleNamespace(cached_details=AsyncMock(return_value=SimpleNamespace(data=secondary, cache="hit")))
+    collector = SimpleNamespace(ingest_ads=AsyncMock(return_value=SimpleNamespace(counts=SimpleNamespace(records_failed=1))))
+    registry = make_policy_registry(make_storable_policy("toolzerhub"), make_storable_policy("crawl_ads"))
+    service = CustomerSearchService(SimpleNamespace(settings=make_local_search_settings(collector_enabled=True),
+        local_service=SimpleNamespace(policy_registry=registry), search_service=gateway, collector_service=collector),
+        SimpleNamespace(), SimpleNamespace())
+    result = await service._enrich_ad_detail_once(SimpleNamespace(user_id=uuid4()), current_ad=ad, idempotency_key="fallback")
+    written = collector.ingest_ads.call_args.args[0].ads[0]
+    assert written.provider == "toolzerhub" and written.uk_total_reach == 7
+    assert written.title is None and written.eu_total_reach is None
+    assert result.ad.title == "Primary title" and result.ad.eu_total_reach == 0

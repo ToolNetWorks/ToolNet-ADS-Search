@@ -10,9 +10,11 @@ from backend.app.api.v1 import api_v1_router
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging
 from backend.app.middleware import register_security_middleware
+from backend.app.providers.crawl_ads import CrawlAdsProvider
 from backend.app.providers.meta_official.client import MetaOfficialClient
 from backend.app.providers.meta_official.normalization import PROVIDER
 from backend.app.services.collector.policy import configured_source_policies
+from backend.app.services.search.crawl_routing import CrawlAdsRouting
 from backend.app.services.search.provider_routing import OfficialFirstRouting
 
 
@@ -22,9 +24,10 @@ async def lifespan(app: FastAPI):
         settings = get_settings()
         policies = configured_source_policies(settings)
         app.state.gateway_http = client
+        crawl = CrawlAdsRouting(CrawlAdsProvider(settings, client), policies)
         app.state.ads_routing = OfficialFirstRouting(
             MetaOfficialClient(settings, client),
-            policies.get(PROVIDER), policies=policies,
+            policies.get(PROVIDER), policies=policies, crawl=crawl,
         )
         yield
 

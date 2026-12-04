@@ -15,6 +15,8 @@ services:
         required: true
       - path: /var/lib/ads-search/gateway.env
         required: false
+      - path: /var/lib/ads-search/crawl-ads.env
+        required: false
     environment:
       APP_ENV: production
       API_HOST: 0.0.0.0
@@ -176,6 +178,8 @@ services:
         required: true
       - path: /var/lib/ads-search/gateway.env
         required: false
+      - path: /var/lib/ads-search/crawl-ads.env
+        required: false
     environment:
       APP_ENV: production
       SEARCH_DB_POOL_SIZE: "1"
@@ -214,6 +218,8 @@ services:
       - path: ../../.env
         required: true
       - path: /var/lib/ads-search/gateway.env
+        required: false
+      - path: /var/lib/ads-search/crawl-ads.env
         required: false
     environment:
       APP_ENV: production

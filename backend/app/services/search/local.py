@@ -647,14 +647,33 @@ def _build_relevance_score(
     *, row: LocalAdSearchRow, primary_provider: str, query: LocalSearchQuery
 ) -> RelevanceScore:
     assert query.keyword is not None
-    normalized_ad = NormalizedAd(
-        provider=primary_provider,
-        library_id=row.library_id,
-        page_id=row.page_id,
-        page_name=row.page_name,
-        title=row.title,
-        body=row.body,
-        description=row.description,
+    transparency = (
+        row.latest_observation.ad_transparency if row.latest_observation is not None else {}
+    )
+    copy_facts = {
+        field: transparency[field]
+        for field in (
+            "creative_titles",
+            "creative_bodies",
+            "creative_descriptions",
+            "creative_captions",
+            "creative_variants",
+            "extra_texts",
+        )
+        if field in transparency
+    }
+    normalized_ad = NormalizedAd.model_validate(
+        {
+            "provider": primary_provider,
+            "library_id": row.library_id,
+            "page_id": row.page_id,
+            "page_name": row.page_name,
+            "title": row.title,
+            "body": row.body,
+            "description": row.description,
+            "cta_text": row.cta,
+            **copy_facts,
+        }
     )
     text_score = score_ad(normalized_ad, query.keyword, query.mode)
     return text_score

@@ -39,3 +39,29 @@ The Gateway provider metadata advertises ToolzerHub, SerpApi, and Meta Official,
 ## Gateway ownership correction
 
 The actual Gateway contract supports `provider=auto`; keyword orchestration now sends that value and accepts a normalized response identifying the selected actual provider. Collector still checks storage rights for the actual source; only ToolzerHub currently has a verified policy. The Gateway advertises SerpApi and Meta Official, but their storage rights remain unverified. The change is undeployed and not live-accepted. The Gateway ToolzerHub adapter sends the keyword as `q`; existing evidence does not establish why upstream returned unrelated ads, so no speculative Gateway modification was made. One focused offline auto-contract test passed.
+
+## Final Search Relevance Fix — offline replay, 2026-12-05
+
+This section supersedes prior “incomplete/undeployed” search-filter status for the current Search relevance implementation; its historical observations above remain as dated evidence. The fix changes only ADS Search relevance/local candidate handling. It does not change Crawl Ads HTTP, ToolNet ADS API, UI, Neon schema, provider configuration or request budget.
+
+### Implementation and regressions
+
+- Search relevance now reads full title/body/description/CTA, creative captions/text, and every creative variant. It does not require a caption. Local Search also scores hydrated variants and retrieves authorized, unexpired variant text in its existing SQL page query.
+- NFC/NFD and Vietnamese accented/unaccented product text match. Accent folding remains sensitive when both compared words have conflicting diacritics (e.g. “dép” versus “đẹp”). Product phrase evidence ranks above free-standing query tokens; styling, compatibility, gifting, carrying and compatibility-list contexts do not establish the offered product.
+- Regression covers “Áo Thun Cổ Tròn Logo Yamaha” in a DCO card, jogger copy that only suggests áo thun, unrelated Shopee DCO products, accented-query/unaccented-source text, absent caption, full body/CTA, database candidate retrieval and post-filtering under source grants.
+
+### Replay of previously collected live source data
+
+The archived Crawl Ads pages contain 10 returned ads each for five queries (50 total), captured on 2026-12-04. Replay is offline and reuses the previous raw payloads; it made **0 fresh provider requests**. An operator reviewed each returned title/body and the actual variant titles/descriptions to label an offer relevant only when the requested product was being sold.
+
+| Query | Source returned / source total | Old filter | Relevant offers in returned 10 | New filter | Attribution |
+|---|---:|---:|---:|---:|---|
+| Áo thun | 10 / 22,234 | 0 | 2 | 2 | Internal false negatives fixed: Yamaha T-shirt and Good-T T-shirt existed only in creative variants. Eight other source items lacked an áo thun offer. |
+| Quần jean | 10 / 13,046 | 3 | 4 | 4 | One DCO product variant was missed before. Four are direct jean/jeans/quần-bò offers; accessory button and hanger mentions are excluded. Six source items are unrelated. |
+| Mỹ phẩm | 10 / 50,001 | 1 | 4 | 4 | Old result was an unrelated cabinet lock (internal false positive). New results are four actual cosmetic/skincare offers; six source items are outside the offer category. A brand tagline alone does not qualify. |
+| Giày nam | 10 / 50,001 | 0 | 0 | 0 | All 10 returned source items were unrelated to men's shoes; no internal false-negative evidence in the captured page. |
+| Nước hoa | 10 / 50,001 | 0 | 0 | 0 | All 10 returned source items were unrelated to perfume; no internal false-negative evidence in the captured page. |
+
+Across the returned sample, source pages contained 10 manually relevant ads and 40 unrelated source results. The old filter retained 3 relevant and one irrelevant ad (3/4 precision, 3/10 recall); the new filter retained all 10 audited offers and no irrelevant ad in this sample (10/10 precision and recall). These are sample-specific results, not a claim about the full upstream totals. The 40 unrelated items originate in the source result pages; they must not be attributed to the internal filter. Conversely, the missed DCO items and old cabinet-lock inclusion were internal filter errors.
+
+Offline verification (current workspace): **1273 passed, 1 deselected**, one existing Starlette/httpx deprecation warning, with the dedicated loopback PostgreSQL 17 test DB. The deselected unrelated AI-quota route test attempts to construct its active benchmark dependency from the ambient database configuration; the offline test guard correctly blocked a non-loopback Neon DNS lookup. A targeted local PostgreSQL 17 test verifies that a stored authorized DCO variant is found and that a jogger variant mentioning styling is still rejected, for keyword and exact modes. Ruff, scoped Mypy, `create_app()`, import-DAG and offline secret scan pass. Deployment and one bounded fresh LIVE probe are still pending.

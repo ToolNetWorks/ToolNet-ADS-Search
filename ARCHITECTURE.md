@@ -1,6 +1,18 @@
 # ToolNet ADS Search Architecture
 
-Updated: 2026-12-04 (UTC+7)
+Updated: 2026-12-05 (UTC+7)
+
+## Independent Crawl Ads provider — 2026-12-05
+
+`providers/crawl_ads/` calls the existing internal Crawl Ads REST API directly, using a server-only `CRAWL_ADS_API_KEY`; it neither imports that project nor uses ToolNet ADS API as a proxy. The live `/openapi.json` contract is Crawl Ads 1.0: GET search, detail, transparency, creatives, Page ads and Page search. Search/Page use `include_details=false`; one full document supplies lazy detail facts without fan-out to its subviews. API construction still performs no I/O.
+
+The existing application lifespan owns a pooled HTTP client and composes `CrawlAdsRouting` into `OfficialFirstRouting`. Authorized VN requests prefer Crawl Ads; supported EU/UK routing retains Meta Official and its existing country grants. Neon remains first. Complete primary results return immediately. Missing fields can use one non-Meta Gateway cache probe and one permitted supplemental operation; an unavailable Crawl service falls back to the authorized non-Meta Gateway path. A Crawl cursor is tagged and bound to its submitted query, and is never sent to Gateway. No request fans out across all three primary sources.
+
+Crawl data requests check `/ready` and `upstream_access_available` first, share a bounded cache and coalesce concurrent calls. Cache-only probes read local memory because the Crawl REST contract has no cache-only query parameter. A denied 403/278 or open-circuit response latches the client closed until the application is restarted after operator clearance; no retry, challenge bypass, proxy management or circuit-reset API exists in this integration. Source/country display/storage grants continue to use `COLLECTOR_SOURCE_POLICIES_JSON`. Automatic Gateway tracking excludes both direct-source providers.
+
+Normalization maps public content/media/CTA, collation group and actual variants, regional totals, targeting, country/age/gender cells and payer/beneficiary into the existing contracts. Both IDs must match before supplementation. Valid primary facts, zero and false survive; EU/UK totals are retained separately and are not summed across sources. Collector persists source-owned projections in the existing observation JSON and Neon schema, without a migration. The existing UI/API paths remain in place; optional `crawl_ads_requests_made` telemetry distinguishes Crawl HTTP calls from Gateway calls.
+
+On this VPS, the existing host nginx can expose only the six GET paths and readiness on the private Docker auth bridge (`infra/docker/nginx/crawl-ads-internal.conf`), forwarding to `127.0.0.1:8090`. This is an additional listener on existing nginx, not a new service. Optional private `/var/lib/ads-search/crawl-ads.env` supplies backend/workers with transport settings, key and source policy. Deployment and separately identified offline/live evidence: [Crawl Ads integration report](docs/CRAWL_ADS_INTEGRATION.md).
 
 ## Smart Data Enrichment — 2026-12-04
 
@@ -41,7 +53,7 @@ Khi retry sau khi làm mới phiên hoặc khi lấy trang tiếp theo, client g
 
 Search kiểm tra dữ liệu có quyền hiển thị trong Neon, sau đó hỏi Gateway Cache khi cần. Cache miss mới đi tiếp sang đường LIVE có kiểm tra ngân sách. Kết nối HTTPS tới Gateway được tái sử dụng trong vòng đời ứng dụng. Search hiển thị dữ liệu tổng hợp được phép và chỉ giao cho Collector các trường được cấp quyền lưu theo từng nguồn. Với trang cache có thời điểm quan sát, Collector nhận diện nội dung, nguồn, truy vấn, thị trường và chính sách lưu để dùng lại lần ghi đã hoàn tất. Yêu cầu Details thuộc màn hình chi tiết.
 
-Tìm từ khóa ưu tiên độ phù hợp theo mặc định. Với nhóm váy body, Search nhận các tên váy body, đầm body, váy ôm và đầm ôm khi có bằng chứng sản phẩm được chào bán. Cụm xuất hiện trong gợi ý phối phụ kiện không đủ điều kiện. Chế độ khớp chính xác giữ nguyên yêu cầu cụm từ. Truy vấn SQL giữ ranh giới cursor và điều kiện quyền nguồn. Các trường creative và tên miền đã xác minh được lấy cùng trang kết quả.
+Tìm từ khóa ưu tiên độ phù hợp theo mặc định. Search xét toàn bộ title/body/description/CTA, caption text và nội dung creative variants; tiếng Việt NFC/NFD có thể khớp giữa cách viết có dấu và không dấu, nhưng hai cách viết có dấu khác nghĩa vẫn được phân biệt. Xếp hạng ưu tiên cụm sản phẩm và biến thể được chào bán; câu phối đồ, tương thích, tặng kèm và vật dụng chỉ được nhắc đến không đủ bằng chứng. Bản local dùng các creative variants trong observation còn hiệu lực theo quyền nguồn để tạo candidate/rank, không thêm bảng hay migration. Với nhóm váy body, Search vẫn nhận váy body, đầm body, váy ôm và đầm ôm khi có bằng chứng sản phẩm được chào bán. Chế độ khớp chính xác giữ nguyên yêu cầu cụm từ. Truy vấn SQL giữ ranh giới cursor và điều kiện quyền nguồn. Các trường creative và tên miền đã xác minh được lấy cùng trang kết quả.
 
 Bộ lọc sản phẩm dùng chung cho kết quả Neon và Gateway loại phần câu sau các ngữ cảnh phối cùng/phối với, kết hợp cùng, mix cùng, tặng kèm và tương thích khỏi bằng chứng chào bán. Tiêu đề và phần mô tả sản phẩm trước ngữ cảnh phụ vẫn hợp lệ; thành phần được chào bán trong bộ sản phẩm vẫn được giữ. Đây là heuristic trên văn bản có sẵn, không dùng AI và không bảo đảm phân loại mọi cách diễn đạt. Quảng cáo không phù hợp truy vấn vẫn còn trong Neon và mở được theo Library ID.
 
@@ -74,7 +86,7 @@ A reviewed public detail can have a narrower grant than the provider's general m
 
 ## Overall architecture
 
-The backend is one Python modular monolith, not a set of services. Domain packages have explicit responsibilities, use injected collaborators, and are composed by `backend/app/main.py`. External ADS traffic is provider-routed: the direct Meta Official Graph client is primary for supported EU/UK commercial archive queries, and the ToolNet ADS API Gateway is the supplemental/fallback source. Unsupported markets such as Vietnam go directly to the Gateway. Frontend and admin are separate deployed HTTP clients; they do not own backend business rules or database access.
+The backend is one Python modular monolith, not a set of services. Domain packages have explicit responsibilities, use injected collaborators, and are composed by `backend/app/main.py`. External ADS traffic is provider-routed: authorized Vietnam commercial queries prefer the independent internal Crawl Ads REST provider, supported EU/UK commercial archive queries retain the direct Meta Official Graph client, and ToolNet ADS API is the supplemental/fallback source under its own grants. Frontend and admin are separate deployed HTTP clients; they do not own backend business rules or database access.
 
 Current implementation includes domain services/repositories, HTTP security/CORS middleware, JWT/session authentication, subscription metering, admin governance and `88` OpenAPI paths, independent Next.js clients, production Compose, CI and verification scripts. `backend/app/worker_main.py` composes the two separate worker processes. The ASGI factory still starts without database/external I/O or launching workers.
 
@@ -125,6 +137,7 @@ This is a mandatory cross-cutting requirement, not a new TASK: the roadmap stays
 │   │   │                                # history, scoring, metric evidence/estimates,
 │   │   │                                # verified product evidence
 │   │   ├── providers/
+│   │   │   ├── crawl_ads/              # independent internal REST client and normalization
 │   │   │   ├── gateway/                # ADS API client and wire contracts
 │   │   │   ├── meta_official/          # direct Graph ads_archive client and normalization
 │   │   │   ├── media/                  # Facebook & Instagram source backend HTTP clients (TASK 04.3)
@@ -262,7 +275,7 @@ backend/app/
 ├── repositories/                       # existing
 ├── schemas/                            # existing shared contracts
 ├── providers/
-│   ├── gateway/                        # existing; ADS API is the only ADS upstream
+│   ├── gateway/                        # existing; supplemental/fallback ADS upstream
 │   ├── vision/                         # existing
 │   └── media/                          # existing; Facebook & Instagram source backend HTTP clients (TASK 04.3)
 ├── services/
@@ -333,7 +346,7 @@ Models → DB base/shared utilities only
 ```
 
 - The API may depend on `core`, `schemas` and services. Services may call injected repositories and providers. Repositories may use models and an injected session. Models must not import API/services; repositories must not import HTTP routes.
-- Provider adapters may depend on `core` settings/shared schemas and protocol libraries, but not on customer business logic. External ADS searches use `providers/meta_official` only for the documented Graph `ads_archive` operation and `providers/gateway` for supplemental/fallback traffic; do not call ToolzerHub or RapidAPI directly from ADS Search. `providers/toolzerhub` is a legacy compatibility shim whose request methods fail closed; do not use it for traffic. The Meta token is server-side only, never serialized into a response, URL, log or repository fixture.
+- Provider adapters may depend on `core` settings/shared schemas and protocol libraries, but not on customer business logic. External ADS searches use `providers/crawl_ads` for the independent internal REST API, `providers/meta_official` only for the documented Graph `ads_archive` operation and `providers/gateway` for supplemental/fallback traffic; do not call ToolzerHub or RapidAPI directly from ADS Search. `providers/toolzerhub` is a legacy compatibility shim whose request methods fail closed; do not use it for traffic. Provider credentials are server-side only, never serialized into a response, URL, log or repository fixture.
 - `providers/vision` owns the OpenAI-compatible HTTP request/response transport. `services/vision` builds the product-recognition use case and validates the domain result. `services/media/sources` retains its tightly coupled, permission-gated download/security boundary because SSRF checks, DNS pinning, redirect policy and cleanup form one tested source adapter; do not replace it with an unrestricted generic downloader.
 - `schemas.ads` and `schemas.search` are provider-neutral shared contracts. `providers/gateway.schemas` re-exports normalized ADS types for import compatibility. `publisher_platforms` is the canonical normalized distribution list and wire output; legacy `platforms` is accepted only as input/property compatibility. The singular `platform` in `(platform, library_id)` is collection namespace, not placement. `messaging_destinations` is a distinct CTA destination list beside legacy single `message_destination_app`; neither is inferred from placement or landing URL.
 - Two compatibility shims remain intentionally: `core.error_handlers` re-exports the API handler implementation; `db.url_safety` re-exports the shared URL sanitizer. New code must import from `api` and `utils` respectively. Remove a shim only in a separately scoped compatibility change.

@@ -41,7 +41,11 @@ def dress_query_phrases(query: str) -> tuple[str, ...]:
 
 
 # Product nouns only. Material, audience and other qualifiers belong to the query.
-_PRODUCT_NOUNS = (("ví", "bóp"), ("ba lô", "balo"))
+_PRODUCT_NOUNS = (
+    ("ví", "bóp"),
+    ("ba lô", "balo"),
+    ("quần jean", "quần jeans", "quần bò"),
+)
 
 
 def product_noun_queries(query: str) -> tuple[str, ...]:

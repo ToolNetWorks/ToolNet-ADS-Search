@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
-import unicodedata
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -653,9 +651,6 @@ class AdSearchRepository:
             statement = statement.join(
                 candidate_cte, candidate_cte.c.ad_id == Advertisement.id
             )
-            accented_predicate = _accented_product_predicate(criteria)
-            if accented_predicate is not None:
-                predicates.append(accented_predicate)
             if criteria.exact_match:
                 exact_pred = _exact_phrase_predicate(criteria)
                 if exact_pred is not None:
@@ -1095,6 +1090,21 @@ def _build_candidate_ids_cte(criteria: LocalAdSearchCriteria) -> Any:
             )
             .where(_fanpage_fts_vector().op("@@")(tsq))
         )
+        cta_vector = func.to_tsvector(
+            text("'simple'::regconfig"),
+            _sql_folded_text(func.coalesce(Advertisement.cta, "")),
+        )
+        branches.append(
+            select(Advertisement.id.label("ad_id")).where(
+                cta_vector.op("@@")(_product_tsquery(norm_kw, exact=criteria.exact_match))
+            )
+        )
+
+        creative_variant_match = _creative_variant_match_predicate(criteria)
+        if creative_variant_match is not None:
+            branches.append(
+                select(Advertisement.id.label("ad_id")).where(creative_variant_match)
+            )
 
     if raw_trimmed and " " not in raw_trimmed and len(raw_trimmed) <= 255:
         branches.append(
@@ -1170,19 +1180,80 @@ def _build_candidate_ids_cte(criteria: LocalAdSearchCriteria) -> Any:
 
 
 
-def _accented_product_predicate(criteria: LocalAdSearchCriteria) -> Any:
-    raw = unicodedata.normalize("NFC", (criteria.keyword or "").casefold()).strip()
-    tokens = " ".join(re.findall(r"[^\W_]+", raw))
-    if not tokens or tokens == normalize_search_text(raw):
+def _sql_folded_text(value: Any) -> Any:
+    """Fold NFD combining marks and Vietnamese đ in JSON-backed creative text."""
+    decomposed = func.normalize(value, text("NFD"))
+    stripped = func.regexp_replace(decomposed, "[̀-ͯ]", "", "g")
+    return func.lower(func.translate(stripped, "đĐ", "dD"))
+
+
+def _creative_variant_match_predicate(
+    criteria: LocalAdSearchCriteria,
+    *,
+    title_only: bool = False,
+) -> Any | None:
+    keyword = criteria.normalized_keyword
+    if not keyword:
         return None
-    if raw.isdecimal() or "." in raw:
-        return None
-    content = func.concat_ws(
-        " ", Advertisement.title, Advertisement.body, Advertisement.description
+
+    observation = aliased(AdvertisementObservation)
+    source = aliased(AdvertisementSource)
+    raw_variants = func.coalesce(
+        observation.source_metadata["ad_transparency"]["creative_variants"],
+        cast(literal("[]"), JSONB),
     )
-    canonical = func.normalize(content, text("NFC"))
-    vector = func.to_tsvector(text("'simple'::regconfig"), canonical)
-    return vector.op("@@")(_product_tsquery(raw, exact=criteria.exact_match))
+    variant_array = case(
+        (func.jsonb_typeof(raw_variants) == "array", raw_variants),
+        else_=cast(literal("[]"), JSONB),
+    )
+    variants = func.jsonb_array_elements(variant_array).table_valued(
+        "value", joins_implicitly=True
+    )
+    variant = cast(variants.c.value, JSONB)
+    fields = ("title", "description") if title_only else (
+        "title", "description", "body", "cta_text"
+    )
+    folded_fields = tuple(
+        _sql_folded_text(variant[field].astext) for field in fields
+    )
+    if criteria.exact_match:
+        phrase_pattern = f"% {_escape_like(keyword)} %"
+        match = or_(
+            *((' ' + value + ' ').like(phrase_pattern, escape="\\") for value in folded_fields)
+        )
+    else:
+        vector = func.to_tsvector(
+            text("'simple'::regconfig"), func.concat_ws(" ", *folded_fields)
+        )
+        query = func.plainto_tsquery(text("'simple'::regconfig"), keyword)
+        match = vector.op("@@")(query)
+
+    source_validity = valid_source_row_predicate(
+        permitted_providers=criteria.permitted_providers,
+        evaluated_at=criteria.evaluated_at,
+        provider_allowed_countries=criteria.provider_allowed_countries,
+        source_model=source,
+        ad_model=Advertisement,
+    )
+    return exists(
+        select(literal(1))
+        .select_from(observation)
+        .join(
+            source,
+            and_(
+                source.advertisement_id == observation.advertisement_id,
+                source.provider == observation.provider,
+            ),
+        )
+        .join(variants, literal(True))
+        .where(
+            observation.advertisement_id == Advertisement.id,
+            observation.observed_at <= criteria.evaluated_at,
+            source_validity,
+            match,
+        )
+        .correlate(Advertisement)
+    )
 
 
 def _exact_phrase_predicate(criteria: LocalAdSearchCriteria) -> Any:
@@ -1208,6 +1279,13 @@ def _exact_phrase_predicate(criteria: LocalAdSearchCriteria) -> Any:
                 ),
             ]
         )
+        cta_text = _sql_folded_text(func.coalesce(Advertisement.cta, ""))
+        checks.append(
+            (" " + cta_text + " ").like(pattern, escape="\\")
+        )
+        variant_phrase = _creative_variant_match_predicate(criteria)
+        if variant_phrase is not None:
+            checks.append(variant_phrase)
 
     if raw_trimmed and " " not in raw_trimmed:
         checks.append(Advertisement.library_id == raw_trimmed)
@@ -1592,9 +1670,14 @@ def _relevance_bp_expression(criteria: LocalAdSearchCriteria) -> Any:
         terms.append(case(((" " + featured + " ").like(pattern), 2_000_000), else_=0))
 
     if raw_trimmed:
-        raw_query = func.plainto_tsquery(text("'simple'::regconfig"), raw_trimmed)
-        raw_text = func.concat_ws(" ", Advertisement.title, Advertisement.body, Advertisement.description)
-        raw_vector = func.to_tsvector(text("'simple'::regconfig"), raw_text)
+        raw_query = func.plainto_tsquery(text("'simple'::regconfig"), norm_kw)
+        raw_text = func.concat_ws(
+            " ", Advertisement.title, Advertisement.body,
+            Advertisement.description, Advertisement.cta,
+        )
+        raw_vector = func.to_tsvector(
+            text("'simple'::regconfig"), _sql_folded_text(raw_text)
+        )
         terms.append(case((raw_vector.op("@@")(raw_query), 500_000), else_=0))
 
     if norm_kw:
@@ -1631,6 +1714,18 @@ def _relevance_bp_expression(criteria: LocalAdSearchCriteria) -> Any:
                 case((page_phrase, 150_000), else_=0),
             ]
         )
+        variant_title = _creative_variant_match_predicate(criteria, title_only=True)
+        variant_copy = _creative_variant_match_predicate(criteria)
+        if variant_title is not None:
+            terms.append(case((variant_title, 300_000), else_=0))
+        if variant_copy is not None and not criteria.exact_match:
+            terms.append(case((variant_copy, 160_000), else_=0))
+        cta_phrase = (
+            " "
+            + _sql_folded_text(func.coalesce(Advertisement.cta, ""))
+            + " "
+        ).like(phrase_pattern, escape="\\")
+        terms.append(case((cta_phrase, 80_000), else_=0))
 
     if raw_trimmed and " " not in raw_trimmed:
         terms.append(

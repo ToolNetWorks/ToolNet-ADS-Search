@@ -131,6 +131,7 @@ class CustomerSearchService:
                     duplicate_replayed, getattr(charged, "uses_cycle", False))
             if calls:
                 result = result.model_copy(update={"meta_official_requests_made": calls["meta_official"],
+                                                   "crawl_ads_requests_made": calls["crawl_ads"],
                                                    "gateway_requests_made": calls["gateway"]})
 
             success = not result.upstream_status.startswith("failed_") and (
@@ -453,10 +454,13 @@ class CustomerSearchService:
                     ad=current_ad, enrichment_attempted=False, enrichment_status="refresh_pending_or_cooldown",
                     message="Chi tiết đang được cập nhật hoặc vừa được kiểm tra; dùng dữ liệu hiện có.",
                 )
-            response = await self._enrich_ad_detail_once(
-                actor, current_ad=current_ad, platform=platform,
-                source=source, cache_only=cache_only, idempotency_key=idempotency_key,
-            )
+            with count_provider_requests() as calls:
+                response = await self._enrich_ad_detail_once(
+                    actor, current_ad=current_ad, platform=platform,
+                    source=source, cache_only=cache_only, idempotency_key=idempotency_key,
+                )
+            response = response.model_copy(update={"gateway_requests_made": calls["gateway"],
+                                                   "crawl_ads_requests_made": calls["crawl_ads"]})
             lease.succeeded = response.enrichment_status in {"succeeded_details", "no_additional_detail", "succeeded_temporary"}
             return response
 
@@ -549,7 +553,9 @@ class CustomerSearchService:
             if matched is None:
                 return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=True, gateway_requests_made=calls,
                     enrichment_status="no_matching_detail", message="Đang hiển thị thông tin quảng cáo đã lưu.")
-            if provider != "auto":
+            incoming_sources = set(matched.data_sources) or {matched.provider}
+            if (provider != "auto" or "crawl_ads" in incoming_sources
+                    or "crawl_ads" in current_ad.providers or current_ad.provider == "crawl_ads"):
                 # Only persist fields the supplemental source actually adds.
                 # Existing Meta facts keep their original owner and expiry.
                 matched = SearchAd.model_validate(merge_official_ad(current_ad, matched).model_dump())
@@ -557,6 +563,8 @@ class CustomerSearchService:
             cache = detail.cache if detail else page.cache if page else None
             saved = False
             for part in storage_records(matched, policy.storable_providers()):
+                if part.provider not in incoming_sources:
+                    continue
                 if provider != "auto" and part.provider != provider:
                     continue
                 try:

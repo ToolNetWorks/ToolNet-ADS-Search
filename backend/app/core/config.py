@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     meta_api_base_url: Literal["https://graph.facebook.com"] = "https://graph.facebook.com"
     meta_access_token: SecretStr | None = None
 
+    # Independent internal Crawl Ads REST API; credentials never reach clients.
+    crawl_ads_enabled: bool = False
+    crawl_ads_base_url: str = "http://127.0.0.1:8090"
+    crawl_ads_api_key: SecretStr | None = None
+    crawl_ads_timeout: float = Field(default=30, gt=0, le=120, allow_inf_nan=False)
+    crawl_ads_cache_ttl: int = Field(default=300, ge=1, le=1800)
+
     # ADS Gateway
     ads_api_base_url: str = "https://toolnet-ads-api.onrender.com"
     ads_api_internal_key: SecretStr | None = None

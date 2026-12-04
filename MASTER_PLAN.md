@@ -1,5 +1,56 @@
 # ToolNet ADS Search — MASTER PLAN
 
+## Crawl Ads Provider Integration — 05/12/2026 (UTC+7)
+
+**ĐÃ TÍCH HỢP và nghiệm thu LIVE VN qua REST nội bộ; giới hạn dữ liệu nguồn được ghi riêng.** `providers/crawl_ads/` hỗ trợ đủ sáu GET endpoint theo OpenAPI Crawl Ads 1.0 đang chạy. Key chỉ nằm trong cấu hình server, dùng HTTP pool, timeout, cache có giới hạn và gộp request trùng. Search/Page dùng `include_details=false`; khi mở detail chỉ lấy một full document. Chặn gọi dữ liệu khi `/ready` không sẵn sàng, không retry 403/278, không reset/bypass Circuit Breaker. Không sửa Crawl Ads/ToolNet ADS API, không đổi UI, thêm database/service hoặc migration.
+
+Neon vẫn ưu tiên trước. VN đủ quyền ưu tiên Crawl Ads; EU/UK giữ Meta Official và grant cũ. Chỉ thiếu dữ liệu mới bổ sung qua non-Meta Gateway cache rồi một operation được phép. Hợp nhất theo Library ID và Page ID, giữ non-null/zero/false và quyền từng nguồn; không cộng trùng Reach. Grant Crawl mới chỉ VN, một ngày, cho metadata/media URL công khai. Backend Docker kết nối tới service loopback bằng nginx host đang có, trên bridge riêng, không mở public endpoint.
+
+Live nội bộ tìm `Áo thun` ở VN trả ba quảng cáo; detail Shopee `2031257147575410` có 6 media/6 DCO variants, CTA và landing. Ba kết quả không đạt bộ lọc sản phẩm hiện hành nên không claim keyword relevance đã đạt. Nghiệm thu site dùng đúng Page ID `1557782724478208`, giới hạn một ad: Library ID `1421805025660719`, page/API HTTP 200, ảnh CDN HTTP 200, CTA/landing và EU Reach 3 cùng ba dòng nhân khẩu học đúng dữ liệu Crawl đã lưu. UK Reach/variants của ad này thiếu từ nguồn. Mở lại trả `cached_details`, **0 Crawl/0 Gateway/0 Meta requests**; mobile 390 px không tràn ngang.
+
+Neon giữ schema `c3e8f1a4b902`: 31 → 32 ads, 77 → 81 observations, 810 → 812 creatives, 18 → 19 Fanpages; user/subscription giữ nguyên. Gateway dùng hai request ToolzerHub thành công (Page và Details), quota **55 → 53**. `credits_used=null` nên chưa có số credit tính phí chính xác; không claim zero-cost. Search ghi thêm một lượt tìm và hai refresh. Không reset quota hoặc bật paid overage. Full regression cuối **1.254 passed, 0 skipped**, Ruff/Mypy/startup/DAG và scan secrets đạt. Kết quả mock/live, image deployment và giới hạn: [CRAWL_ADS_INTEGRATION.md](docs/CRAWL_ADS_INTEGRATION.md). Giữ nguyên 19 TASK chính; TASK 04 IN PROGRESS, SePay DEFERRED.
+
+Image cuối `crawl-ads-0dcc198889` đã chạy trên backend/collector/tracker, cả 6 container production healthy. Đối chiếu hash source và public detail sau rollout đạt; UI đọc `cached_details` với 0 Crawl/Gateway calls. Chưa commit/push thay đổi tích hợp.
+
+## Final Search Relevance Fix — 05/12/2026
+
+**Offline đã sửa và kiểm tra trên dữ liệu Crawl Ads thật đã thu thập trước đó; production/live acceptance còn chờ kiểm tra quyền sau deploy.** Không gọi thêm nguồn API, không sửa Crawl Ads HTTP/ToolNet ADS API, không đổi schema Neon/UI và không tăng request upstream.
+
+Engine xét toàn bộ body/title/description/CTA và nội dung caption/creative variants, bao gồm DCO cards dù caption rỗng. Tìm kiếm product dùng NFC/NFD và cho phép truy vấn có dấu khớp dữ liệu không dấu, đồng thời giữ phân biệt giữa hai từ nguồn cùng mang dấu khác nghĩa. Kết quả ưu tiên offer phrase; ngữ cảnh phối đồ/tương thích/tặng kèm/đựng/phù hợp bị loại khỏi bằng chứng offer. Local SQL nhận candidate creative variant từ observation còn hạn/quyền nguồn hiện có; không thêm schema/migration. Một alias jeans/quần bò được giới hạn cho offer có bằng chứng bán hàng.
+
+Offline replay dùng 50 quảng cáo trong 5 trang kết quả đã thu thập ngày 04/12; không phát sinh request live mới. Đối chiếu thủ công nội dung offer/variants với bộ lọc:
+
+| Truy vấn | Trang nguồn: trả về / total nguồn | Trước: qua filter | Có liên quan trong 10 kết quả nguồn | Sau: qua filter | Đánh giá |
+|---|---:|---:|---:|---:|---|
+| Áo thun | 10 / 22.234 | 0 | 2 | 2 | Khôi phục Yamaha áo thun và áo thun DCO của Good-T; jogger phối áo và Shopee không có áo thun bị loại. |
+| Quần jean | 10 / 13.046 | 3 | 4 | 4 | Khôi phục biến thể quần jean trong DCO; giữ quần jean/quần bò được bán, loại phụ kiện và móc treo chỉ nói đến quần. |
+| Mỹ phẩm | 10 / 50.001 | 1 | 4 | 4 | Khôi phục 4 offer chăm sóc da/mỹ phẩm; kết quả cũ duy nhất là khóa tủ, bị loại. Brand tagline đơn lẻ không đủ nếu thiếu offer sản phẩm. |
+| Giày nam | 10 / 50.001 | 0 | 0 | 0 | 10 quảng cáo nguồn đầu trang đều không có offer giày nam phù hợp; không phải bộ lọc loại nhầm bằng chứng trong trang này. |
+| Nước hoa | 10 / 50.001 | 0 | 0 | 0 | 10 quảng cáo nguồn đầu trang không có offer nước hoa phù hợp; không phải bộ lọc loại nhầm bằng chứng trong trang này. |
+
+Trong 50 item nguồn, audit xác định 10 offer phù hợp và 40 item ngoài chủ đề trong top 10 từ upstream. Bộ lọc cũ giữ 3/10 offer phù hợp và thêm 1 item sai (khóa tủ); replay mới giữ 10/10 offer phù hợp và không giữ item sai trong mẫu này. Đây là audit top 10/truy vấn, không khẳng định độ phủ toàn bộ `total_count` nguồn. Regression bao gồm DCO Yamaha, quần jogger chỉ gợi ý áo thun, DCO Shopee không có áo thun, đối chiếu dấu/không dấu, caption rỗng, CTA/body dài, và candidate/rank local có quyền nguồn.
+
+Chưa thực hiện fresh LIVE sau sửa trong mục này; chỉ tiến hành một truy vấn giới hạn sau khi xác nhận readiness/quyền VN. Không tuyên bố triển khai/nghiệm thu hoàn tất cho đến khi ghi lại HTTP/source usage, kiểm tra public site, full test và commit/push.
+
+## FINAL LIVE ACCEPTANCE — Smart Enrichment, 04/12/2026
+
+**CHƯA ĐẠT enrichment LIVE thành công: bị chặn đúng bởi quyền nguồn.** Đã kiểm tra production `809a5ce` lúc 18:13–18:14 UTC+7 với đúng một quảng cáo Meta đã lưu: Library ID `1511157164448311`, Page ID `272543695938976`, Quý Ông Việt Tiến, thị trường PL. Meta Official được lưu PL/1 ngày; ToolzerHub chỉ được lưu metadata/media VN/30 ngày. Không mở rộng grant PL để chạy nghiệm thu.
+
+Trước thao tác, đã xác minh key ADS Search còn hiệu lực, có `ads:details`; quota ToolzerHub chính ghi nhận còn 55, không có reservation. Render giữ `DAILY_REQUEST_LIMIT=provider_quota`, `MAX_REQUESTS_PER_JOB=3`, `PROVIDER_MAX_ATTEMPTS=1`, `PROVIDER_ALLOW_OVERAGE=false`. Hạn mức refresh khách hàng còn 2/2. Quota không thay thế quyền nguồn.
+
+Mở [chi tiết quảng cáo](https://ads.toolnet.tech/ads/1511157164448311) bằng Chromium với phiên khách hàng thật: trang/API HTTP 200, yêu cầu UI nguyên bản `cache_only=false`. Backend kiểm tra Gateway cache một lần, không có dữ liệu, trả `skipped_source_permission`; **0 job LIVE, 0 upstream requests, 0 credit phát sinh**, không gọi lại Meta Official. Mở lại ngay trả HTTP 200, `refresh_pending_or_cooldown`, `enrichment_attempted=false`, `gateway_requests_made=0`: dùng Neon trong cooldown 300 giây. Chưa xác minh được Gateway cache hit của dữ liệu enrichment vì không có payload bổ sung.
+
+| Trường | Trước | Sau |
+| --- | --- | --- |
+| Library ID / Page ID | `1511157164448311` / `272543695938976` | Giữ nguyên |
+| Media hình/video / thumbnail | 0 / 0 | 0 / 0 |
+| CTA / Landing Page | Chưa có / Chưa có | Chưa có / Chưa có |
+| Creative variants | Chưa có danh sách | Chưa có danh sách |
+| EU Reach / nguồn | 3 / `meta_official` | 3 / `meta_official` |
+| Hạn lưu nguồn Meta | `2026-12-05T09:45:29.037909Z` | Giữ nguyên |
+
+Neon `toolnet-ads-search`, revision `c3e8f1a4b902`: bản ghi quảng cáo, source, observation và creative của ID này giữ nguyên; toàn kho giữ 31 quảng cáo, 77 observations, 810 creatives, 18 Fanpages. Ledger Search giữ 95 dòng, 88 đơn vị khách hàng và 7 upstream đã ghi trước đó. Ledger Gateway giữ 80 dòng, không có dòng usage mới; quota ToolzerHub 55 → 55. UI 390 px đúng cặp ID, tên Fanpage, EU Reach 3, báo nguồn chưa cung cấp media/variants và không tràn ngang. **Chưa có bằng chứng ghép payload bổ sung đúng ID hoặc lưu media mới vào Neon** do gate quyền nguồn chặn LIVE. Không phát hiện lỗi cần sửa code; không retry tự động, reset quota, bật overage, migration, deploy hoặc chạy lại test suite. Chi tiết: [báo cáo nghiệm thu](docs/SMART_DATA_ENRICHMENT.md#final-live-acceptance--2026-12-04).
+
 ## FINAL — Smart Data Enrichment, 04/12/2026
 
 Hoàn thiện luồng Meta Official → Gateway Cache → LIVE có điều kiện → Neon trong các module hiện có. Meta giữ ưu tiên theo phạm vi nguồn. Search/Page kiểm tra cache bổ sung trước một request mới, không gọi Details hàng loạt. Details dùng lease PostgreSQL chung giữa khách hàng, chỉ ghép đúng Library ID và Page ID. Backend kiểm tra quyền nguồn/quốc gia, công tắc LIVE, quota khách hàng và ngân sách trước khi bổ sung; Gateway tiếp tục quyết định quota provider.

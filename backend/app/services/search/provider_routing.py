@@ -19,6 +19,7 @@ from backend.app.providers.gateway.schemas import GatewayAdsPage
 from backend.app.providers.meta_official.client import MetaOfficialClient
 from backend.app.providers.meta_official.normalization import PROVIDER
 from backend.app.schemas.ads import NormalizedAd
+from backend.app.services.search.crawl_routing import CrawlAdsRouting
 from backend.app.services.search.enrichment import merge_official_ad, missing_groups
 from backend.app.services.search.relevance import matches_product
 from backend.app.services.search.schemas import PageAdsQuery, SearchQuery
@@ -37,10 +38,11 @@ class OfficialFirstRouting:
     """Shared by requests using one backend credential and source-policy configuration."""
 
     def __init__(self, meta: MetaOfficialClient, policy: SourceStoragePolicy,
-                 *, policies: SourcePolicyRegistry | None = None) -> None:
+                 *, policies: SourcePolicyRegistry | None = None, crawl: CrawlAdsRouting | None = None) -> None:
         self.meta = meta
         self.policy = policy
         self.policies = policies
+        self.crawl = crawl
         self._pending: dict[tuple[str, bool], asyncio.Task[dict[str, Any]]] = {}
         self._pages: OrderedDict[str, tuple[float, list[NormalizedAd]]] = OrderedDict()
 
@@ -69,6 +71,10 @@ class OfficialFirstRouting:
             task.exception()  # Retrieve exceptions even when the original HTTP caller disconnected.
 
     async def _fetch(self, query: ArchiveQuery, gateway: GatewayClient, *, cache_only: bool) -> dict[str, Any]:
+        if self.crawl is not None:
+            result = await self.crawl.fetch(query, gateway, cache_only=cache_only)
+            if result is not None:
+                return result
         if not self.eligible(query):
             return await _gateway_page(query, gateway, query.provider, cache_only)
         cache_key = query.model_dump_json()

@@ -663,6 +663,111 @@ async def test_postgres_vietnamese_exact_filters_sorting_keyset_and_source_polic
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("exact", [False, True])
+async def test_local_search_retrieves_and_filters_authorized_dco_variant_text(
+    pg_search_ctx, exact: bool
+):
+    _, session_maker, reg = pg_search_ctx
+    tag = uuid4().hex[:8]
+    now = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+    page_id = f"pg-variant-{tag}"
+    library_ids = (f"variant-hit-{tag}", f"variant-mention-{tag}")
+    async with session_maker.begin() as session:
+        session.add(
+            Fanpage(
+                platform="meta",
+                page_id=page_id,
+                page_name="Variant test shop",
+                first_seen_at=now,
+                last_seen_at=now,
+            )
+        )
+        await session.flush()
+        reg.page_ids.append(page_id)
+        for library_id, title, body in (
+            (
+                library_ids[0],
+                "{{product.name}}",
+                "Mua ngay, giao toàn quốc.",
+            ),
+            (
+                library_ids[1],
+                "Quần jogger kaki",
+                "Dễ dàng phối đồ với áo thun khi xuống phố.",
+            ),
+        ):
+            ad = Advertisement(
+                platform="meta",
+                library_id=library_id,
+                page_id=page_id,
+                title=title,
+                body=body,
+                status="active",
+                country_code="VN",
+                language="vi",
+                first_seen_at=now,
+                last_seen_at=now,
+            )
+            session.add(ad)
+            await session.flush()
+            reg.ad_ids.append(ad.id)
+            session.add(
+                AdvertisementSource(
+                    advertisement_id=ad.id,
+                    provider="toolzerhub",
+                    operation="search",
+                    permission_status="mock_verified",
+                    retention_policy="until_expiry",
+                    retention_expires_at=now + timedelta(days=30),
+                    first_seen_at=now,
+                    last_seen_at=now,
+                )
+            )
+            variant_title = (
+                "Áo Thun Cổ Tròn Logo Yamaha"
+                if library_id == library_ids[0]
+                else "Quần jogger kaki nam"
+            )
+            variant_body = (
+                "Sản phẩm áo thun chính hãng."
+                if library_id == library_ids[0]
+                else body
+            )
+            session.add(
+                AdvertisementObservation(
+                    advertisement_id=ad.id,
+                    provider="toolzerhub",
+                    observed_at=now,
+                    source_metadata={
+                        "ad_transparency": {
+                            "creative_variants": [
+                                {"title": variant_title, "body": variant_body}
+                            ]
+                        }
+                    },
+                    observation_fingerprint=uuid4().hex * 2,
+                )
+            )
+
+    service = LocalSearchService(
+        settings=make_local_search_settings(),
+        policy_registry=make_policy_registry(
+            make_storable_policy("toolzerhub", allow_creative_urls=True)
+        ),
+        session_factory=session_maker.begin,
+        clock=lambda: now,
+    )
+    query = LocalSearchQuery(
+        keyword="Áo Thun",
+        mode="exact" if exact else "keyword",
+        exact_match=exact,
+        page_size=10,
+    )
+    result = await service.search(query)
+    assert [item.library_id for item in result.items] == [library_ids[0]]
+
+
+@pytest.mark.asyncio
 async def test_postgres_end_to_end_orchestration_collector_mode_a_and_dedup(
     pg_search_ctx,
 ):

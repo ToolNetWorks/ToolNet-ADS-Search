@@ -75,7 +75,7 @@ class TrackingRefreshService:
 
         # Direct archive records are reused until expiry; this Gateway-only
         # worker must never refetch Meta Official through a second transport.
-        permitted = self.policies.storable_providers() - {"meta_official"}
+        permitted = self.policies.storable_providers() - {"meta_official", "crawl_ads"}
         if not permitted:
             return {
                 "refresh_status": "blocked_source_policy",

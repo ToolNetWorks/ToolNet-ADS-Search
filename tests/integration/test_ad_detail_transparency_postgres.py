@@ -61,6 +61,71 @@ async def test_detail_facts_survive_later_sparse_search_and_feed_history(pg_sess
 
 
 @pytest.mark.asyncio
+async def test_crawl_lazy_enrichment_uses_existing_neon_and_preserves_original_source(pg_session_factory):
+    import httpx
+    from sqlalchemy import func, select
+
+    from backend.app.models import AdvertisementObservation, AdvertisementSource
+    from backend.app.providers.crawl_ads import CrawlAdsProvider
+    from backend.app.providers.gateway import GatewayClient
+    from backend.app.services.search.crawl_routing import CrawlAdsRouting
+    from backend.app.services.search.customer import CustomerSearchService
+    from backend.app.services.search.local import LocalSearchService
+    from backend.app.services.search.orchestration import LocalFirstSearchOrchestrator
+    from backend.app.services.search.provider_routing import OfficialFirstRouting
+    from backend.app.services.search.service import SearchService
+    from tests.unit.test_crawl_ads_provider import document, ready
+    from tests.unit.test_provider_routing import StubMeta, make_policy
+
+    now = datetime.now(UTC)
+    tx = tx_factory(pg_session_factory)
+    crawl_policy = make_storable_policy("crawl_ads", allowed_countries=frozenset({"VN"})).model_copy(
+        update={"allow_cdn_media_urls": True})
+    policies = make_policy_registry(make_storable_policy(), crawl_policy)
+    settings = make_collector_settings(ads_live_requests_enabled=True, crawl_ads_enabled=True,
+                                       crawl_ads_api_key="offline-crawl-key")
+    collector = CollectorService(settings=settings, policy_registry=policies, session_factory=tx)
+    original = NormalizedAd(provider="toolzerhub", library_id="123456789", page_id="987654321",
+                            page_name="Original shop", title="Original title", eu_total_reach=5,
+                            observed_at=now.isoformat())
+    await collector.ingest_ads(IngestAdsRequest(ads=[original], provider="toolzerhub", country_code="VN"))
+    async with tx() as session:
+        expiry = await session.scalar(select(AdvertisementSource.retention_expires_at))
+    requests = []
+    payload = document()
+    payload["collected_at"] = now.isoformat()
+
+    def handler(request):
+        requests.append(request.url.path)
+        if request.url.path == "/ready":
+            return httpx.Response(200, json=ready())
+        if request.url.host == "127.0.0.1":
+            return httpx.Response(200, json=payload)
+        return httpx.Response(200, json={"success": True, "cache": "miss", "data": None})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        routing = OfficialFirstRouting(StubMeta(), make_policy(), crawl=CrawlAdsRouting(CrawlAdsProvider(settings, http), policies))
+        search = SearchService(GatewayClient(settings, client=http), routing=routing)
+        local = LocalSearchService(settings=settings, policy_registry=policies, session_factory=tx)
+        subscriptions = SimpleNamespace(consume_customer_quota=AsyncMock(return_value=SimpleNamespace(duplicate_replayed=False)))
+        service = CustomerSearchService(LocalFirstSearchOrchestrator(local_service=local, search_service=search,
+            collector_service=collector), subscriptions, SimpleNamespace(check_and_consume=AsyncMock(return_value=SimpleNamespace(allowed=True))))
+        actor = SimpleNamespace(user_id=uuid4())
+        result = await service.enrich_ad_detail(actor, library_id=original.library_id, idempotency_key="crawl")
+        assert result.enrichment_status == "succeeded_details" and result.crawl_ads_requests_made == 1
+        assert result.ad.title == "Original title" and result.ad.eu_total_reach == 5
+        assert result.ad.uk_total_reach == 7 and result.ad.media and result.ad.creative_variants
+        assert result.ad.cta_text == "Shop now" and result.ad.page_id == original.page_id
+        assert result.ad.field_sources["uk_total_reach"] == "crawl_ads"
+        count = len(requests)
+        again = await service.enrich_ad_detail(actor, library_id=original.library_id, idempotency_key="reopen")
+        assert again.enrichment_attempted is False and len(requests) == count
+    async with tx() as session:
+        assert await session.scalar(select(AdvertisementSource.retention_expires_at).where(AdvertisementSource.provider == "toolzerhub")) == expiry
+        assert await session.scalar(select(func.count()).select_from(AdvertisementObservation).where(AdvertisementObservation.provider == "crawl_ads")) == 1
+
+
+@pytest.mark.asyncio
 async def test_search_cannot_attach_another_pages_details_to_same_library_id(pg_session_factory):
     policies = make_policy_registry(make_storable_policy())
     tx = tx_factory(pg_session_factory)

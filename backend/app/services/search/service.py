@@ -105,7 +105,7 @@ class SearchService:
         self.filters.validate(query, "details")
         if query.page_id is None:
             raise PageContextRequiredError()
-        response = await self.gateway.get_ad_details(**query.model_dump(), cache_only=True)
+        response = await self._detail(query, cache_only=True)
         if not self._has_cached_data(response):
             return None
         return self._detail_response(response, query, query.page_id)
@@ -151,10 +151,15 @@ class SearchService:
         if page_id is None:
             raise PageContextRequiredError()
 
-        response = await self.gateway.get_ad_details(
-            **{**query.model_dump(), "page_id": page_id},
-        )
+        response = await self._detail(query.model_copy(update={"page_id": page_id}), cache_only=False)
         return self._detail_response(response, query, page_id)
+
+    async def _detail(self, query: AdDetailsQuery, *, cache_only: bool) -> dict[str, Any]:
+        if self.routing is not None and self.routing.crawl is not None:
+            result = await self.routing.crawl.fetch(query, self.gateway, cache_only=cache_only)
+            if result is not None:
+                return result
+        return await self.gateway.get_ad_details(**query.model_dump(), cache_only=cache_only)
 
     def _detail_response(
         self, response: dict[str, Any], query: AdDetailsQuery, page_id: str,

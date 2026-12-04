@@ -509,6 +509,7 @@ class LocalFirstSearchResponse(BaseModel):
     coverage: CoverageAssessment
     gateway_requests_made: int = Field(default=0, ge=0)
     meta_official_requests_made: int = Field(default=0, ge=0)
+    crawl_ads_requests_made: int = Field(default=0, ge=0)
     gateway_cache_state: CacheState | None = None
     upstream_scope_note: str | None = None
     pagination_consistency_note: str = (
@@ -537,4 +538,5 @@ class AdDetailEnrichmentResponse(BaseModel):
     enrichment_attempted: bool
     enrichment_status: str
     gateway_requests_made: int = Field(default=0, ge=0)
+    crawl_ads_requests_made: int = Field(default=0, ge=0)
     message: str

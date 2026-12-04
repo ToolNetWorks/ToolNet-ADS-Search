@@ -37,3 +37,53 @@ Read-only production preflight verified `toolnet-ads-search`, revision `c3e8f1a4
 The current Meta storage grant remains PL/one day. Ordinary ToolzerHub storage remains VN/30 days. The separate published Webshare observation remains identity-bound. These grants do not authorize a fresh PL media request for the five existing Meta ads. This release neither widens grants nor makes a provider LIVE acceptance call; real provider supplementation remains unverified.
 
 The retention dry run found no advertisement/observation/creative/snapshot/analytics deletions, one orphan Fanpage and nine completed collector jobs beyond the existing job retention window. Runtime activation and post-deployment inventory will be recorded below. A temporary test container is infrastructure for offline verification, not a new production project or Neon database.
+
+## Final live acceptance — 2026-12-04
+
+**Result: successful LIVE supplementation remains BLOCKED by the existing source/country grant.** The production acceptance at 11:13:56–11:14:11 UTC (18:13–18:14 UTC+7) exercised deployed release `809a5ce`. It opened exactly one saved Meta ad with no media: Library ID `1511157164448311`, Page ID `272543695938976`, Quý Ông Việt Tiến, PL. No source code or production configuration changed, and no test suite was rerun.
+
+### Permission and budget preflight
+
+- Search runtime grants Meta Official PL transparency storage for one day, without creative/CDN media URLs. The supplemental ToolzerHub grant permits VN metadata and creative/CDN URLs for 30 days. It does not authorize fresh PL supplementation. The ad country was preserved.
+- The deployed ADS Search Gateway key was enabled, unexpired and had `ads:details`, `ads:page`, `ads:search` and `providers:read`. Gateway provider capability metadata included ToolzerHub `meta_ad_details`.
+- Read-only Gateway Neon accounting showed the principal authorized ToolzerHub group with `upstream_remaining=55`, `requests_used=44` and `requests_reserved=0`. Its last quota synchronization was 09:54:00 UTC; acceptance did not refresh provider account metadata. Other authorized ToolzerHub groups recorded 100 remaining each. These are recorded balances, not a new provider quota probe or permission to rotate keys.
+- Read-only Render settings confirmed `DAILY_REQUEST_LIMIT=provider_quota`, `MAX_REQUESTS_PER_JOB=3`, `PROVIDER_MAX_ATTEMPTS=1`, `PROVIDER_ALLOW_OVERAGE=false` and LIVE enabled. Customer usage reported 0/2 daily refresh units used before and after, and the current customer-wide Search daily Gateway bucket was absent before and after. No quota reservation or reset was needed.
+
+### Public UI, one attempted enrichment and reopening
+
+Chromium used the existing operator account through the customer login at `ads.toolnet.tech`, with a 390 × 844 viewport. The browser left the UI enrichment request unchanged (`source=auto`, `cache_only=false`) and permitted it only for this Library ID. No manual enrichment button or search submission was made. Browser external asset requests were blocked; the selected ad had no media URLs to test.
+
+| Visit | Page / enrichment HTTP | Backend result | Gateway HTTP calls | Provider upstream requests |
+| --- | --- | --- | --- | --- |
+| First open | 200 / 200 | `skipped_source_permission`, `enrichment_attempted=true` | 1 cache-only Details probe | 0 |
+| Reopen immediately | 200 / 200 | `refresh_pending_or_cooldown`, `enrichment_attempted=false` | 0 | 0 |
+
+The first request selected the non-Meta supplemental provider, found no Gateway Details cache entry and stopped at the source-country permission gate, before customer budget reservation or a fresh Gateway operation. There was **one enrichment attempt and zero dispatched LIVE jobs**. No Meta Official request, automatic retry or fallback was made. The settled refresh lease expires at `2026-12-04T11:19:07.362060Z`, 300 seconds after denial. Reopening reused the authorized Neon ad under that cooldown. This verifies stored-data reuse and suppression of another call; **it does not verify a Gateway enrichment cache hit**.
+
+### Before and after
+
+| Field | Before | After |
+| --- | --- | --- |
+| Library ID | `1511157164448311` | Same |
+| Page ID | `272543695938976` | Same |
+| Page / country | Quý Ông Việt Tiến / PL | Same |
+| Image/video media | Empty list | Empty list |
+| Thumbnails | None | None |
+| CTA / CTA text / CTA type | Missing | Missing |
+| Landing Page | Missing | Missing |
+| Creative variants / confirmed variant count | Missing | Missing |
+| EU total reach | 3, `meta_official` | Same |
+| Details check / unified detail contract | Missing | Missing |
+| Meta source retention expiry | `2026-12-05T09:45:29.037909Z` | Same |
+
+The public detail DOM showed the same Library ID, Page ID, Fanpage and EU Reach 3. It displayed “Nguồn không cung cấp media” and “Nguồn chưa trả danh sách phiên bản có thể truy xuất.” Both visits had no horizontal overflow. Missing CTA/landing/variants remained absent in the detail API; no substitute values were invented.
+
+Read-only snapshots verified the dedicated Search Neon database `toolnet-ads-search` at revision `c3e8f1a4b902`. The selected advertisement row, source rows, observations and creative rows were identical before and after. The stored-data inventory remained 31 ads, 77 observations, 810 creative references and 18 Fanpages. Source expiry was not extended. No new enrichment data was persisted because the permission gate denied fresh collection; therefore successful payload identity matching, supplemental media persistence and media rendering remain unverified.
+
+### Credits and acceptance boundary
+
+Gateway Neon `toolnet-ads-api` retained 80 usage rows with no new usage IDs and a **zero credit delta**. Authorized ToolzerHub remaining balances stayed 55/100/100, with no reservations or quota synchronization changes. Search retained 95 usage rows, 88 customer units and 7 previously recorded upstream calls. The customer's search usage stayed 1/100 for the day and refresh usage stayed 0/2. One cache-only Gateway HTTP request is not an upstream provider credit.
+
+All six production application containers were healthy. No code defect was observed in this case. There was no source grant expansion, credential change, paid overage activation, quota reset, migration, deployment or full-suite run. Complete positive LIVE acceptance requires an applicable supplemental source grant for a saved ad that is actually missing media; this run does not claim that acceptance.
+
+Private before/after Neon and Gateway snapshots, Render settings, browser request/result records, DOM text and mobile screenshots are retained on the VPS at `/var/lib/ads-search/smart-enrichment-20261204/final-live-acceptance/` (directory 0700, files 0600), outside Git. No credential, database URL or runtime payload is added to the repository.
