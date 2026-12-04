@@ -1,6 +1,6 @@
 # Meta Official First Architecture — 2026-12-04
 
-**Status: Meta LIVE, Neon persistence and five production detail pages verified. Full acceptance remains limited by missing Gateway media evidence, physical expiry cleanup and token rotation.** Commit `2d96323` was already deployed before this final acceptance. Its earlier authorized Meta request succeeded; this acceptance uses saved data, public customer pages, Gateway cache-only reads and offline tests. It adds no provider LIVE calls, migration or quota reset.
+**Status: Meta LIVE, Neon persistence and five production detail pages verified. Full acceptance remains limited by missing Gateway media evidence and physical expiry cleanup; the operator elected to retain the existing token.** Commit `2d96323` was already deployed before this final acceptance. Its earlier authorized Meta request succeeded; this acceptance uses saved data, public customer pages, Gateway cache-only reads and offline tests. It adds no provider LIVE calls, migration or quota reset.
 
 ## 1. Source priority
 
@@ -110,9 +110,9 @@ All five Meta source rows have `until_expiry`, with expiry `2026-12-05T09:45:29Z
 
 Code commit `3d7bebe` was pushed to `origin/main` and deployed on backend/collector/tracker. The runtime relevance module's SHA-256 matches the committed source. Frontend/admin retain the unchanged `2d96323` images. All six containers are healthy; public health/ready/login return HTTP 200 in Chromium. After deployment, all five detail pages pass exact table-cell and country/age/gender chart-value comparisons. Public `POST /api/v1/search/local` for “Áo Thun”, PL returns HTTP 200 with exactly `1162309069533431`, `1511157164448311`, `1668470861428040`, `2357664915071541`, `upstream_attempted=false` and zero Gateway requests. The excluded baggy record remains readable by ID. Application logs after deployment contain only cache-only Gateway attempts and no Meta or Gateway LIVE attempts. General Python urllib probes receive an edge HTTP 403, while Chromium and loopback readiness pass; no edge-security configuration was changed.
 
-Remaining limits: successful real Gateway media supplementation; LIVE fallback and EU/UK markets beyond PL; physical expired-source purge and applicable usage/sharing evidence; revocation and replacement of the disclosed Meta token. No new provider LIVE traffic is authorized by this report.
+Remaining limits: successful real Gateway media supplementation; LIVE fallback and EU/UK markets beyond PL; physical expired-source purge and applicable usage/sharing evidence. The operator's final instruction is to keep the existing token, so revocation/replacement was not performed and is not claimed as complete. No new provider LIVE traffic is authorized by this report.
 
-For token replacement, use a root SSH terminal and the existing private helper:
+For a later token replacement, the prepared private helper can be used in a root SSH terminal:
 
 ```sh
 /root/ToolNet-ADS-Search/.venv/bin/python /tmp/opencode/meta-official-first-20261204/configure_meta_token.py
