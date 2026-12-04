@@ -1,6 +1,6 @@
 # Meta Official First Architecture — 2026-12-04
 
-**Status: IMPLEMENTED OFFLINE / LIVE ACCEPTANCE PENDING.** No real Meta Graph request, Gateway request, credit consumption, Neon migration, quota reset or VPS deployment was performed for this change.
+**Status: Meta LIVE, Neon persistence and five production detail pages verified. Full acceptance remains limited by missing Gateway media evidence, physical expiry cleanup and token rotation.** Commit `2d96323` was already deployed before this final acceptance. Its earlier authorized Meta request succeeded; this acceptance uses saved data, public customer pages, Gateway cache-only reads and offline tests. It adds no provider LIVE calls, migration or quota reset.
 
 ## 1. Source priority
 
@@ -63,14 +63,57 @@ To persist direct Meta data into Neon, the operator must add a verified `meta_of
 - Scoped `mypy` on 10 changed production modules: clean.
 - Offline import/startup smoke: `create_app()` exposes 88 OpenAPI paths without network I/O.
 
-## 7. Not live-accepted
+## 7. Production acceptance, 2026-12-04
 
-The following remain unverified and are release gates:
+The retained prior deployment evidence records six healthy containers running `2d96323`, and the Meta request at `09:45:27 UTC`: `GET /v27.0/ads_archive`, query “Áo Thun”, country PL, HTTP 200, ten source ads and five persisted ads. The supplemental Gateway search was cache-only, HTTP 200, cache miss and zero provider LIVE attempts. That request was not repeated.
 
-1. A real Meta `ads_archive` response with a valid `META_ACCESS_TOKEN`.
-2. EU/UK market behavior and field availability under the live token.
-3. Gateway fallback behavior when the token expires or Meta times out.
-4. A configured `meta_official` source policy and actual Neon persistence/read-back.
-5. VPS deployment and customer-facing acceptance.
+Authenticated Chromium visited each existing `ads.toolnet.tech/ads/{library_id}` page and compared its API response and rendered content with the saved source facts:
 
-No claim is made that any of the above passed. Deploy only after explicit authorization and after the live checks above.
+| Library ID | EU Reach | Target ages / gender | Target locations | Country-age-gender rows | Payer / beneficiary |
+|---|---:|---|---:|---:|---|
+| `1511157164448311` | 3 | 20–65 / All | 1 (Worldwide) | 3 | VTIEN STORE |
+| `1162309069533431` | 5 | 20–65 / All | 1 (Worldwide) | 5 | VTIEN STORE |
+| `1145889134485904` | 312 | 25–65 / Women | 8 | 46 | JKVN 88 |
+| `1668470861428040` | 17 | 21–65 / Women | Not supplied | 13 | HỘ KINH DOANH CỬA HÀNG THỜI TRANG YÊU MÀU HỒNG |
+| `2357664915071541` | 1 | 21–65 / Women | 5 | 1 | HỘ KINH DOANH CỬA HÀNG THỜI TRANG YÊU MÀU HỒNG |
+
+All five pages and detail API reads returned HTTP 200. Pagination exposed all 68 demographic rows; choosing every supplied country exposed age and gender charts. The 390 px viewport had no page overflow. Targeting and observed delivery remain separate: a Women targeting selection can coexist with source-reported male delivery cells. No missing targeting location, zero demographic cell, global reach or spend was invented. EU reach stays separate from UK and demographic totals.
+
+These five records contain no images/video, CTA, landing URL or creative variants. The source did not provide them. Identity-bound Gateway Details cache probes for all five returned cache miss. Two cache-only batches were sent because the first batch's local result parser encountered structured log lines; all ten requests were guarded against LIVE dispatch and no provider LIVE request was made. The existing UI requests detail enrichment with `cache_only=true`, using stored data during cache miss or refresh cooldown. Offline merge coverage verifies both image and video URLs, CTA, landing and variants from an identity-matched Gateway row, preserving the Meta reach and per-field source ownership. Actual successful supplementation for these five ads is not claimed.
+
+The shared relevance guard now excludes styling, compatibility and free-gift references from offered-product evidence. The baggy ad `1145889134485904` remains accessible by ID but no longer qualifies for “Áo Thun”; its opening mentions a shirt only as styling advice. Both shirt-titled Polo ads and both sets explicitly containing a shirt remain eligible. Exact matching and the Analytics Engine are unchanged. This remains a bounded text heuristic, not universal semantic classification.
+
+Read-only Neon inventory: database `toolnet-ads-search`, revision `c3e8f1a4b902`; 31 ads, 77 observations, 810 creatives, 19 fanpages, 14 users, 20 subscriptions and 94 usage ledger entries. Usage totals are 87 customer units and 7 recorded upstream requests from earlier work. This acceptance does not reset or replenish them.
+
+## 8. Source-storage review
+
+Reviewed official sources on 2026-12-04:
+
+- [Ad Library API](https://www.facebook.com/ads/library/api/) and [Archived Ad v27.0 fields](https://developers.facebook.com/docs/marketing-api/reference/archived-ad/): commercial archive coverage is EU/UK; `eu_total_reach` is EU-only. Meta's one-year archive availability does not grant Search one year of retention or unrestricted redistribution.
+- [Platform Terms](https://developers.facebook.com/terms/dfc_platform_terms), last updated 2026-02-03: permitted purpose and sharing (3), retention/deletion (3.d), content rights (2.c), privacy policy (4), providers/clients (5) and token/data security (6) remain relevant. [Section 3.e exceptions](https://developers.facebook.com/terms/3e/) lists Messenger, lead and Shops user data; it does not list Ad Library data. No exemption or blanket resale license is inferred.
+
+| Scope | Runtime permission | Retention / media |
+|---|---|---|
+| Meta Official PL | Operator-authorized transparency metadata | One day, no creative/CDN URL storage, no media copies |
+| Other 26 EU states and GB | Technical routing candidates; outside current Meta country grant | No durable Meta storage grant; not live-accepted |
+| VN / other commercial markets outside this route | Gateway | Each actual provider's existing country and media grant applies |
+| ToolzerHub supplement for these five PL ads | Outside the normal VN grant; the separate Webshare publication is bound to another ad/observation | Does not authorize storing or displaying PL media for these five ads |
+
+All five Meta source rows have `until_expiry`, with expiry `2026-12-05T09:45:29Z`. Country checks allow PL and deny DE/GB/VN. A local query evaluated two days later returns no expired Meta ad. `ADS_RETENTION_CLEANUP_ENABLED=false`: expiry prevents reads but physical purge has not been accepted or executed. Enabling a global destructive cleanup was outside this acceptance's data-preservation scope. Privacy/redistribution/client-contract and source-request deletion evidence was not supplied, so full terms compliance is not certified. Keep the narrow grant and complete that evidence before expansion.
+
+## 9. Verification and remaining work
+
+- Focused search/routing/enrichment/policy suite: 177 passed.
+- Final full offline pytest after the relevance source fix: **1107 passed, 94 skipped**, one existing Starlette warning. PostgreSQL tests remain skipped without an isolated test database. The full run was required for the code change; documentation-only acceptance would not require it.
+- Scoped Ruff and Mypy pass; offline startup exposes 88 paths; DAG checks cover 282 modules with zero cycles/boundary violations; tracked-file scan reports zero findings.
+- No customer page/layout, Analytics Engine, ToolNet ADS API, migration, Neon data or quota reset was changed.
+
+Remaining limits: successful real Gateway media supplementation; LIVE fallback and EU/UK markets beyond PL; physical expired-source purge and applicable usage/sharing evidence; revocation and replacement of the disclosed Meta token. No new provider LIVE traffic is authorized by this report.
+
+For token replacement, use a root SSH terminal and the existing private helper:
+
+```sh
+/root/ToolNet-ADS-Search/.venv/bin/python /tmp/opencode/meta-official-first-20261204/configure_meta_token.py
+```
+
+It requires an interactive terminal, uses hidden input, rejects the existing token, preserves mode 0600, emits no secret and performs no network call. The operator must issue a new token and revoke the exposed one in Meta; this workspace has no authenticated Meta account-management session to do that. After entry, recreate backend/collector/tracker and verify their credentials match without printing values. A replacement or revocation is not claimed until verified.

@@ -77,7 +77,7 @@ def _matches_featured_terms(ad: NormalizedAd, query: str) -> bool:
 
     body = ad.body or ""
     opening = tuple(
-        _matching_text(value, query)
+        " ".join(_offer_lines(value or "", query))
         for value in (ad.title, body[:200], ad.description)
     )
     terms = set(words)
@@ -95,7 +95,25 @@ def _matches_featured_terms(ad: NormalizedAd, query: str) -> bool:
 
 
 _OFFER_MODIFIERS = frozenset(("nam", "nữ", "nu", "mini", "bằng", "bang", "chất", "chat", "liệu", "lieu", "làm", "lam", "từ", "tu"))
-_INCIDENTAL_PREFIXES = ("phối với", "phối cùng", "đựng vừa", "xoa", "tặng kèm")
+_INCIDENTAL_CONTEXT = re.compile(
+    r"\b(?:phoi (?:voi|cung)|(?:ket hop|mix|mac) (?:voi|cung|kem|trong)"
+    r"|dung (?:cho|vua)|tang kem|outfit nao|xoa)\b"
+)
+
+
+def _offer_lines(text: str, query: str) -> list[str]:
+    """Keep offered copy before a styling, compatibility or free-gift reference."""
+    lines = []
+    copy = re.sub(r"https?://\S+", "", text)
+    for clause in re.split(r"[.!?;\n]+", copy):
+        words = _matching_text(clause, query).split()
+        folded = " ".join(normalize_search_text(word) for word in words)
+        incidental = _INCIDENTAL_CONTEXT.search(folded)
+        if incidental is not None:
+            words = words[:len(folded[:incidental.start()].split())]
+        if words:
+            lines.append(" ".join(words))
+    return lines
 
 
 def _offer_in_line(words: list[str], name: str) -> bool:
@@ -103,9 +121,6 @@ def _offer_in_line(words: list[str], name: str) -> bool:
     spellings = [(term, normalize_search_text(term)) for term in terms]
     for index, word in enumerate(words):
         if word not in spellings[0]:
-            continue
-        prefix = " " + " ".join(words[max(0, index - 3):index])
-        if any(prefix.endswith(" " + phrase) for phrase in _INCIDENTAL_PREFIXES):
             continue
         rest = iter(words[index + 1:index + len(terms) + 4])
         for allowed in spellings[1:]:
@@ -124,9 +139,8 @@ def _named_offer_tier(ad: NormalizedAd, names: tuple[str, ...]) -> int:
     # noun, but a different accented source word (e.g. “vì”) is still different.
     best = 0
     for field in (ad.title, ad.description, ad.body):
-        for line in (field or "").splitlines():
-            copy = unicodedata.normalize("NFC", re.sub(r"https?://\S+", "", line).casefold())
-            words = re.findall(r"[^\W_]+", copy)
+        for line in _offer_lines(field or "", names[0]):
+            words = line.split()
             if _offer_in_line(words, names[0]):
                 return 2
             if not best and any(_offer_in_line(words, name) for name in names[1:]):
@@ -151,15 +165,8 @@ def product_match_tier(ad: NormalizedAd, query: str) -> int:
         return 0
 
     def offers(text: str, phrase: str) -> bool:
-        for line in text.splitlines():
-            copy = _matching_text(re.sub(r"https?://\S+", "", line), query)
+        for copy in _offer_lines(text, query):
             if not _contains_phrase(copy, phrase):
-                continue
-            before = copy.split(phrase, 1)[0]
-            context = normalize_search_text(before)
-            if any(phrase in f" {context} " for phrase in (
-                " phoi voi ", " phoi cung ", " outfit nao ", " mac trong ", " mac kem ",
-            )):
                 continue
             return True
         return False

@@ -88,3 +88,28 @@ def test_merge_adds_only_missing_fields_and_never_overwrites_known_values():
 def test_merge_returns_primary_when_secondary_adds_nothing():
     primary = make_ad()
     assert merge_official_ad(primary, make_ad(provider="toolzerhub")) is primary
+
+
+def test_gateway_supplements_image_video_cta_landing_and_creatives_with_source_ownership():
+    primary = make_ad(media=[], cta_text=None, landing_url=None, creative_variants=None)
+    secondary = make_ad(
+        provider="toolzerhub",
+        media=[
+            AdMedia(type="image", url="https://cdn.example/image.jpg"),
+            AdMedia(type="video", url="https://cdn.example/video.mp4", thumbnail_url="https://cdn.example/thumb.jpg"),
+        ],
+        cta_text="Shop now",
+        landing_url="https://shop.example/product",
+        creative_variants=[{"title": "Cotton shirt", "landing_url": "https://shop.example/variant"}],
+        eu_total_reach=999,
+    )
+
+    merged = merge_official_ad(primary, secondary)
+
+    for field in ("media", "cta_text", "landing_url", "creative_variants"):
+        assert getattr(merged, field) == getattr(secondary, field)
+        assert merged.field_sources[field] == "toolzerhub"
+    assert merged.media_sources == {media.url: "toolzerhub" for media in secondary.media}
+    assert merged.eu_total_reach == primary.eu_total_reach
+    assert merged.field_sources["eu_total_reach"] == "meta_official"
+    assert not {"media", "cta", "landing_page", "variants"} & missing_groups(merged)

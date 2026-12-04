@@ -134,3 +134,36 @@ def test_synonym_expansion_preserves_product_attributes_and_exact_search():
     assert matches_product(ad(title="Balo mini"), "Ba lô mini")
     assert not matches_product(ad(title="Balo mini"), "Ba lô chống nước")
     assert not matches_exact_phrase(ad(title="Bóp da"), "Ví da")
+
+
+@pytest.mark.parametrize("query", ["Áo Thun", "ao thun"])
+@pytest.mark.parametrize("copy", [
+    "JEANS BAGGY! Chỉ cần một chiếc quần baggy phối cùng áo thun đơn giản là có outfit đẹp.",
+    "Quần jeans nam. Dễ phối đồ – Kết hợp cùng áo Polo, sơ mi, áo thun đều đẹp.",
+    "Quần flannel cao cấp. Mix cùng áo thun basic hay croptop.",
+    "Quần jeans tặng kèm áo thun cotton.",
+])
+def test_styling_and_gift_mentions_do_not_make_a_shirt_the_offered_product(query, copy):
+    assert not matches_product(ad(body=copy), query)
+
+
+@pytest.mark.parametrize("copy", [
+    "Áo thun dài tay. Phối cùng quần jeans rất đẹp.",
+    "SET 3 MÓN ÁO QUẦN CỘT TÓC.\nGồm Áo thun dài tay cotton, Quần dài flannel và dây buộc tóc.",
+    "Phối cùng quần jeans.\nÁo thun cotton đang bán, inbox đặt hàng.",
+])
+def test_shirts_offered_individually_or_in_a_set_remain_relevant(copy):
+    assert matches_product(ad(body=copy), "Áo Thun")
+
+
+def test_offered_title_survives_an_incidental_body_mention():
+    assert matches_product(ad(title="Áo Thun Cao Cấp", body="Áo polo cotton sang trọng"), "Áo Thun")
+
+
+@pytest.mark.parametrize(("query", "copy"), [
+    ("Ví da", "Túi xách đựng vừa một chiếc ví da cùng nhiều đồ dùng."),
+    ("Váy body nữ", "Túi nữ kết hợp cùng váy body khi đi chơi."),
+    ("Váy body nữ", "Túi nữ mix cùng váy body khi đi chơi."),
+])
+def test_incidental_offer_guard_is_shared_with_named_product_families(query, copy):
+    assert not matches_product(ad(body=copy), query)
