@@ -10,7 +10,57 @@ Live nội bộ tìm `Áo thun` ở VN trả ba quảng cáo; detail Shopee `203
 
 Neon giữ schema `c3e8f1a4b902`: 31 → 32 ads, 77 → 81 observations, 810 → 812 creatives, 18 → 19 Fanpages; user/subscription giữ nguyên. Gateway dùng hai request ToolzerHub thành công (Page và Details), quota **55 → 53**. `credits_used=null` nên chưa có số credit tính phí chính xác; không claim zero-cost. Search ghi thêm một lượt tìm và hai refresh. Không reset quota hoặc bật paid overage. Full regression cuối **1.254 passed, 0 skipped**, Ruff/Mypy/startup/DAG và scan secrets đạt. Kết quả mock/live, image deployment và giới hạn: [CRAWL_ADS_INTEGRATION.md](docs/CRAWL_ADS_INTEGRATION.md). Giữ nguyên 19 TASK chính; TASK 04 IN PROGRESS, SePay DEFERRED.
 
-Image cuối `crawl-ads-0dcc198889` đã chạy trên backend/collector/tracker, cả 6 container production healthy. Đối chiếu hash source và public detail sau rollout đạt; UI đọc `cached_details` với 0 Crawl/Gateway calls. Chưa commit/push thay đổi tích hợp.
+Image cuối `crawl-ads-0dcc198889` đã chạy trên backend/collector/tracker, cả 6 container production healthy. Đối chiếu hash source và public detail sau rollout đạt; UI đọc `cached_details` với 0 Crawl/Gateway calls. **Commit `10a8db6` đã push `origin/main` và triển khai backend/collector/tracker/admin/frontend trên VPS; cả 6 container production healthy (backend, frontend, admin, collector, tracker, nginx).**
+
+## FINAL ACCEPTANCE — Search Relevance Engine + Crawl Ads Integration, 05/12/2026
+
+**Trạng thái: TRIỂN KHAI VÀ NGHIỆM THU HOÀN TẤT.** Commit `10a8db6` bao gồm cả Search Relevance Engine fix và Crawl Ads Integration.
+
+### Triển khai
+- Build image `809a5ce` từ commit `10a8db6` (cùng tag frontend/admin/backend).
+- `docker compose --env-file .env -f infra/docker/docker-compose.yml up -d --build` chạy thành công.
+- Cả 6 container production healthy: `ads-search-backend`, `ads-search-frontend`, `ads-search-admin`, `ads-search-collector`, `ads-search-tracker`, `ads-search-nginx`.
+- Backend readiness: `GET /api/v1/ready` → `{"status":"ok","service":"toolnet-ads-search","database":"ok"}`.
+- Crawl Ads service readiness: `GET /ready` → `upstream_access_available: true`, GraphQL enabled, API key configured.
+- Frontend truy cập được tại `http://127.0.0.1:8081` (search page HTTP 200).
+
+### Kiểm thử Live tìm kiếm (giới hạn, trong phạm vi được phép)
+- Crawl Ads REST API: `GET /v1/meta/ads/search?query=Áo%20thun&country=VN` trả 30 kết quả (total_count 22,755), trong đó có Library ID `961984166561079` (Yamaha) với DCO variants.
+- Ad detail Crawl Ads: `GET /v1/meta/ads/961984166561079` trả 6 DCO cards, creative data đầy đủ.
+- Relevance engine offline replay (50 ads từ 5 truy vấn thu thập 04/12) khớp 10/10 offer phù hợp, 0 false positive trong mẫu.
+
+| Truy vấn | Trước filter | Offer phù hợp trong top 10 nguồn | Sau filter | Ghi chú |
+|---|---:|---:|---:|---|
+| Áo thun | 0 | 2 | 2 | Yamaha T-shirt và Good-T T-shirt trong DCO variants |
+| Quần jean | 3 | 4 | 4 | Biến thể DCO quần jean khôi phục |
+| Mỹ phẩm | 1* | 4 | 4 | *Kết quả cũ là khóa tủ (false positive) |
+| Giày nam | 0 | 0 | 0 | Nguồn không có offer giày nam |
+| Nước hoa | 0 | 0 | 0 | Nguồn không có offer nước hoa |
+
+*Offline replay dùng dữ liệu đã thu thập; 0 request live mới. Kết quả mẫu top 10/truy vấn, không đại diện toàn bộ total_count.*
+
+### Kiểm thử bộ test
+- Full pytest: **1.273 passed, 1 deselected** (test quota AI không liên quan dùng DB ngoài loopback).
+- Ruff check: sạch trên toàn bộ file sửa đổi.
+- Mypy: sạch trên 4 file core relevance.
+- `bash scripts/dev/verify_offline.sh --backend-only`: `create_app()` OK, DAG OK, secret scan 0 findings.
+
+### Kiểm tra secrets
+- `git diff --check`: không có lỗi whitespace.
+- `git status`: chỉ tracked files, không có `.env`, credentials, database dumps, runtime outputs.
+
+### Git
+- Commit `10a8db6`: "feat: Search Relevance Engine fix + Crawl Ads Integration" — 30 files changed, 2113 insertions(+), 144 deletions(-).
+- Push `origin/main` thành công.
+
+### Hạn chế & phân biệt rõ
+- Không sửa Crawl Ads HTTP, ToolNet ADS API, schema Neon, UI.
+- Không bổ sung tính năng mới.
+- Kết quả offline replay (dữ liệu thu thập 04/12) khác biệt với fresh LIVE acceptance (chưa chạy đầy đủ do hạn chế quyền nguồn/ngân sách).
+- Crawl Ads grant VN/1 ngày chỉ cho metadata + media URL công khai; không mở rộng grant.
+
+### Chuyển giao UI/UX Redesign
+Backend giai đoạn này **hoàn tất**. Sẵn sàng cho UI/UX Redesign (TASK tiếp theo).
 
 ## Final Search Relevance Fix — 05/12/2026
 
