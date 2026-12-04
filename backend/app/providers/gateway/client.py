@@ -29,6 +29,7 @@ from backend.app.providers.gateway.schemas import (
     ProviderInfo,
     SearchRequest,
 )
+from backend.app.providers.usage import record_provider_request
 
 
 class GatewayClient:
@@ -144,6 +145,7 @@ class GatewayClient:
                 trust_env=False, follow_redirects=False, transport=self._transport,
             )
             async with context as client:
+                record_provider_request("gateway", path, cache_only=bool(payload and payload.get("cache_only")))
                 response = await client.request(
                     method, url, json=payload,
                     headers={"Accept": "application/json", "X-Internal-API-Key": api_key},

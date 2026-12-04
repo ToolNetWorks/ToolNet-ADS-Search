@@ -221,7 +221,8 @@ def get_customer_search_service(
     subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
     tracking: Annotated[TrackingRefreshService, Depends(get_tracking_refresh_service)],
 ) -> CustomerSearchService:
-    search = SearchService(GatewayClient(settings, client=getattr(request.app.state, "gateway_http", None)))
+    search = SearchService(GatewayClient(settings, client=getattr(request.app.state, "gateway_http", None)),
+                           routing=getattr(request.app.state, "ads_routing", None))
     return CustomerSearchService(
         LocalFirstSearchOrchestrator(
             settings=settings,

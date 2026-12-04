@@ -750,7 +750,7 @@ class AdSearchRepository:
         obs = AdvertisementObservation
         observations = select(
             obs.advertisement_id, obs.observed_at, obs.id, obs.source_updated_at,
-            obs.source_metadata, is_detail.label("is_detail"),
+            obs.source_metadata, obs.provider, is_detail.label("is_detail"),
         ).join(Advertisement, Advertisement.id == obs.advertisement_id).join(
             AdvertisementSource, and_(AdvertisementSource.advertisement_id == obs.advertisement_id,
                                       AdvertisementSource.provider == obs.provider),
@@ -772,7 +772,8 @@ class AdSearchRepository:
             facts["field_provenance"].op("->")(entries.c.key).label("provenance"),
         ).select_from(observations.join(entries, literal(True))).ext(
             distinct_on(o.advertisement_id, entries.c.key)
-        ).order_by(o.advertisement_id, entries.c.key, o.is_detail.desc(), o.observed_at.desc(), o.id.desc()).subquery()
+        ).order_by(o.advertisement_id, entries.c.key, (o.provider == "meta_official").desc(),
+                   o.is_detail.desc(), o.observed_at.desc(), o.id.desc()).subquery()
         by_ad = select(
             chosen.c.advertisement_id,
             func.jsonb_object_agg(chosen.c.key, chosen.c.value).label("facts"),

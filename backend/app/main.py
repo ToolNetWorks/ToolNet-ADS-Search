@@ -10,12 +10,21 @@ from backend.app.api.v1 import api_v1_router
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging
 from backend.app.middleware import register_security_middleware
+from backend.app.providers.meta_official.client import MetaOfficialClient
+from backend.app.providers.meta_official.normalization import PROVIDER
+from backend.app.services.collector.policy import configured_source_policies
+from backend.app.services.search.provider_routing import OfficialFirstRouting
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+        settings = get_settings()
         app.state.gateway_http = client
+        app.state.ads_routing = OfficialFirstRouting(
+            MetaOfficialClient(settings, client),
+            configured_source_policies(settings).get(PROVIDER),
+        )
         yield
 
 

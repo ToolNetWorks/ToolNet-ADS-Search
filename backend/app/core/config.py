@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     toolzerhub_timeout: int = Field(default=90, ge=5, le=300)
     toolzerhub_page_size: int = Field(default=10, ge=1, le=10)
 
+    # Meta Ad Library (server-side only). Pin the recipient of the bearer token.
+    meta_official_enabled: bool = True
+    meta_api_version: str = Field(default="v27.0", pattern=r"^v[0-9]{1,2}\.[0-9]{1,2}$")
+    meta_api_base_url: Literal["https://graph.facebook.com"] = "https://graph.facebook.com"
+    meta_access_token: SecretStr | None = None
+
     # ADS Gateway
     ads_api_base_url: str = "https://toolnet-ads-api.onrender.com"
     ads_api_internal_key: SecretStr | None = None
@@ -47,7 +53,7 @@ class Settings(BaseSettings):
 
     # ADS Gateway request guardrails
     ads_live_requests_enabled: bool = False
-    ads_max_requests_per_job: int = Field(default=3, ge=1)
+    ads_max_requests_per_job: int = Field(default=3, ge=1, le=3)
     ads_daily_request_limit: int = Field(default=10, ge=1)
 
     # Search

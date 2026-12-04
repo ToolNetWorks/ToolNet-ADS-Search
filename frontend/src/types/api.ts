@@ -314,7 +314,8 @@ export interface LocalFirstSearchResponse {
   has_more: boolean;
   next_cursor: string | null;
   search_mode: string;
-  data_source: "local" | "gateway" | "hybrid";
+  data_source: "local" | "gateway" | "hybrid" | "meta_official";
+  meta_official_requests_made?: number;
   freshness_status: string;
   coverage_status: string;
   last_observed_at: string | null;

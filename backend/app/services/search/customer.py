@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.core.exceptions import ToolNetError
 from backend.app.core.logging import get_logger
+from backend.app.providers.usage import count_provider_requests
 from backend.app.repositories.discovery import DiscoveryTelemetryRepository
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.services.analytics.history.tracking import TrackingRefreshService
@@ -21,6 +22,7 @@ from backend.app.services.auth.rate_limit import (
 from backend.app.services.collector.exceptions import SourceStorageDeniedError
 from backend.app.services.collector.schemas import IngestAdsRequest
 from backend.app.services.search.detail_refresh import detail_refresh_lease
+from backend.app.services.search.enrichment import missing_groups
 from backend.app.services.search.local import load_authorized_stored_ad
 from backend.app.services.search.local_schemas import (
     AdDetailEnrichmentResponse,
@@ -124,8 +126,13 @@ class CustomerSearchService:
         token = getattr(charged, "reservation_id", None)
         success = False
         try:
-            result = await self._submitted_search(actor, query, submission_key, fingerprint,
-                duplicate_replayed, getattr(charged, "uses_cycle", False))
+            with count_provider_requests() as calls:
+                result = await self._submitted_search(actor, query, submission_key, fingerprint,
+                    duplicate_replayed, getattr(charged, "uses_cycle", False))
+            if calls:
+                result = result.model_copy(update={"meta_official_requests_made": calls["meta_official"],
+                                                   "gateway_requests_made": calls["gateway"]})
+
             success = not result.upstream_status.startswith("failed_") and (
                 result.returned_count > 0 or result.upstream_status not in {
                     "skipped_budget_exhausted", "skipped_daily_gateway_budget",
@@ -431,19 +438,9 @@ class CustomerSearchService:
         if not current_ad.page_id or not current_ad.page_id.isascii() or not current_ad.page_id.isdigit() or not library_id.isdigit():
             return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=False,
                 enrichment_status="missing_identity", message="Đang hiển thị thông tin quảng cáo đã lưu.")
-        groups = (
-            (current_ad.title, current_ad.body), (current_ad.media, current_ad.creative_variants),
-            (current_ad.target_locations, current_ad.target_countries, current_ad.included_locations),
-            (current_ad.target_age_min is not None, current_ad.target_ages),
-            (current_ad.target_gender,),
-            (current_ad.eu_total_reach is not None, current_ad.uk_total_reach is not None, current_ad.global_reach is not None),
-            (current_ad.reach_by_country, current_ad.regional_audience, current_ad.total_reach_by_location),
-            (current_ad.age_country_gender_reach_breakdown, current_ad.eu_demographic_breakdown),
-            (current_ad.beneficiary_payers, current_ad.payer, current_ad.beneficiary),
-        )
         checked_at = datetime.fromisoformat(current_ad.details_checked_at) if current_ad.details_checked_at else None
         recent = checked_at is not None and 0 <= (datetime.now(UTC) - checked_at).total_seconds() < ttl
-        if all(any(group) for group in groups) or (recent and current_ad.detail_contract == "unified-ad-v2"):
+        if not missing_groups(current_ad) or (recent and current_ad.detail_contract == "unified-ad-v2"):
             return AdDetailEnrichmentResponse(
                 ad=current_ad, enrichment_attempted=False, enrichment_status="cached_details",
                 message="Đang hiển thị chi tiết quảng cáo đã lưu.",
@@ -505,8 +502,10 @@ class CustomerSearchService:
             f"enrich:{actor.user_id}:{idempotency_key}:{platform}:{library_id}:{source}".encode()
         ).hexdigest()
         country = current_ad.country_code or settings.default_country
-        details_query = AdDetailsQuery(provider="auto", library_id=library_id, page_id=current_ad.page_id, country=country)
-        page_query = PageAdsQuery(provider="auto", page_id=current_ad.page_id, country=country, page_size=10)
+        provider = "toolzerhub" if ("meta_official" in current_ad.providers or current_ad.provider == "meta_official"
+                                    or "meta_official" in current_ad.field_sources.values()) else "auto"
+        details_query = AdDetailsQuery(provider=provider, library_id=library_id, page_id=current_ad.page_id, country=country)
+        page_query = PageAdsQuery(provider=provider, page_id=current_ad.page_id, country=country, page_size=10)
         calls = 1
         fresh_request = False
         try:
@@ -522,7 +521,7 @@ class CustomerSearchService:
                         ad=current_ad, enrichment_attempted=True, gateway_requests_made=calls,
                         enrichment_status="cache_miss", message="Đang hiển thị dữ liệu quảng cáo đã lưu.",
                     )
-                if not await self._detail_refresh_allowed(actor, submission_key, current_ad.provider):
+                if not await self._detail_refresh_allowed(actor, submission_key, provider):
                     return AdDetailEnrichmentResponse(ad=current_ad, enrichment_attempted=True,
                         gateway_requests_made=calls, enrichment_status="skipped_budget_exhausted",
                         message="Đang hiển thị thông tin quảng cáo đã lưu.")
@@ -567,7 +566,7 @@ class CustomerSearchService:
             if fresh_request:
                 await self.subscriptions.consume_customer_quota(actor, operation_kind="upstream_refresh",
                     idempotency_key=f"attempt:{submission_key}", units=0, upstream_requests_made=1,
-                    provider_name=current_ad.provider)
+                    provider_name="gateway")
         refreshed = current_ad
         if saved:
             refreshed = await load_authorized_stored_ad(platform=platform, library_id=library_id,

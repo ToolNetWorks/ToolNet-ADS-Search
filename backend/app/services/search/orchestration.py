@@ -304,11 +304,15 @@ class LocalFirstSearchOrchestrator:
             total_inserted=total_inserted,
             total_updated=total_updated,
         )
+        direct_archive = any(getattr(resp, "direct_archive", False) is True for resp in responses)
         scope_note = (
             f"Collected {gateway_requests_made} upstream page(s) "
             f"({total_raw_items} raw item(s)) via {gateway_query.provider}; "
             "display is authorized by Gateway; storage and media limits remain source-specific."
         )
+        if direct_archive:
+            data_source = "hybrid" if local_result.items or any(r.provider == "auto" for r in responses) else "meta_official"
+            scope_note = "Meta Ad Library archive for the submitted country; supplemental facts retain source ownership."
         return refreshed.model_copy(
             update={
                 "items": result_items,
@@ -328,7 +332,7 @@ class LocalFirstSearchOrchestrator:
                 ),
                 "partial_result": bool(restricted_response_count),
                 "gateway_requests_made": gateway_requests_made,
-                "gateway_cache_state": responses[0].cache if responses else None,
+                "gateway_cache_state": getattr(responses[0], "supplement_cache", None) if direct_archive else responses[0].cache,
                 "upstream_scope_note": scope_note,
             }
         )

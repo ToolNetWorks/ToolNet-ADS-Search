@@ -18,6 +18,7 @@ from backend.app.services.search.pagination import (
     unique_ads,
     validate_pagination,
 )
+from backend.app.services.search.provider_routing import OfficialFirstRouting
 from backend.app.services.search.relevance import (
     matches_exact_phrase,
     rank_ads,
@@ -36,7 +37,7 @@ from backend.app.services.search.schemas import (
 
 
 class SearchService:
-    """One explicit operation, one Gateway request. No retries or provider fallback."""
+    """Validate and rank provider pages under the submitted search contract."""
 
     MAX_PAGE_CONTEXTS = 1000
 
@@ -44,10 +45,22 @@ class SearchService:
         self,
         gateway: GatewayClient,
         filters: FilterValidator | None = None,
+        *, routing: OfficialFirstRouting | None = None,
     ) -> None:
+        self.routing = routing
         self.gateway = gateway
         self.filters = filters or FilterValidator()
         self._page_contexts: OrderedDict[tuple[str, str], str] = OrderedDict()
+
+    async def _page(self, query: SearchQuery | PageAdsQuery, *, cache_only: bool = False) -> dict[str, Any]:
+        if self.routing is not None:
+            return await self.routing.fetch(query, self.gateway, cache_only=cache_only)
+        params = query.model_dump(exclude={"mode"})
+        if cache_only:
+            params["cache_only"] = True
+        if isinstance(query, SearchQuery):
+            return await self.gateway.search_ads(**params)
+        return await self.gateway.get_page_ads(**params)
 
     async def search(
         self,
@@ -59,14 +72,14 @@ class SearchService:
         self.filters.validate(query, "search")
         seen = validate_pagination(query, pagination)
         # Pass all query fields including publisher_platforms to gateway
-        response = await self.gateway.search_ads(**query.model_dump(exclude={"mode"}))
+        response = await self._page(query)
         return self._search_response(response, query, seen, match_query=match_query)
 
     async def cached_search(
         self, query: SearchQuery, *, match_query: SearchQuery | None = None,
     ) -> SearchResponse | None:
         self.filters.validate(query, "search")
-        response = await self.gateway.search_ads(**query.model_dump(exclude={"mode"}), cache_only=True)
+        response = await self._page(query, cache_only=True)
         if response.get("cache") == "miss" and response.get("data") is None:
             return None
         if response.get("cache") not in {"hit", "stale"}:
@@ -75,7 +88,7 @@ class SearchService:
 
     async def cached_page(self, query: PageAdsQuery) -> SearchResponse | None:
         self.filters.validate(query, "page")
-        response = await self.gateway.get_page_ads(**query.model_dump(), cache_only=True)
+        response = await self._page(query, cache_only=True)
         if not self._has_cached_data(response):
             return None
         return self._search_response(response, query, frozenset())
@@ -106,7 +119,7 @@ class SearchService:
         self.filters.validate(query, "page")
         seen = validate_pagination(query, pagination)
         # Pass all query fields including publisher_platforms to gateway
-        response = await self.gateway.get_page_ads(**query.model_dump())
+        response = await self._page(query)
         return self._search_response(response, query, seen)
 
     async def next_page(

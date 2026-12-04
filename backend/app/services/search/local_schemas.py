@@ -30,7 +30,7 @@ from backend.app.utils.domain_normalization import (
 )
 
 SearchExecutionMode = Literal["local_only", "auto", "refresh"]
-DataSource = Literal["local", "gateway", "hybrid"]
+DataSource = Literal["local", "gateway", "hybrid", "meta_official"]
 FreshnessStatus = Literal["empty", "fresh", "partial_stale", "stale", "unknown"]
 CoverageStatus = Literal["empty", "insufficient", "partial_observed", "unknown"]
 LocalAdStatus = Literal["active", "inactive", "paused", "unknown"]
@@ -508,6 +508,7 @@ class LocalFirstSearchResponse(BaseModel):
     freshness: FreshnessAssessment
     coverage: CoverageAssessment
     gateway_requests_made: int = Field(default=0, ge=0)
+    meta_official_requests_made: int = Field(default=0, ge=0)
     gateway_cache_state: CacheState | None = None
     upstream_scope_note: str | None = None
     pagination_consistency_note: str = (
