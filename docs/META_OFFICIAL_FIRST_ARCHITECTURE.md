@@ -83,7 +83,7 @@ These five records contain no images/video, CTA, landing URL or creative variant
 
 The shared relevance guard now excludes styling, compatibility and free-gift references from offered-product evidence. The baggy ad `1145889134485904` remains accessible by ID but no longer qualifies for “Áo Thun”; its opening mentions a shirt only as styling advice. Both shirt-titled Polo ads and both sets explicitly containing a shirt remain eligible. Exact matching and the Analytics Engine are unchanged. This remains a bounded text heuristic, not universal semantic classification.
 
-Read-only Neon inventory: database `toolnet-ads-search`, revision `c3e8f1a4b902`; 31 ads, 77 observations, 810 creatives, 19 fanpages, 14 users, 20 subscriptions and 94 usage ledger entries. Usage totals are 87 customer units and 7 recorded upstream requests from earlier work. This acceptance does not reset or replenish them.
+Initial read-only Neon inventory: database `toolnet-ads-search`, revision `c3e8f1a4b902`; 31 ads, 77 observations, 810 creatives, 19 fanpages, 14 users, 20 subscriptions and 94 usage ledger entries. Initial usage totals were 87 customer units and 7 recorded upstream requests from earlier work. Post-deploy acceptance submits one public strict-local search with a stable idempotency key: customer units increase to 88 and ledger entries to 95; recorded upstream requests stay at 7. Every other listed count and all five Meta source rows remain unchanged. No quota is reset or replenished.
 
 ## 8. Source-storage review
 
@@ -106,7 +106,9 @@ All five Meta source rows have `until_expiry`, with expiry `2026-12-05T09:45:29Z
 - Focused search/routing/enrichment/policy suite: 177 passed.
 - Final full offline pytest after the relevance source fix: **1107 passed, 94 skipped**, one existing Starlette warning. PostgreSQL tests remain skipped without an isolated test database. The full run was required for the code change; documentation-only acceptance would not require it.
 - Scoped Ruff and Mypy pass; offline startup exposes 88 paths; DAG checks cover 282 modules with zero cycles/boundary violations; tracked-file scan reports zero findings.
-- No customer page/layout, Analytics Engine, ToolNet ADS API, migration, Neon data or quota reset was changed.
+- No customer page/layout, Analytics Engine or ToolNet ADS API change, migration, Neon data deletion or quota reset occurred.
+
+Code commit `3d7bebe` was pushed to `origin/main` and deployed on backend/collector/tracker. The runtime relevance module's SHA-256 matches the committed source. Frontend/admin retain the unchanged `2d96323` images. All six containers are healthy; public health/ready/login return HTTP 200 in Chromium. After deployment, all five detail pages pass exact table-cell and country/age/gender chart-value comparisons. Public `POST /api/v1/search/local` for “Áo Thun”, PL returns HTTP 200 with exactly `1162309069533431`, `1511157164448311`, `1668470861428040`, `2357664915071541`, `upstream_attempted=false` and zero Gateway requests. The excluded baggy record remains readable by ID. Application logs after deployment contain only cache-only Gateway attempts and no Meta or Gateway LIVE attempts. General Python urllib probes receive an edge HTTP 403, while Chromium and loopback readiness pass; no edge-security configuration was changed.
 
 Remaining limits: successful real Gateway media supplementation; LIVE fallback and EU/UK markets beyond PL; physical expired-source purge and applicable usage/sharing evidence; revocation and replacement of the disclosed Meta token. No new provider LIVE traffic is authorized by this report.
 
