@@ -414,12 +414,14 @@ it("displays the same simulated amounts on cards and detail and discloses assump
   expect(screen.getByText("4", { selector: "strong" })).toBeVisible();
   expect(screen.getByText("500", { selector: "strong" })).toBeVisible();
   expect(view.container.querySelector("form, input, table, details")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Thông tin về ước tính hiệu suất" }));
+  const info = screen.getByRole("button", { name: "Thông tin về ước tính hiệu suất" });
+  fireEvent.click(info);
   expect(await screen.findByRole("dialog", { name: "Cách ước tính hiệu suất" })).toBeVisible();
   expect(screen.getByText("Kỳ mô phỏng một ngày")).toBeVisible();
   expect(screen.getByText("Giả định minh họa")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Đóng" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(info).toHaveFocus());
   expect(request).not.toHaveBeenCalled();
   request.mockRestore();
 });

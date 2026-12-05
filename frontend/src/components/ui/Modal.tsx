@@ -12,6 +12,7 @@ export interface ModalProps {
   children: React.ReactNode;
   size?: "sm" | "md" | "lg" | "xl" | "full";
   showClose?: boolean;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 }
 
 const sizeStyles = {
@@ -30,12 +31,18 @@ export function Modal({
   children,
   size = "md",
   showClose = true,
+  returnFocusRef,
 }: ModalProps) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-[var(--z-modal)] bg-black/40 backdrop-blur-sm animate-fade-in" />
         <DialogPrimitive.Content
+          onCloseAutoFocus={event => {
+            if (!returnFocusRef?.current) return;
+            event.preventDefault();
+            returnFocusRef.current.focus();
+          }}
           className={cn(
             "fixed z-[calc(var(--z-modal)+1)] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-h-[85vh]",
             "rounded-2xl bg-[var(--color-bg-surface)] shadow-[var(--shadow-xl)] animate-slide-in-from-bottom",

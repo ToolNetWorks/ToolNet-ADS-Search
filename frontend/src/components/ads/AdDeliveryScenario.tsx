@@ -53,7 +53,7 @@ function MethodInfo({ result }: { result: PredictivePerformance }) {
       onClick={() => setOpen(true)} className="inline-flex size-10 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600">
       <Info aria-hidden="true" className="size-4" />
     </button>
-    <Modal open={open} onOpenChange={(next) => { setOpen(next); if (!next) trigger.current?.focus(); }}
+    <Modal open={open} onOpenChange={setOpen} returnFocusRef={trigger}
       title="Cách ước tính hiệu suất" description="Mô phỏng phân phối · Độ tin cậy thấp">
       <div className="max-h-[55dvh] space-y-4 overflow-y-auto pr-2 text-sm leading-relaxed text-slate-700">
         <section><h3 className="font-semibold text-slate-950">Phương pháp và giả định</h3>
