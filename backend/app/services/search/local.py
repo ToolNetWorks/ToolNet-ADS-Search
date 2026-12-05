@@ -40,6 +40,7 @@ from backend.app.schemas.analytics import (
 )
 from backend.app.schemas.metrics import metric_fingerprint
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
+from backend.app.services.analytics.estimation.predictive import project_delivery
 from backend.app.services.analytics.estimation.presentation import (
     current_cached_analytics,
     observed_analytics,
@@ -544,7 +545,7 @@ def row_to_local_search_ad(
     )
     if query.filters.estimation_context is not None:
         # Filter/sort projections belong to the exact requested measurement context.
-        return ad
+        return ad.model_copy(update={"predictive": project_delivery(ad, ad.analytics, benchmarks or BenchmarkRegistry(), _utc_now())})
     return with_observed_analytics(ad, benchmarks or BenchmarkRegistry(), _utc_now())
 
 
@@ -553,7 +554,8 @@ def with_observed_analytics(
 ) -> LocalSearchAd:
     analytics = observed_analytics(ad, benchmarks, now, supplemental=supplemental)
     volume = analytics.estimated_metrics
-    return ad.model_copy(update={"analytics": analytics, "estimated_spend_min": volume.estimated_total_spend.lower_bound,
+    return ad.model_copy(update={"analytics": analytics, "predictive": project_delivery(ad, analytics, benchmarks, now),
+                                "estimated_spend_min": volume.estimated_total_spend.lower_bound,
                                 "estimated_spend_max": volume.estimated_total_spend.upper_bound,
                                 "estimated_reach_min": volume.estimated_reach.lower_bound,
                                 "estimated_reach_max": volume.estimated_reach.upper_bound})

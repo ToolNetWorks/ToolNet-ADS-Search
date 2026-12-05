@@ -17,6 +17,7 @@ from pydantic import (
 
 from backend.app.providers.gateway.schemas import CacheState
 from backend.app.schemas.ads import META_PUBLISHER_PLATFORMS
+from backend.app.schemas.analytics import PredictivePerformance
 from backend.app.schemas.metrics import MetricAmount, MetricComparisonContext
 from backend.app.schemas.search import Cursor, SearchMode, SearchQuery
 from backend.app.services.search.exceptions import (
@@ -387,6 +388,7 @@ class LocalSearchAd(SearchAd):
     """Local advertisement search result preserving NormalizedAd & SearchAd compatibility."""
 
     advertisement_id: UUID | None = None
+    predictive: PredictivePerformance | None = None
     reach_history: list[dict[str, Any]] = Field(default_factory=list)
     details_checked_at: str | None = None
     detail_contract: str | None = None

@@ -86,6 +86,34 @@ export interface AnalyticsMetric {
   expires_at: string | null;
 }
 
+export interface DeliveryAssumptions {
+  daily_impressions: ScenarioValues;
+  cpm: ScenarioValues;
+  frequency: ScenarioValues;
+  currency: string;
+}
+
+export interface PredictivePerformance {
+  mode: "SCENARIO" | "INSUFFICIENT_DATA";
+  estimation_method: "delivery_scenario_v1";
+  confidence_level: "low" | "unavailable";
+  running_days?: number | null;
+  observed_group_size?: number | null;
+  parameters: DeliveryAssumptions | null;
+  currency: string | null;
+  estimated_spend_min: string | number | null;
+  estimated_spend_base: string | number | null;
+  estimated_spend_max: string | number | null;
+  estimated_reach_min: number | null;
+  estimated_reach_base: number | null;
+  estimated_reach_max: number | null;
+  burst_index: number | null;
+  scaling_score: number | null;
+  benchmark_source: Record<string, string>;
+  assumptions: string[];
+  calculated_at: string;
+}
+
 export interface AdAnalytics {
   contract_version: string;
   comparison_context?: { currency?: string | null; metric_scope?: { geographic_scope: string } } | null;
@@ -252,6 +280,7 @@ export interface LocalSearchAd {
   media: AdMedia[];
   impressions?: MetricRange | null;
   analytics: AdAnalytics;
+  predictive?: PredictivePerformance | null;
   country_code?: string | null;
   language?: string | null;
   category?: string | null;

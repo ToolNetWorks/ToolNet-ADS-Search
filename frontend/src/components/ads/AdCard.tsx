@@ -68,6 +68,7 @@ export function AdCard({
   const safePrimaryUrl = safeExternalHref(primaryMedia?.url);
   const safeThumbUrl = safeExternalHref(primaryMedia?.thumbnail_url);
 
+  const runningDays = ad.running_days ?? ad.predictive?.running_days;
   const volume = ad.analytics.estimated_metrics;
   const burstReasons = ad.analytics.burst_index.reason_codes;
   const dupReasons = ad.analytics.duplicate_statistics.reason_codes;
@@ -191,10 +192,10 @@ export function AdCard({
             >
               {statusBadge.label}
             </span>
-            {ad.running_days !== null && ad.running_days !== undefined && (
+            {runningDays != null && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#0866FF]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0866FF] tabular-nums">
                 <Clock className="h-2.5 w-2.5" />
-                {ad.running_days} ngày
+                {runningDays} ngày
               </span>
             )}
           </div>
@@ -312,8 +313,8 @@ export function AdCard({
               Số ngày chạy {ad.running_days_cutoff ? `(đến ${formatShortDate(ad.running_days_cutoff)})` : ""}
             </div>
             <div className="font-semibold text-zinc-900 tabular-nums">
-              {ad.running_days !== null && ad.running_days !== undefined
-                ? `${ad.running_days} ngày`
+              {runningDays != null
+                ? `${runningDays} ngày`
                 : "Chưa rõ ngày bắt đầu"}
             </div>
           </div>

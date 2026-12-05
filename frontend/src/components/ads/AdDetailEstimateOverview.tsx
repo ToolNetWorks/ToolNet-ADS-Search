@@ -1,4 +1,5 @@
 import { formatAnalyticsMetric, formatNumeric, formatRangeDisplay } from "@/lib/format";
+import { AdDeliveryScenario } from "./AdDeliveryScenario";
 import type { LocalSearchAd } from "@/types/api";
 
 export function AdDetailEstimateOverview({ ad, compact = false }: { ad: LocalSearchAd; compact?: boolean }) {
@@ -26,6 +27,7 @@ export function AdDetailEstimateOverview({ ad, compact = false }: { ad: LocalSea
         <strong className="text-sm tabular-nums text-blue-950">{sourceReach}</strong>
       </div>}
       {metrics.map(([name, metric]) => {
+        if (ad.predictive && metric.status !== "AVAILABLE") return null;
         if (name === "Chi tiêu" && publishedSpend && (metric.calculation_mode === "SOURCE" || compact)) return null;
         if (name === "Tiếp cận" && compact && sourceReach) return null;
         const label = metric.calculation_mode === "SOURCE" ? "từ nguồn" : "ước tính";
@@ -52,6 +54,8 @@ export function AdDetailEstimateOverview({ ad, compact = false }: { ad: LocalSea
           </dl>
         </div>;
       })}
+      {ad.predictive && <AdDeliveryScenario key={ad.platform + "/" + ad.library_id}
+        ad={ad} initial={ad.predictive} compact={compact} />}
     </div>
   );
 }

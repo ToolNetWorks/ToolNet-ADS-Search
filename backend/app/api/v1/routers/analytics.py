@@ -22,7 +22,11 @@ from backend.app.api.v1.deps import (
     load_authorized_stored_ad,
 )
 from backend.app.core.exceptions import PermissionDeniedError
-from backend.app.schemas.analytics import AdAnalytics
+from backend.app.schemas.analytics import (
+    AdAnalytics,
+    DeliveryAssumptions,
+    PredictivePerformance,
+)
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.services.analytics.domain import DomainAnalyzerService
 from backend.app.services.analytics.domain.schemas import (
@@ -30,6 +34,7 @@ from backend.app.services.analytics.domain.schemas import (
     DomainSearchPage,
 )
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
+from backend.app.services.analytics.estimation.predictive import project_delivery
 from backend.app.services.analytics.estimation.simulator import (
     AdSimulationRequest,
     simulate_ad_analytics,
@@ -100,6 +105,18 @@ async def simulate_stored_ad(
     return simulate_ad_analytics(simulation=payload, context=ad.analytics.comparison_context,
                                  benchmarks=benchmarks, calculated_at=datetime.now(UTC),
                                  publisher_platform=ad.publisher_platforms[0] if len(ad.publisher_platforms) == 1 else None)
+
+
+@router.post("/ads/{library_id}/delivery-scenario", response_model=PredictivePerformance)
+async def calculate_delivery_scenario(
+    library_id: str, payload: DeliveryAssumptions,
+    actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+    policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
+    benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
+    platform: str = "meta",
+) -> PredictivePerformance:
+    ad = await load_authorized_stored_ad(platform=platform, library_id=library_id, policies=policies, benchmarks=benchmarks)
+    return project_delivery(ad, ad.analytics, benchmarks, datetime.now(UTC), overrides=payload)
 
 
 @router.get("/ads/{advertisement_id}/history", response_model=AdvertisementHistory)

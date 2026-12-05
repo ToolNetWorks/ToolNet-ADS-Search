@@ -9,6 +9,7 @@ import type {
   CampaignDraft,
   CampaignPlan,
   CheckoutOrderResponse,
+  DeliveryAssumptions,
   DiscoveryFeedResponse,
   DomainAnalysisResult,
   FanpageAnalysisResult,
@@ -21,6 +22,7 @@ import type {
   LocalSearchQueryInput,
   MediaDownloadResolution,
   OwnedCampaignObservationInput,
+  PredictivePerformance,
   RelatedAdsPage,
   SearchHistoryPage,
   SessionSummary,
@@ -518,6 +520,12 @@ export const customerApi = {
       body: JSON.stringify({ library_id: libraryId, platform, source, cache_only: false }),
       timeoutMs: API_TIMEOUTS.enrichment,
     }),
+
+  calculateDeliveryScenario: (libraryId: string, platform: string, parameters: DeliveryAssumptions) =>
+    apiRequest<PredictivePerformance>(
+      `/analytics/ads/${encodeURIComponent(libraryId)}/delivery-scenario?platform=${encodeURIComponent(platform)}`,
+      { method: "POST", body: JSON.stringify(parameters) },
+    ),
 
   getAdHistory: (advertisementId: string, window = "30d") =>
     apiRequest<AdvertisementHistory>(

@@ -10,15 +10,19 @@ interface SnapshotTrendChartProps {
 }
 
 function SnapshotTrendChart({ snapshots, metricMode }: SnapshotTrendChartProps) {
-  const numericPoints = snapshots
-    .map((pt) => ({
-      date: formatShortDate(pt.snapshot_date),
-      value:
-        metricMode === "impressions"
-          ? pt.impressions_max ?? pt.impressions_min
-          : pt.creative_count,
+  // One latest measurement per UTC date and source. A re-scan on the same
+  // day is not growth. Only adjacent observed dates are connected below.
+  const latest = new Map<string, AdvertisementHistory["snapshots"][number]>();
+  for (const point of snapshots) {
+    const previous = latest.get(point.snapshot_date);
+    if (!previous || Date.parse(point.observed_at) > Date.parse(previous.observed_at)) latest.set(point.snapshot_date, point);
+  }
+  const numericPoints = [...latest.values()].sort((a, b) => a.snapshot_date.localeCompare(b.snapshot_date))
+    .map(pt => ({
+      date: formatShortDate(pt.snapshot_date), time: Date.parse(pt.snapshot_date),
+      value: metricMode === "impressions" ? pt.impressions_max ?? pt.impressions_min : pt.creative_count,
     }))
-    .filter((item): item is { date: string; value: number } => item.value !== null);
+    .filter((point): point is { date: string; time: number; value: number } => point.value != null);
 
   if (numericPoints.length < 2) {
     return (
@@ -33,16 +37,18 @@ function SnapshotTrendChart({ snapshots, metricMode }: SnapshotTrendChartProps) 
   const padX = 36;
   const padY = 20;
   const maxVal = Math.max(...numericPoints.map((p) => p.value), 1);
-  const coords = numericPoints.map((p, idx) => {
+  const firstTime = numericPoints[0].time;
+  const span = numericPoints[numericPoints.length - 1].time - firstTime;
+  const coords = numericPoints.map((p) => {
     const x =
-      padX + (idx / Math.max(numericPoints.length - 1, 1)) * (width - padX * 2);
+      padX + ((p.time - firstTime) / span) * (width - padX * 2);
     const y = height - padY - (p.value / maxVal) * (height - padY * 2);
     return { ...p, x, y };
   });
   const pathD = coords
-    .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+    .map((pt, idx) => `${idx === 0 || pt.time - coords[idx - 1].time > 86_400_000 ? "M" : "L"} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
     .join(" ");
-  const areaD = `${pathD} L ${coords[coords.length - 1].x.toFixed(1)} ${(height - padY).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(height - padY).toFixed(1)} Z`;
+
 
   return (
     <div className="w-full overflow-x-auto">
@@ -58,7 +64,7 @@ function SnapshotTrendChart({ snapshots, metricMode }: SnapshotTrendChartProps) 
             </g>
           );
         })}
-        <path d={areaD} fill={metricMode === "impressions" ? "#dbeafe" : "#dcfce7"} />
+
         <path
           d={pathD}
           fill="none"
@@ -105,6 +111,12 @@ export function AdDetailHistoryCard({
   onChangeChartMetric,
   isLoading = false,
 }: AdDetailHistoryCardProps) {
+  const series = new Map<string, AdvertisementHistory["snapshots"]>();
+  for (const point of history?.snapshots ?? []) {
+    const items = series.get(point.provider) ?? [];
+    items.push(point);
+    series.set(point.provider, items);
+  }
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -162,10 +174,10 @@ export function AdDetailHistoryCard({
           Đang tải lịch sử...
         </div>
       ) : (
-        <SnapshotTrendChart
-          snapshots={history?.snapshots ?? []}
-          metricMode={chartMetric}
-        />
+        [...series].map(([provider, points]) => <figure key={provider}>
+          <figcaption className="text-xs text-zinc-600">Nguồn {provider} · {chartMetric === "creatives" ? "Số creative theo ngày" : "Lượt hiển thị theo ngày"}</figcaption>
+          <SnapshotTrendChart snapshots={points} metricMode={chartMetric} />
+        </figure>)
       )}
     </section>
   );

@@ -1,5 +1,9 @@
 # ToolNet ADS Search — MASTER PLAN
 
+## Customer Task 02.2 — Predictive Advertising Intelligence V1, 05/12/2026
+
+Card và trang chi tiết tự tính kịch bản chi tiêu và tiếp cận Min / Base / Max từ kỳ chạy, giả định phân phối, CPM, tần suất và nhóm creative quan sát được. Khách hàng có thể điều chỉnh ba mức và xem phương pháp, nguồn, độ tin cậy. Kiểm tra production trên cùng 6 quảng cáo VN và 6 quảng cáo PL có đủ sáu trường kịch bản ở 12/12. Cả 12 thiếu lịch sử hợp lệ cho Burst Index và Scaling Score. Dữ liệu hiệu chỉnh được cấp quyền và phép đo sai số thuộc V2. [Phương pháp và kết quả nghiệm thu](docs/CUSTOMER_02_2_PREDICTIVE_INTELLIGENCE.md)
+
 ## Customer Task 02 — Spend & Reach Intelligence, 05/12/2026
 
 Đã kiểm tra trực tiếp Crawl Ads HTTP, Meta Official (PL) và Details cache-only qua ToolNet ADS API Gateway (VN). Đã sửa mapping impressions, việc giữ nguồn/kỳ đo của số liệu qua Collector và Neon, phép chọn benchmark và các trường Reach trên API/UI khách hàng. Trên cùng 12 quảng cáo thật (6 VN, 6 PL), số quảng cáo có UK Reach trong analytics tăng từ 0 lên 6. EU Reach đã có trên 7/12. Không quảng cáo nào trong mẫu có đủ đầu vào để ước tính chi tiêu hoặc reach. Có 176 bản ghi điểm chưa đủ lịch sử cho Burst/Scaling. Benchmark F&B Việt Nam đo trên ba chiến dịch năm 2025 của một nhà hàng, độ tin cậy thấp. Production đã đối chiếu API với UI trên Chromium/WebKit. Full pytest đạt 1.292/1.292, gồm 138 integration, Vitest đạt 32/32 và hồi quy bố cục đạt 14/14. Báo cáo ghi tỷ lệ từng trường, giới hạn quyền, coverage theo ngày, điều kiện đầu vào và kết quả production. [Báo cáo Customer Task 02](docs/CUSTOMER_02_SPEND_REACH.md)

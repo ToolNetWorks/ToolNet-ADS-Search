@@ -135,7 +135,7 @@ export function AdDetailView() {
   const [relatedNote, setRelatedNote] = useState<string | null>(null);
   const [relatedReloadKey, setRelatedReloadKey] = useState(0);
   const [historyWindow, setHistoryWindow] = useState<"5d" | "7d" | "14d" | "30d">("30d");
-  const [chartMetric, setChartMetric] = useState<"impressions" | "creatives">("impressions");
+  const [chartMetric, setChartMetric] = useState<"impressions" | "creatives">("creatives");
   const [selectedCreativeIdx, setSelectedCreativeIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [detailError, setDetailError] = useState<DetailErrorState | null>(null);
@@ -150,6 +150,7 @@ export function AdDetailView() {
     let active = true;
     async function load() {
       setLoading(true);
+      setHistory(null);
       setDetailError(null);
       try {
         const detail = await customerApi.getAdDetail(libraryId, platform);
@@ -383,9 +384,19 @@ export function AdDetailView() {
       <AdDetailEnrichNote enrichNote={enrichNote} />
 
       <section aria-label="Hiệu suất quảng cáo" className="rounded-xl border border-zinc-200 bg-white p-5">
-        <h2 className="text-base font-semibold text-zinc-950">Hiệu suất quảng cáo</h2>
+        <h2 className="text-base font-semibold text-zinc-950">Ước tính &amp; Dự đoán hiệu suất</h2>
         <AdDetailKpiBentoTiles ad={ad} />
         <AdDetailEstimateDetailPanel ad={ad} />
+        {(history?.snapshots.length ?? 0) >= 2 && <AdDetailHistoryCard
+          history={history}
+          historyWindow={historyWindow}
+          chartMetric={chartMetric}
+          onChangeHistoryWindow={setHistoryWindow}
+          onChangeChartMetric={setChartMetric}
+          isLoading={false}
+        />}
+
+        {(history?.snapshots.length ?? 0) < 2 && <p className="text-sm text-zinc-600">Lịch sử tăng trưởng đang tích lũy dữ liệu quan sát.</p>}
       </section>
 
       <div className="grid gap-5 lg:grid-cols-12">
@@ -412,16 +423,6 @@ export function AdDetailView() {
           </>}
 
 
-          {(history?.snapshots.length ?? 0) >= 2 && <AdDetailHistoryCard
-            history={history}
-            historyWindow={historyWindow}
-            chartMetric={chartMetric}
-            onChangeHistoryWindow={setHistoryWindow}
-            onChangeChartMetric={setChartMetric}
-            isLoading={false}
-          />}
-
-          {(history?.snapshots.length ?? 0) < 2 && <p className="text-sm text-zinc-600">Lịch sử tăng trưởng đang tích lũy dữ liệu quan sát.</p>}
           <AdDetailRelatedAdsSection
             relatedAds={relatedAds}
             relatedMode={relatedMode}

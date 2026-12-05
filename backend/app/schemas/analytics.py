@@ -153,6 +153,47 @@ class SourceMetricState(SourceMetric):
     reason_codes: tuple[str, ...] = ()
 
 
+class DeliveryAssumptions(BaseModel):
+    """A complete, user-editable delivery plan in one currency."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    daily_impressions: ScenarioValues
+    cpm: ScenarioValues
+    frequency: ScenarioValues
+    currency: Currency
+
+    @model_validator(mode="after")
+    def validate_rates(self) -> "DeliveryAssumptions":
+        if self.cpm.low <= 0 or self.frequency.low < 1:
+            raise ValueError("CPM must be positive and frequency at least one.")
+        return self
+
+
+class PredictivePerformance(BaseModel):
+    """Isolated scenario output. Never persisted as source evidence or a search estimate."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mode: Literal["SCENARIO", "INSUFFICIENT_DATA"]
+    estimation_method: Literal["delivery_scenario_v1"] = "delivery_scenario_v1"
+    confidence_level: Literal["low", "unavailable"] = "low"
+    running_days: int | None = Field(default=None, ge=0)
+    observed_group_size: int | None = Field(default=None, ge=1)
+    parameters: DeliveryAssumptions | None = None
+    currency: Currency | None = None
+    estimated_spend_min: MetricAmount | None = None
+    estimated_spend_base: MetricAmount | None = None
+    estimated_spend_max: MetricAmount | None = None
+    estimated_reach_min: int | None = Field(default=None, ge=0)
+    estimated_reach_base: int | None = Field(default=None, ge=0)
+    estimated_reach_max: int | None = Field(default=None, ge=0)
+    burst_index: float | None = None
+    scaling_score: float | None = None
+    benchmark_source: dict[str, str] = Field(default_factory=dict)
+    assumptions: tuple[str, ...]
+    calculated_at: AwareDatetime
+
+
 class AdAnalytics(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 

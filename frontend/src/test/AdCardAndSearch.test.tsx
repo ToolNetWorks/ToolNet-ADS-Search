@@ -382,3 +382,38 @@ it("shows an open published spend range and keeps all four reach scopes distinct
   expect(screen.getByText("EU 30 · UK 0 · VN Chưa có dữ liệu · Global Chưa có dữ liệu")).toBeInTheDocument();
   expect(screen.getByText("Tiếp cận ước tính")).toBeInTheDocument();
 });
+
+it("shows hypothetical ranges on the card and lets a reader recalculate and reset the detail scenario", async () => {
+  const ad = makeAd({ eu_total_reach: 21, spend_min: "15", currency: "EUR" });
+  const levels = { low: 1, base: 2, high: 3 };
+  const projection: NonNullable<LocalSearchAd["predictive"]> = {
+    mode: "SCENARIO", estimation_method: "delivery_scenario_v1", confidence_level: "low",
+    calculated_at: "2026-12-05T10:00:00Z", assumptions: ["Kỳ mô phỏng một ngày"],
+    currency: "USD", benchmark_source: { cpm: "Giả định minh họa" },
+    parameters: { daily_impressions: { low: 500, base: 1000, high: 2000 }, frequency: levels, cpm: levels, currency: "USD" },
+    estimated_spend_min: 1, estimated_spend_base: 4, estimated_spend_max: 12,
+    estimated_reach_min: 100, estimated_reach_base: 500, estimated_reach_max: 2000,
+    burst_index: null, scaling_score: null,
+  };
+  ad.predictive = projection;
+  const card = render(<AdCardV2 ad={ad} />);
+  expect(screen.getByText("Kịch bản giả định")).toBeInTheDocument();
+  expect(screen.getByText("Chi tiêu do nguồn công bố")).toBeInTheDocument();
+  expect(screen.getByText("Tin cậy thấp · chưa hiệu chỉnh")).toBeInTheDocument();
+  card.unmount();
+
+  const call = vi.spyOn(customerApi, "calculateDeliveryScenario").mockResolvedValue({
+    ...projection, estimated_spend_base: 7, calculated_at: "2026-12-05T10:01:00Z",
+  });
+  render(<AdDetailEstimateOverview ad={ad} />);
+  fireEvent.click(screen.getByText("Điều chỉnh kịch bản"));
+  fireEvent.change(screen.getByLabelText("CPM Cơ sở"), { target: { value: "2.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Tính kịch bản" }));
+  expect(await screen.findByText("7", { selector: "td" })).toBeInTheDocument();
+  expect(call).toHaveBeenCalledWith(ad.library_id, ad.platform, expect.objectContaining({
+    cpm: { low: "1", base: "2.5", high: "3" }, currency: "USD",
+  }));
+  fireEvent.click(screen.getByText("Khôi phục mặc định"));
+  expect(screen.getByText("4", { selector: "td" })).toBeInTheDocument();
+  call.mockRestore();
+});
