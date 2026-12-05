@@ -82,6 +82,5 @@ export function AdDeliveryScenario({ result, compact = false }: { result: Predic
       <PerformanceMetric spend base={result.estimated_spend_base} low={result.estimated_spend_min} high={result.estimated_spend_max} unit={result.currency} compact={compact} />
       <PerformanceMetric base={result.estimated_reach_base} low={result.estimated_reach_min} high={result.estimated_reach_max} unit="người" compact={compact} />
     </dl>
-    <p className="mt-2 text-[11px] leading-snug text-slate-500">Ước tính theo giả định, chưa được kiểm chứng.</p>
   </section>;
 }
