@@ -11,6 +11,15 @@ from backend.app.schemas.ads import VALID_PUBLISHER_PLATFORMS, NormalizedAd
 from backend.app.utils.transparency_storage import bounded_transparency
 
 PROVIDER = "meta_official"
+# Meta reports the UK scope under the GB country code; only these scopes are documented.
+_REGION_SCOPES = ("EU", "UK", "BR")
+_SCOPE_ALIASES = {"GB": "UK"}
+# Only these supplied cells belong to the EU scope; a non-GB country is not EU by default.
+_EU_COUNTRY_CODES = frozenset({
+    "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR",
+    "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK",
+    "SI", "ES", "SE",
+})
 FIELD_NAMES = {
     "id": "library_id", "page_id": "page_id", "page_name": "page_name",
     "ad_creative_bodies": "creative_bodies", "ad_creative_link_titles": "creative_titles",
@@ -37,6 +46,58 @@ def _snapshot_url(value: object, library_id: str) -> str | None:
     return f"https://www.facebook.com/ads/archive/render_ad/?id={library_id}"
 
 
+def _reported_reach(value: object) -> int | None:
+    if type(value) is not int or value < 0 or value > 999_999_999_999_999_999:
+        return None
+    return value
+
+
+def _region_scope(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    code = value.strip().upper()
+    scope = _SCOPE_ALIASES.get(code, code)
+    return scope if scope in _REGION_SCOPES else None
+
+
+def _location_totals(value: object) -> dict[str, int]:
+    """Read the documented listKeyValue shape, keeping only named regional scopes."""
+    if isinstance(value, dict):
+        pairs = list(value.items())
+    elif isinstance(value, list):
+        pairs = [
+            (item.get("key") or item.get("location") or item.get("scope") or item.get("country"),
+             item.get("value") if "value" in item else item.get("reach", item.get("total_reach")))
+            for item in value if isinstance(item, dict)
+        ]
+    else:
+        return {}
+    totals: dict[str, int] = {}
+    for label, reach in pairs:
+        scope, amount = _region_scope(label), _reported_reach(reach)
+        if scope is None or amount is None:
+            continue
+        totals[scope] = amount
+    return totals
+
+
+def _region_cells(value: object, scope: str) -> list[dict[str, Any]] | None:
+    """Keep each supplied cell in its own source country; GB cells belong to the UK scope."""
+    if not isinstance(value, list):
+        return None
+    countries = {
+        index: str(item.get("country", "")).strip().upper()
+        for index, item in enumerate(value) if isinstance(item, dict)
+    }
+    if scope == "UK":
+        cells = [value[index] for index, country in countries.items() if country in {"GB", "UK"}]
+    elif scope == "EU":
+        cells = [value[index] for index, country in countries.items() if country in _EU_COUNTRY_CODES]
+    else:
+        cells = [value[index] for index, country in countries.items() if country == scope]
+    return cells or None
+
+
 def _range(value: object) -> dict[str, int] | None:
     if not isinstance(value, dict):
         return None
@@ -58,6 +119,25 @@ def normalize_ad(raw: object, *, observed_at: datetime, token: str, active_statu
     fields["snapshot_url"] = _snapshot_url(fields.get("snapshot_url"), library_id)
     for key in ("spend", "impressions"):
         fields[key] = _range(fields.get(key))
+    # eu_total_reach is the authoritative EU total; it replaces the EU entry in
+    # total_reach_by_location so the same reach is never counted twice.
+    locations = _location_totals(fields.get("total_reach_by_location"))
+    if fields.get("eu_total_reach") is not None:
+        locations["EU"] = fields["eu_total_reach"]
+    if locations:
+        breakdown = fields.get("age_country_gender_reach_breakdown")
+        fields["total_reach_by_location"] = [
+            {"location": scope, "reach": locations[scope]}
+            for scope in _REGION_SCOPES if scope in locations
+        ]
+        if "UK" in locations:
+            fields["uk_total_reach"] = locations["UK"]
+        fields["regional_audience"] = [
+            {"scope": scope, "total_reach": locations[scope]} |
+            ({"age_country_gender_reach_breakdown": cells} if (cells := _region_cells(breakdown, scope)) else {})
+            for scope in _REGION_SCOPES if scope in locations
+        ]
+        fields["audience_delivery_scope"] = "EU" if "EU" in locations else fields["regional_audience"][0]["scope"]
     audience = fields.get("estimated_audience_size")
     if isinstance(audience, dict):
         fields["estimated_audience_size"] = _range(audience)

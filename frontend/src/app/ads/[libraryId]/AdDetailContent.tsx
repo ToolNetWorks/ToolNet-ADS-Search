@@ -942,10 +942,12 @@ export function AdDetailContent() {
                 </div>
                 <div className="rounded-lg border border-zinc-200 bg-white p-3">
                   <div className="flex items-center gap-1 text-[11px] text-zinc-500">
-                    <Users className="h-3.5 w-3.5" /> Lượt tiếp cận (Reach)
+                    <Users className="h-3.5 w-3.5" /> {ad.eu_total_reach != null || ad.uk_total_reach != null ? "Reach do Meta công bố" : "Lượt tiếp cận (Reach ước tính)"}
                   </div>
                   <div className="mt-1 text-sm font-bold text-green-700 tabular-nums">
-                    {formatAnalyticsMetric(ad.analytics.estimated_metrics.estimated_reach)}
+                    {ad.eu_total_reach != null || ad.uk_total_reach != null
+                      ? [ad.eu_total_reach != null ? `EU ${formatNumeric(ad.eu_total_reach)}` : null, ad.uk_total_reach != null ? `UK ${formatNumeric(ad.uk_total_reach)}` : null].filter(Boolean).join(" · ")
+                      : formatAnalyticsMetric(ad.analytics.estimated_metrics.estimated_reach)}
                   </div>
                 </div>
               </div>

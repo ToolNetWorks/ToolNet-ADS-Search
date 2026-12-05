@@ -46,6 +46,18 @@ def test_nested_variant_media_obeys_the_existing_storage_grant():
     assert facts["creative_variants"][0]["media"][0]["url"] is None
 
 
+def test_regional_reach_survives_storage_without_null_fields_erasing_it():
+    ad = NormalizedAd(
+        provider="meta_official", library_id="2247448109525859",
+        eu_total_reach=39, uk_total_reach=6,
+        regional_audience=[{"scope": "EU", "total_reach": 39}, {"scope": "UK", "total_reach": 6}],
+    )
+    facts = transparency_for_storage(ad, make_storable_policy())
+    assert facts["eu_total_reach"] == 39 and facts["uk_total_reach"] == 6
+    assert [entry["scope"] for entry in facts["regional_audience"]] == ["EU", "UK"]
+    assert "global_reach" not in facts and "spend" not in facts and "impressions" not in facts
+
+
 def test_cache_ingestion_keeps_source_timestamp_and_transparency():
     ad = make_normalized_ad()
     ad = ad.model_copy(update={"eu_total_reach": 78, "observed_at": "2026-12-03T01:30:00+00:00"})

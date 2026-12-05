@@ -277,6 +277,17 @@ it("renders reported UK zero, preserves missing demographic cells, and labels po
   expect(screen.getByText("Quy mô đối tượng tiềm năng")).toBeInTheDocument();
 });
 
+it("prefers source EU/UK reach over the estimated reach on the ad card overview", () => {
+  const ad = makeAd({ eu_total_reach: 39, uk_total_reach: 6 });
+  render(<AdDetailEstimateOverview ad={ad} compact />);
+  expect(screen.getByText("Reach do nguồn công bố")).toBeInTheDocument();
+  expect(screen.getByText("EU 39 · UK 6")).toBeInTheDocument();
+
+  const zero = makeAd({ eu_total_reach: 31, uk_total_reach: 0 });
+  render(<AdDetailEstimateOverview ad={zero} compact />);
+  expect(screen.getByText("EU 31 · UK 0")).toBeInTheDocument();
+});
+
 it("renders the three backend spend values on detail without planner controls or methodology", () => {
   const ad = makeAd();
   ad.analytics.estimated_metrics.estimated_total_spend = {

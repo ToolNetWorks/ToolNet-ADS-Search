@@ -398,6 +398,8 @@ The transparency feature exposes EU/UK reach, targeting, delivery, creative vari
 
 **EU/UK reach separation**
 - `total_reach_by_location` retains the source's named geographic scopes (currently documented by Meta as EU, BR and UK); never sum these into `global_reach`. `eu_total_reach` is EU-only. Country/age/gender cells retain their supplied country codes, including any UK cells; they do not redefine EU reach. `audience_delivery_scope` is separate metadata and must not be inferred to mean global reach.
+- `MetaOfficialNormalizer` reads the live `listKeyValue` shape (`[{"key":"EU","value":39},{"key":"GB","value":6}]`). It maps the GB key to `uk_total_reach`, keeps `eu_total_reach` as the single authoritative EU total (the EU entry from `total_reach_by_location` is replaced, never added), rewrites `total_reach_by_location` to canonical `location`/`reach` entries for EU/UK/BR only, and builds `regional_audience` scopes. Supplied demographic cells are split by their country code: GB cells belong to the UK scope and every other supplied cell to EU. Missing spend/impressions/global reach stay null; no VN or global value is inferred (verified 2026-12-05 against Library ID `2247448109525859`: EU 39, UK 6).
+- `AudienceDelivery` displays `eu_total_reach`/`uk_total_reach` directly without the estimation engine, normalizes a legacy `GB` label to UK, and derives country/age/gender charts from the supplied cells of the selected regional scope.
 
 **Creative variants**
 - Exposed when source returns `display_format="dco"` with `cards` array. Each card becomes a variant with `title`, `body`, `description`, `cta_text`, `landing_url`, `media`. `collation_count` ≠ `ad_variant_count`; DCO cards are exposed without claiming total version count.

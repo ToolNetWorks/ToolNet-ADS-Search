@@ -4,9 +4,19 @@ import type { LocalSearchAd } from "@/types/api";
 export function AdDetailEstimateOverview({ ad, compact = false }: { ad: LocalSearchAd; compact?: boolean }) {
   const { estimated_total_spend, estimated_reach } = ad.analytics.estimated_metrics;
   const metrics = [["Chi tiêu", estimated_total_spend], ["Tiếp cận", estimated_reach]] as const;
+  const sourceReach = [
+    ad.eu_total_reach != null ? `EU ${formatNumeric(ad.eu_total_reach)}` : null,
+    ad.uk_total_reach != null ? `UK ${formatNumeric(ad.uk_total_reach)}` : null,
+  ].filter(Boolean).join(" · ");
   return (
     <div className={compact ? "contents" : "my-3 grid gap-2 sm:grid-cols-2"}>
       {metrics.map(([name, metric]) => {
+        if (name === "Tiếp cận" && sourceReach) {
+          return <div key={name} className={compact ? "min-w-0" : "rounded-lg bg-blue-50 p-3"}>
+            <div className="text-xs text-zinc-700">Reach do nguồn công bố</div>
+            <strong className="text-sm tabular-nums text-blue-950">{sourceReach}</strong>
+          </div>;
+        }
         const label = metric.calculation_mode === "SOURCE" ? "từ nguồn" : "ước tính";
         const scenarios = metric.status === "AVAILABLE" && metric.calculation_mode !== "SIMULATED" ? metric.scenarios : null;
         const heading = <div className="text-xs text-zinc-700">{name} {label}</div>;

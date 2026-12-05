@@ -199,6 +199,67 @@ async def test_invalid_identities_are_dropped_and_unsafe_snapshot_urls_removed()
     assert [ad.library_id for ad in ads] == ["1", "3"]
     assert all(ad.snapshot_url is None for ad in ads if ad.library_id == "1")
 
+def test_reach_by_location_maps_gb_to_uk_without_double_counting_eu():
+    ad = normalize_ad(
+        raw_ad(
+            eu_total_reach=39,
+            total_reach_by_location=[
+                {"key": "EU", "value": 999},
+                {"key": "GB", "value": 6},
+                {"key": "BR", "value": 2},
+                {"key": "XX", "value": 5},
+            ],
+            age_country_gender_reach_breakdown=[
+                {"country": "DE", "age_gender_breakdowns": [{"age_range": "25-34", "male": 1}]},
+                {"country": "US", "age_gender_breakdowns": [{"age_range": "25-34", "male": 2}]},
+                {"country": "BR", "age_gender_breakdowns": [{"age_range": "35-44", "male": 2}]},
+                {"country": "GB", "age_gender_breakdowns": [{"age_range": "35-44", "female": 6}]},
+            ],
+        ),
+        observed_at=datetime.now(UTC),
+        token=TOKEN,
+        active_status="active",
+    )
+    assert ad is not None
+    assert ad.eu_total_reach == 39
+    assert ad.uk_total_reach == 6
+    assert ad.global_reach is None
+    assert ad.total_reach_by_location == [
+        {"location": "EU", "reach": 39},
+        {"location": "UK", "reach": 6},
+        {"location": "BR", "reach": 2},
+    ]
+    regions = {item["scope"]: item for item in ad.regional_audience or []}
+    assert set(regions) == {"EU", "UK", "BR"}
+    assert regions["EU"]["total_reach"] == 39
+    assert regions["UK"]["total_reach"] == 6
+    assert regions["BR"]["total_reach"] == 2
+    assert [cell["country"] for cell in regions["EU"]["age_country_gender_reach_breakdown"]] == ["DE"]
+    assert [cell["country"] for cell in regions["UK"]["age_country_gender_reach_breakdown"]] == ["GB"]
+    assert [cell["country"] for cell in regions["BR"]["age_country_gender_reach_breakdown"]] == ["BR"]
+    assert ad.audience_delivery_scope == "EU"
+
+
+def test_absent_spend_impressions_and_eu_reach_stay_null():
+    ad = normalize_ad(
+        raw_ad(
+            eu_total_reach=None,
+            spend=None,
+            impressions=None,
+            estimated_audience_size=None,
+            total_reach_by_location=[{"key": "GB", "value": 6}],
+        ),
+        observed_at=datetime.now(UTC),
+        token=TOKEN,
+        active_status="active",
+    )
+    assert ad is not None
+    assert ad.spend is None and ad.impressions is None
+    assert ad.eu_total_reach is None and ad.global_reach is None
+    assert ad.uk_total_reach == 6
+    assert ad.total_reach is None
+
+
 def test_normalization_discards_token_echo_and_accepts_library_snapshot_path():
     raw = raw_ad(
         page_name=f"Shop {TOKEN}",

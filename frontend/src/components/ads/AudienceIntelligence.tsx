@@ -52,14 +52,19 @@ function locationLabel(value: RecordValue | string): string {
   return [name, type].filter(Boolean).join(" · ") || "Vị trí không có tên từ nguồn";
 }
 
+function regionLabel(value: string): string {
+  const code = value.trim().toUpperCase();
+  return code === "GB" ? "UK" : code;
+}
+
 function sourceSeries(value: unknown): { label: string; value: number }[] {
-  if (record(value)) return Object.entries(value).flatMap(([label, reach]) => count(reach) ? [{ label, value: reach }] : []);
+  if (record(value)) return Object.entries(value).flatMap(([label, reach]) => count(reach) ? [{ label: regionLabel(label), value: reach }] : []);
   if (!Array.isArray(value)) return [];
   return value.flatMap((item: unknown) => {
     if (!record(item)) return [];
-    const label = text(item.location) || text(item.country) || text(item.key) || text(item.age) || text(item.age_range) || text(item.gender);
-    const reach = item.reach ?? item.value;
-    return label && count(reach) ? [{ label, value: reach }] : [];
+    const label = text(item.location) || text(item.scope) || text(item.country) || text(item.key) || text(item.age) || text(item.age_range) || text(item.gender);
+    const reach = item.total_reach ?? item.reach ?? item.value;
+    return label && count(reach) ? [{ label: regionLabel(label), value: reach }] : [];
   });
 }
 
@@ -135,20 +140,22 @@ export function AdvertiserTransparency({ ad }: { ad: LocalSearchAd }) {
 }
 
 export function AudienceDelivery({ ad }: { ad: LocalSearchAd }) {
-  const [regionScope, setRegionScope] = useState("EU");
+  const [regionScope, setRegionScope] = useState(() => ad.regional_audience?.some((item) => item.scope === "EU") || !ad.regional_audience?.length ? "EU" : ad.regional_audience[0].scope);
   const [country, setCountry] = useState("");
   const [gender, setGender] = useState("");
   const [age, setAge] = useState("");
   const [sort, setSort] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(0);
   const region = ad.regional_audience?.find((item) => item.scope === regionScope);
-  const rows = useMemo(() => deliveryRows(region ? { ...ad, age_country_gender_reach_breakdown: region.age_country_gender_reach_breakdown, eu_demographic_breakdown: null } : regionScope === "EU" ? ad : { ...ad, age_country_gender_reach_breakdown: [], eu_demographic_breakdown: [] }), [ad, region, regionScope]);
+  const rows = useMemo(() => deliveryRows(region ? { ...ad, age_country_gender_reach_breakdown: region.age_country_gender_reach_breakdown ?? ad.age_country_gender_reach_breakdown, eu_demographic_breakdown: null } : regionScope === "EU" ? ad : { ...ad, age_country_gender_reach_breakdown: [], eu_demographic_breakdown: [] }), [ad, region, regionScope]);
   const countries = [...new Set(rows.map((row) => row.country))].sort();
   const ages = [...new Set(rows.map((row) => row.age))].sort();
   const filtered = rows.filter((row) => (!country || row.country === country) && (!gender || row.gender === gender) && (!age || row.age === age)).sort((a, b) => sort === "desc" ? b.reach - a.reach : a.reach - b.reach);
   const pages = Math.max(1, Math.ceil(filtered.length / 15));
   const currentPage = Math.min(page, pages - 1);
-  const geographic = sourceSeries(ad.total_reach_by_location);
+  const geographic = ad.regional_audience?.length
+    ? ad.regional_audience.flatMap((item) => count(item.total_reach) ? [{ label: regionLabel(item.scope), value: item.total_reach }] : [])
+    : sourceSeries(ad.total_reach_by_location);
   const directCountries = regionScope === "EU" ? sourceSeries(ad.eu_country_breakdown ?? ad.reach_by_country) : [];
   const countryChart = directCountries.length ? directCountries : countries.map((label) => ({ label, value: rows.filter((row) => row.country === label).reduce((sum, row) => sum + row.reach, 0) }));
   // Aggregate mutually exclusive age/gender cells only within one selected country.
@@ -158,9 +165,13 @@ export function AudienceDelivery({ ad }: { ad: LocalSearchAd }) {
   const genderChart = [...new Set(countryRows.map((row) => row.gender))].map((label) => ({ label, value: countryRows.filter((row) => row.gender === label).reduce((sum, row) => sum + row.reach, 0) }));
   const reachProvider = ad.field_sources?.eu_total_reach ?? ad.provider;
   const history = (ad.reach_history ?? []).filter((point) => point.provider === reachProvider && point.scope === "EU");
-  const aggregateAge = regionScope === "EU" && !country ? sourceSeries(ad.reach_by_age) : [];
-  const aggregateGender = regionScope === "EU" && !country ? sourceSeries(ad.reach_by_gender) : [];
-  const uk = ad.uk_total_reach ?? geographic.find((point) => point.label === "UK")?.value;
+  const grouped = (field: "age" | "gender") => [...new Set(rows.map((row) => row[field]).filter(Boolean))]
+    .map((label) => ({ label, value: rows.filter((row) => row[field] === label).reduce((sum, row) => sum + row.reach, 0) }));
+  // Aggregate only mutually exclusive supplied cells when no single country is selected.
+  const aggregateAge = !country ? (sourceSeries(ad.reach_by_age).length ? sourceSeries(ad.reach_by_age) : grouped("age")) : [];
+  const aggregateGender = !country ? (sourceSeries(ad.reach_by_gender).length ? sourceSeries(ad.reach_by_gender) : grouped("gender")) : [];
+  const uk = ad.uk_total_reach ?? geographic.find((point) => point.label === "UK")?.value
+    ?? sourceSeries(ad.total_reach_by_location).find((point) => point.label === "UK")?.value;
   if (ad.eu_total_reach == null && uk == null && ad.global_reach == null && !rows.length && !geographic.length && !countryChart.length && !aggregateAge.length && !aggregateGender.length && !ad.regional_audience?.length) return null;
   return (
     <section className="min-w-0 space-y-4 rounded-xl border border-zinc-200 bg-white p-5">
@@ -193,8 +204,8 @@ export function AudienceDelivery({ ad }: { ad: LocalSearchAd }) {
       {!rows.length && <p className="text-xs text-zinc-500">Nguồn chưa cung cấp bảng Reach theo tổ hợp quốc gia, độ tuổi và giới tính.</p>}
       <div className="grid min-w-0 gap-3 xl:grid-cols-3">
         <ReachChart title="Reach theo quốc gia" data={countryChart} note={directCountries.length ? "Số liệu theo quốc gia từ nguồn." : "Tổng các ô nhân khẩu học từng quốc gia; không cộng thành tổng Reach EU."} />
-        <ReachChart title="Reach theo độ tuổi" data={aggregateAge} />
-        <ReachChart title="Reach theo giới tính" data={aggregateGender} />
+        <ReachChart title="Reach theo độ tuổi" data={aggregateAge} note={!sourceSeries(ad.reach_by_age).length && aggregateAge.length ? "Tổng các ô độ tuổi do nguồn công bố; không thay thế Reach tổng." : undefined} />
+        <ReachChart title="Reach theo giới tính" data={aggregateGender} note={!sourceSeries(ad.reach_by_gender).length && aggregateGender.length ? "Tổng các ô giới tính do nguồn công bố; không thay thế Reach tổng." : undefined} />
         {!!countryRows.length && <ReachChart title={`Nhóm tuổi · ${chartCountry}`} data={ageChart} />}
         {!!countryRows.length && <ReachChart title={`Giới tính · ${chartCountry}`} data={genderChart} />}
       </div>
