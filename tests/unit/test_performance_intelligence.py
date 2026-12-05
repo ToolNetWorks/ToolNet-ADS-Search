@@ -325,3 +325,11 @@ def test_historical_ad_snapshot_discards_foreign_budget_but_preserves_observed_r
     assert "budget_scenario" not in result.model_dump()
     assert result.estimated_metrics.estimated_total_spend.value is None
     assert result.cost_metrics.estimated_cpm.value == 50
+
+
+def test_admin_assumption_without_observation_cannot_price_competitor_impressions():
+    registry = BenchmarkRegistry((make_metric_benchmark(data_source_type="ADMIN_CONFIGURED",
+        sample_size=None, observation_period_start=None, observation_period_end=None),))
+    result = calculate(source_metrics=normalize_metric_evidence(make_metric_evidence()), benchmarks=registry)
+    assert result.estimated_metrics.estimated_total_spend.value is None
+    assert "missing_verified_cpm_benchmark" in result.estimated_metrics.estimated_total_spend.reason_codes

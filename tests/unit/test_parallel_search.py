@@ -238,7 +238,10 @@ async def test_parallel_search_keeps_local_analytics_and_fills_reach_by_library_
     assert merged.providers == ["crawl_ads", "toolzerhub"]
     assert merged.provider != "auto"
     assert merged.title == local_ad.title
-    assert merged.analytics == local_ad.analytics
+    assert merged.analytics.model_dump(exclude={"source_metrics"}) == local_ad.analytics.model_dump(exclude={"source_metrics"})
+    assert {(m.metric_scope.geographic_scope, m.lower_bound, m.source_provider) for m in merged.analytics.source_metrics} == {
+        ("region:EU", 4321, "crawl_ads"), ("region:UK", 11, "crawl_ads"),
+    }
     assert merged.eu_total_reach == 4321
     assert merged.uk_total_reach == 11
     assert upstream.eu_total_reach == 4321

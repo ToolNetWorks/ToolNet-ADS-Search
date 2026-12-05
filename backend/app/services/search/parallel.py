@@ -26,12 +26,13 @@ from backend.app.core.logging import get_logger
 from backend.app.providers.crawl_ads.client import PROVIDER as CRAWL_PROVIDER
 from backend.app.providers.crawl_ads.client import CrawlAdsProvider
 from backend.app.providers.gateway import GatewayClient
-from backend.app.providers.gateway.schemas import GatewayAdsPage
+from backend.app.providers.gateway.schemas import CacheState, GatewayAdsPage
 from backend.app.providers.meta_official.client import MetaOfficialClient
 from backend.app.providers.meta_official.normalization import PROVIDER as META_PROVIDER
 from backend.app.schemas.ads import AdMedia, NormalizedAd
 from backend.app.schemas.analytics import AdAnalytics
 from backend.app.schemas.search import Cursor
+from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.collector.policy import (
     SourcePolicyRegistry,
     SourceStoragePolicy,
@@ -39,7 +40,10 @@ from backend.app.services.collector.policy import (
 from backend.app.services.search.enrichment import merge_official_ad
 from backend.app.services.search.exceptions import InvalidPaginationError
 from backend.app.services.search.freshness import evaluate_freshness_and_coverage
-from backend.app.services.search.local import LocalSearchService
+from backend.app.services.search.local import (
+    LocalSearchService,
+    with_observed_analytics,
+)
 from backend.app.services.search.local_schemas import (
     LocalFirstSearchRequest,
     LocalFirstSearchResponse,
@@ -173,7 +177,7 @@ class ProviderPageResult:
     has_next_page: bool
     cursor: str | None = None
     next_offset: int | None = None
-    cache_status: str | None = None
+    cache_status: CacheState | None = None
     error: Exception | None = None
 
 
@@ -292,6 +296,7 @@ class ParallelSearchService:
     ) -> None:
         self.settings = settings or get_settings()
         self.local_service = local_service
+        self.benchmarks = local_service.benchmarks if local_service else BenchmarkRegistry()
         self.crawl_provider = crawl_provider
         self.meta_client = meta_client
         self.gateway_client = gateway_client
@@ -379,7 +384,14 @@ class ParallelSearchService:
         local_result: LocalFirstSearchResponse | None = None,
         state: ParallelSearchState | None = None,
     ) -> tuple[LocalFirstSearchResponse, ParallelSearchState]:
-        """Fetch and merge one page from every eligible source."""
+        response, state, _ = await self.search_with_sources(request, local_result=local_result, state=state)
+        return response, state
+
+    async def search_with_sources(
+        self, request: LocalFirstSearchRequest, *, local_result: LocalFirstSearchResponse | None = None,
+        state: ParallelSearchState | None = None,
+    ) -> tuple[LocalFirstSearchResponse, ParallelSearchState, list[ProviderPageResult]]:
+        """Return the merged display and the original observations for policy-aware storage."""
         await self._ensure_providers()
 
         query = request.query
@@ -397,7 +409,8 @@ class ParallelSearchService:
             local_result = await self.local_service.search(local_query, execution_mode=mode)
 
         if not query.keyword:
-            return self._local_only_response(local_result, state, mode, "skipped_browse_mode")
+            response, state = self._local_only_response(local_result, state, mode, "skipped_browse_mode")
+            return response, state, []
 
         crawl_ok = mode != "local_only" and self._crawl_eligible(query) and CRAWL_PROVIDER not in state.exhausted_providers
         meta_ok = mode != "local_only" and self._meta_eligible(query) and META_PROVIDER not in state.exhausted_providers
@@ -406,7 +419,8 @@ class ParallelSearchService:
             if mode != "local_only" else []
         )
         if not (crawl_ok or meta_ok or gateway_providers):
-            return self._local_only_response(local_result, state, mode, "no_providers_eligible")
+            response, state = self._local_only_response(local_result, state, mode, "no_providers_eligible")
+            return response, state, []
 
         tasks: list[asyncio.Task[ProviderPageResult]] = []
         provider_names: list[str] = []
@@ -451,7 +465,7 @@ class ParallelSearchService:
         merged = await self._merge_results(
             local_result, provider_results, query, state, mode
         )
-        return merged, state
+        return merged, state, provider_results
 
     def _local_only_response(
         self,
@@ -733,6 +747,8 @@ class ParallelSearchService:
             )
             if item is None:
                 continue
+            if base is None or item.field_sources != base.field_sources:
+                item = with_observed_analytics(item, self.benchmarks, now, supplemental=base is not None)
             scored = score_ad(item, query.keyword or "", "keyword")
             item = item.model_copy(update={"relevance": scored})
             final.append(item)
@@ -917,6 +933,11 @@ class ParallelSearchService:
             if _is_unset(getattr(base, key, None)):
                 updates[key] = value
 
+        for name in ("field_sources", "field_provenance"):
+            supplemental = {k: v for k, v in getattr(merged, name).items() if k in updates}
+            if supplemental:
+                updates[name] = {**getattr(base, name), **supplemental}
+
         existing_media_urls = {item.url for item in base.media}
         merged_media = self._permitted_media(merged)
         additions = [item for item in merged_media if item.url not in existing_media_urls]
@@ -975,7 +996,7 @@ class ParallelSearchService:
             "status": _status_from_active(ad.is_active),
             "country_code": country if len(country) == 2 and country.isalpha() else None,
             "first_seen_at": observation,
-            "last_seen_at": now,
+            "last_seen_at": observation,
             "source_updated_at": observation,
             "providers": providers,
             "provider": _derive_display_provider(ad, set(providers)),

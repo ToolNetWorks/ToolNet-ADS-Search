@@ -340,3 +340,72 @@ async def test_concurrent_detail_claims_across_connections_have_one_owner(pg_eng
     finally:
         async with pg_engine.begin() as connection:
             await connection.execute(delete(ApiRateLimitBucket).where(ApiRateLimitBucket.scope_key == key))
+
+
+@pytest.mark.asyncio
+async def test_fresh_source_does_not_renew_previous_metric_observation(pg_session_factory):
+    now = datetime.now(UTC)
+    policy = make_storable_policy(retention_period_days=1)
+    policies = make_policy_registry(policy)
+    tx = tx_factory(pg_session_factory)
+    collector = CollectorService(settings=make_collector_settings(), policy_registry=policies, session_factory=tx)
+    for stamp, fields in [(now - timedelta(days=2), {"eu_total_reach": 17, "spend_text": "EUR 15"}),
+                          (now, {"title": "Current observation"})]:
+        ad = NormalizedAd(provider=policy.provider, library_id="4739201", page_id="99231",
+                          observed_at=stamp.isoformat(), **fields)
+        await collector.ingest_ads(IngestAdsRequest(ads=[ad], provider=policy.provider, operation="search"))
+    result = await load_authorized_stored_ad(platform="meta", library_id=ad.library_id, policies=policies,
+                                            benchmarks=BenchmarkRegistry(), session_factory=tx)
+    assert result.title == "Current observation"
+    assert result.spend_min is None and result.eu_total_reach is None and not result.reach_history
+
+
+@pytest.mark.asyncio
+async def test_parallel_metric_for_existing_ad_is_persisted_only_for_its_source(pg_session_factory):
+    from sqlalchemy import select
+
+    from backend.app.models import AdvertisementSource
+    from backend.app.services.search.local import LocalSearchService
+    from backend.app.services.search.local_schemas import LocalFirstSearchRequest
+    from backend.app.services.search.orchestration import LocalFirstSearchOrchestrator
+    from backend.app.services.search.parallel import ParallelSearchService
+    from tests.fixtures.local_search import (
+        make_granted_upstream_access,
+        make_local_query,
+    )
+    from tests.unit.test_parallel_search import FakeMeta
+
+    now = datetime.now(UTC)
+    tx = tx_factory(pg_session_factory)
+    gateway = make_storable_policy("toolzerhub", retention_period_days=30)
+    meta = make_storable_policy("meta_official", retention_period_days=1, allowed_countries=frozenset({"PL"}))
+    policies = make_policy_registry(gateway, meta)
+    settings = make_collector_settings(ads_live_requests_enabled=True)
+    collector = CollectorService(settings=settings, policy_registry=policies, session_factory=tx)
+    original = NormalizedAd(provider=gateway.provider, library_id="4739202", page_id="99231",
+                            observed_at=(now-timedelta(hours=2)).isoformat(), title="Cotton shirt", eu_total_reach=21)
+    await collector.ingest_ads(IngestAdsRequest(ads=[original], provider=gateway.provider, country_code="PL"))
+    stamp = now - timedelta(hours=1)
+    official = NormalizedAd(provider=meta.provider, library_id=original.library_id, page_id=original.page_id,
+                            observed_at=stamp.isoformat(), uk_total_reach=0)
+    local = LocalSearchService(settings=settings, policy_registry=policies, session_factory=tx)
+    request = LocalFirstSearchRequest(query=make_local_query("Cotton shirt", country="PL"), execution_mode="refresh",
+                                      upstream_access=make_granted_upstream_access(), idempotency_key="regional-metrics")
+    before = await local.search(request.query)
+    assert before.items[0].advertisement_id and before.items[0].uk_total_reach is None
+    parallel = ParallelSearchService(settings=settings, local_service=local, policies=policies,
+                                     meta_client=FakeMeta({None: ([official], None)}))
+    orchestrator = LocalFirstSearchOrchestrator(local_service=local, search_service=AsyncMock(),
+        collector_service=collector, policy_registry=policies, source_policy=meta, parallel_search=parallel)
+    result = await orchestrator.search(request, local_result=before)
+    assert result.items[0].uk_total_reach == 0
+    stored = await load_authorized_stored_ad(platform="meta", library_id=original.library_id, policies=policies,
+                                            benchmarks=BenchmarkRegistry(), session_factory=tx)
+    assert (stored.eu_total_reach, stored.uk_total_reach, stored.vn_total_reach) == (21, 0, None)
+    assert stored.field_sources["eu_total_reach"] == gateway.provider
+    assert stored.field_sources["uk_total_reach"] == meta.provider
+    async with tx() as session:
+        expiries = dict((await session.execute(select(AdvertisementSource.provider, AdvertisementSource.retention_expires_at)
+                       .where(AdvertisementSource.advertisement_id == before.items[0].advertisement_id))).all())
+    assert expiries[meta.provider] == stamp + timedelta(days=1)
+    assert expiries[gateway.provider] == now - timedelta(hours=2) + timedelta(days=30)

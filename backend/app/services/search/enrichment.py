@@ -11,11 +11,11 @@ GROUPS = {
     "fanpage": ("page_avatar_url", "page_likes", "page_categories", "advertiser_information"),
     "landing_page": ("landing_url",),
     "cta": ("cta_text", "cta_type"),
-    "reach": ("total_reach", "global_reach", "eu_total_reach", "uk_total_reach", "total_reach_by_location"),
+    "reach": ("total_reach", "global_reach", "eu_total_reach", "uk_total_reach", "vn_total_reach", "total_reach_by_location"),
     "targeting": ("target_gender", "target_ages", "target_age_min", "target_locations", "target_countries", "included_locations"),
     "demographics": ("age_country_gender_reach_breakdown", "eu_demographic_breakdown", "demographic_distribution"),
     "beneficiary_payer": ("beneficiary_payers", "beneficiary", "payer", "beneficiaries", "payers", "paid_for_by"),
-    "performance": ("impressions", "spend", "spend_min", "clicks", "ctr", "frequency", "video_views", "engagement", "cpc", "cpm"),
+    "performance": ("impressions", "spend", "spend_min", "spend_max", "clicks", "ctr", "frequency", "video_views", "engagement", "cpc", "cpm"),
 }
 
 _METADATA = frozenset({
@@ -51,6 +51,11 @@ def merge_official_ad(primary: NormalizedAd, secondary: NormalizedAd) -> Normali
     supplied = {key for key in NormalizedAd.model_fields if key not in _METADATA and _supplied(primary, key)}
     additions = {key for key in NormalizedAd.model_fields if key not in _METADATA
                  and key not in supplied and _supplied(secondary, key)}
+    spend_fields = {"spend", "spend_min", "spend_max", "spend_text"}
+    if supplied & spend_fields:
+        additions -= spend_fields | {"currency"}
+    elif primary.currency and secondary.currency != primary.currency:
+        additions -= spend_fields | {"cpm", "cpc"}
     media, media_owners = _merge_media(primary, secondary)
     if not additions and media == primary.media:
         return primary

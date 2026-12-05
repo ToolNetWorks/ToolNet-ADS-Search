@@ -374,3 +374,11 @@ it("renders the three backend spend values on detail without planner controls or
   expect(container.querySelector("form, input")).toBeNull();
   expect(container.textContent).not.toContain("internal_formula_v3");
 });
+
+it("shows an open published spend range and keeps all four reach scopes distinct", () => {
+  const ad = makeAd({ spend_max: "100", currency: "EUR", eu_total_reach: 30, uk_total_reach: 0 });
+  render(<AdDetailEstimateOverview ad={ad} />);
+  expect(screen.getByText("Tối đa 100 EUR")).toBeInTheDocument();
+  expect(screen.getByText("EU 30 · UK 0 · VN Chưa có dữ liệu · Global Chưa có dữ liệu")).toBeInTheDocument();
+  expect(screen.getByText("Tiếp cận ước tính")).toBeInTheDocument();
+});

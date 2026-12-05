@@ -53,7 +53,7 @@ def estimate_metric(
         return insufficient("incomplete_impressions_range")
     if metric_name == "spend" and context.currency is None:
         return insufficient("missing_currency")
-    benchmark, reason = benchmarks.resolve(
+    benchmark, reason = benchmarks.delivery_benchmarks().resolve(
         kind="cpm" if metric_name == "spend" else "frequency", context=context, calculated_at=calculated_at, publisher_platform=publisher_platform,
     )
     if benchmark is None:

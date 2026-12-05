@@ -1,5 +1,6 @@
 """Single-ad detail leases reuse the existing durable request-bucket table."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -14,7 +15,10 @@ from backend.app.models import (
     AdvertisementSource,
 )
 from backend.app.models.user import ApiRateLimitBucket
-from backend.app.repositories.source_policy import valid_source_row_predicate
+from backend.app.repositories.source_policy import (
+    observation_within_retention,
+    valid_source_row_predicate,
+)
 
 LEASE_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -33,7 +37,7 @@ class AdDetailRepository:
             AdvertisementSource, (AdvertisementSource.advertisement_id == obs.advertisement_id)
             & (AdvertisementSource.provider == obs.provider),
         ).where(
-            obs.id == observation_id, obs.provider == provider, Advertisement.platform == platform,
+            observation_within_retention(now), obs.id == observation_id, obs.provider == provider, Advertisement.platform == platform,
             Advertisement.library_id == library_id, Advertisement.page_id == page_id,
             Advertisement.country_code == country, valid_source_row_predicate(
                 permitted_providers=frozenset({provider}), evaluated_at=now,
@@ -64,11 +68,19 @@ class AdDetailRepository:
             .values(expires_at=now + timedelta(seconds=ttl))
         )
 
-    async def reach_history(self, ad_id: UUID, *, providers: frozenset[str]) -> list[dict[str, Any]]:
+    async def reach_history(
+        self, ad_id: UUID, *, providers: frozenset[str], now: datetime,
+        countries: Mapping[str, frozenset[str] | None],
+    ) -> list[dict[str, Any]]:
         rows = await self.session.execute(
             select(AdvertisementObservation.provider, AdvertisementObservation.observed_at,
                    AdvertisementObservation.source_metadata)
-            .where(AdvertisementObservation.advertisement_id == ad_id,
+            .join(Advertisement, Advertisement.id == AdvertisementObservation.advertisement_id)
+            .join(AdvertisementSource, (AdvertisementSource.advertisement_id == Advertisement.id)
+                  & (AdvertisementSource.provider == AdvertisementObservation.provider))
+            .where(observation_within_retention(now), valid_source_row_predicate(permitted_providers=providers, evaluated_at=now,
+                                              provider_allowed_countries=countries),
+                   AdvertisementObservation.advertisement_id == ad_id,
                    AdvertisementObservation.provider.in_(providers),
                    AdvertisementObservation.is_verified_observation.is_(True))
             .order_by(AdvertisementObservation.observed_at.desc()).limit(60)

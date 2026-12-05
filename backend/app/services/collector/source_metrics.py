@@ -43,83 +43,90 @@ def _reported_ctr(ad: NormalizedAd, scope: MetricScope) -> Decimal | None:
     return (value / divisor).quantize(Decimal("0.000001"))
 
 
-def _media_type(ad: NormalizedAd) -> Literal["image", "video", "mixed"] | None:
+def metric_media_type(ad: NormalizedAd) -> Literal["image", "video", "mixed"] | None:
     media_types = {item.type for item in ad.media}
     if media_types == {"image", "video"}:
         return "mixed"
     return next(iter(media_types), None)
 
 
-def _period(
-    start_date: date | None, end_date: date | None, observed_at: datetime
-) -> tuple[date, date]:
-    if start_date is not None and end_date is not None and end_date >= start_date:
-        return start_date, end_date
-    if start_date is not None and start_date <= observed_at.date():
-        return start_date, observed_at.date()
-    return observed_at.date(), observed_at.date()
+def source_metric_bundles(
+    ad: NormalizedAd, *, platform: str, observed_at: datetime,
+) -> list[AdMetricEvidence]:
+    """Keep measurements together only when the source, geography and dates agree."""
+    groups: dict[tuple[str, MetricScope, datetime], dict[str, Any]] = {}
+    for field in ("spend", "impressions", "total_reach", "frequency", "cpm", "cpc",
+                  "clicks", "ctr", "estimated_audience_size"):
+        lower: Decimal | float | int | None
+        upper: Decimal | float | int | None
+        value = getattr(ad, field)
+        if field == "spend":
+            lower, upper = ad.spend_min, ad.spend_max
+        elif field == "estimated_audience_size":
+            lower, upper = ad.estimated_audience_size_min, ad.estimated_audience_size_max
+        elif isinstance(value, MetricRange):
+            lower, upper = value.lower, value.upper
+        else:
+            lower = upper = value
+        if lower is None and upper is None:
+            continue
+        owner = ad.field_sources.get(field, ad.field_sources.get(f"{field}_min", ad.provider))
+        info = ad.field_provenance.get(field, ad.field_provenance.get(f"{field}_min", {}))
+        geography = info.get("metric_scope")
+        if isinstance(geography, str) and len(geography) == 2 and geography.isalpha():
+            geography = f"country:{geography.upper()}"
+        try:
+            scope = MetricScope(geographic_scope=geography or "unknown", platform=platform,
+                                media_type=metric_media_type(ad), period_start=info.get("period_start"),
+                                period_end=info.get("period_end"))
+            stamp = datetime.fromisoformat(str(info["observed_at"])) if info.get("observed_at") else observed_at
+        except (ValueError, TypeError):
+            continue
+        if stamp.tzinfo is None or (scope.period_end and scope.period_end > stamp.date()):
+            continue
+        if field in {"spend", "cpm", "cpc"} and (
+            not ad.currency or ad.field_sources.get("currency", ad.provider) != owner
+            or any(ad.field_sources.get(k, owner) != owner for k in (f"{field}_min", f"{field}_max"))
+        ):
+            continue
+        if field == "ctr":
+            lower = upper = _reported_ctr(ad, scope)
+            if lower is None:
+                continue
+        if field == "frequency" and any(v is not None and v < 1 for v in (lower, upper)):
+            continue
+        group = groups.setdefault((owner, scope, stamp), {})
+        if field in {"spend", "cpm", "cpc"}:
+            group["currency"] = ad.currency
+        if field == "estimated_audience_size":
+            group[field] = AudienceSizeRange(lower=ad.estimated_audience_size_min, upper=ad.estimated_audience_size_max)
+            continue
+        name = "reach" if field == "total_reach" else field
+        group[f"{name}_min"], group[f"{name}_max"] = lower, upper
+
+    records = []
+    for (owner, scope, stamp), values in groups.items():
+        bundle = _validated_source_metrics(
+            **values, metric_scope=scope, source_provider=owner,
+            observed_at=stamp, source_updated_at=stamp,
+            evidence_reference=f"source:{owner}:{ad.library_id}:metrics",
+            spend_classification="SOURCE_ESTIMATED", impressions_classification="SOURCE_ESTIMATED",
+            reach_classification="SOURCE_ESTIMATED", performance_classification="SOURCE_ESTIMATED",
+            data_quality="partial",
+        )
+        if bundle is not None:
+            records.append(bundle)
+    return records
 
 
 def build_source_metric_evidence(
-    ad: NormalizedAd,
-    *,
-    platform: str,
-    country_code: str | None,
-    start_date: date | None,
-    end_date: date | None,
-    observed_at: datetime,
+    ad: NormalizedAd, *, platform: str, country_code: str | None,
+    start_date: date | None, end_date: date | None, observed_at: datetime,
 ) -> AdMetricEvidence | None:
-    """Build one evidence bundle from fields already present on the ad.
-
-    Missing fields stay missing.  Parsed display ranges are marked ``partial``
-    so the estimator can use them with lower confidence while keeping the
-    original source reference.
-    """
-
-    if not country_code or len(country_code) != 2 or not country_code.isalpha():
-        return None
-    period_start, period_end = _period(start_date, end_date, observed_at)
-    scope = MetricScope(geographic_scope=f"country:{country_code.upper()}", platform=platform,
-                        media_type=_media_type(ad), period_start=period_start, period_end=period_end)
-    if not scope.is_comparable:
-        return None
-    # In v2 the request market is not evidence that delivery was measured there.
-    def scoped(field: str) -> bool:
-        if not ad.field_provenance:
-            return True
-        return ad.field_provenance.get(field, {}).get("metric_scope") in (country_code, scope.geographic_scope)
-
-    impressions = ad.impressions if scoped("impressions") else None
-    reach = ad.total_reach if scoped("total_reach") else None
-    spend_min = ad.spend_min if ad.currency and scoped("spend") else None
-    spend_max = ad.spend_max if ad.currency and scoped("spend") else None
-    cpm = Decimal(str(ad.cpm)) if ad.cpm is not None and ad.currency and scoped("cpm") else None
-    cpc = Decimal(str(ad.cpc)) if ad.cpc is not None and ad.currency and scoped("cpc") else None
-    ctr = _reported_ctr(ad, scope)
-    clicks = ad.clicks if scoped("clicks") else None
-    frequency = ad.frequency if scoped("frequency") else None
-    audience = None
-    if scoped("estimated_audience_size") and (ad.estimated_audience_size_min is not None or ad.estimated_audience_size_max is not None):
-        audience = AudienceSizeRange(lower=ad.estimated_audience_size_min, upper=ad.estimated_audience_size_max)
-    low = frequency.lower if isinstance(frequency, MetricRange) else frequency
-    high = frequency.upper if isinstance(frequency, MetricRange) else frequency
-    if all(v is None for v in (impressions, reach, spend_min, spend_max, audience, clicks, frequency, cpm, cpc, ctr)):
-        return None
-    return _validated_source_metrics(
-        spend_min=spend_min, spend_max=spend_max, currency=ad.currency,
-        impressions_min=impressions.lower if impressions else None, impressions_max=impressions.upper if impressions else None,
-        reach_min=reach, reach_max=reach, estimated_audience_size=audience,
-        ctr_min=ctr, ctr_max=ctr, rate_unit="fraction",
-        cpm_min=cpm, cpm_max=cpm, cpc_min=cpc, cpc_max=cpc,
-        clicks_min=clicks.lower if isinstance(clicks, MetricRange) else clicks,
-        clicks_max=clicks.upper if isinstance(clicks, MetricRange) else clicks,
-        frequency_min=Decimal(str(low)) if low is not None and low >= 1 else None,
-        frequency_max=Decimal(str(high)) if high is not None and high >= 1 else None,
-        metric_scope=scope, source_provider=ad.provider, observed_at=observed_at, source_updated_at=observed_at,
-        evidence_reference=f"gateway:{ad.provider}:{ad.library_id}:source_metrics",
-        spend_classification="SOURCE_ESTIMATED", impressions_classification="SOURCE_ESTIMATED",
-        reach_classification="SOURCE_ESTIMATED", performance_classification="SOURCE_ESTIMATED", data_quality="partial",
-    )
+    """Compatibility for callers requesting a single country measurement bundle."""
+    records = [item for item in source_metric_bundles(ad, platform=platform, observed_at=observed_at)
+               if item.metric_scope.geographic_scope == f"country:{country_code}"]
+    return records[0] if len(records) == 1 else None
 
 
 def evidence_from_stored_transparency(

@@ -77,6 +77,7 @@ export interface AnalyticsMetric {
   calculation_mode?: "SOURCE" | "ESTIMATED" | "SIMULATED" | "INSUFFICIENT_DATA";
   conversion_basis?: "clicks" | "reach" | null;
   is_benchmark?: boolean;
+  confidence?: "high" | "medium" | "low" | "unavailable" | null;
   reason_codes: string[];
   unit: string;
   currency: string | null;
@@ -87,7 +88,7 @@ export interface AnalyticsMetric {
 
 export interface AdAnalytics {
   contract_version: string;
-  comparison_context?: { currency?: string | null } | null;
+  comparison_context?: { currency?: string | null; metric_scope?: { geographic_scope: string } } | null;
   estimated_metrics: {
     estimated_total_spend: AnalyticsMetric;
     estimated_daily_spend: AnalyticsMetric;
@@ -200,6 +201,9 @@ export interface LocalSearchAd {
   target_gender?: string | null;
   target_locations?: (Record<string, unknown> | string)[] | null;
   excluded_locations?: (Record<string, unknown> | string)[] | null;
+  spend_min?: string | number | null;
+  spend_max?: string | number | null;
+  vn_total_reach?: number | null;
   eu_total_reach?: number | null;
   global_reach?: number | null;
   total_reach_by_location?: Record<string, unknown>[] | null;

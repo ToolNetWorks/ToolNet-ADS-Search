@@ -1,7 +1,7 @@
 """Collector-compatible evidence ingestion in its existing caller transaction."""
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,8 +46,12 @@ async def ingest_metric_evidence_batch(
                 f"country:{country}" for country in policy.allowed_countries
             }:
                 continue
+            expires_at = retention_expires_at
+            if policy.retention_period_days is not None:
+                source_expiry = metric.observed_at + timedelta(days=policy.retention_period_days)
+                expires_at = min(expires_at, source_expiry) if expires_at else source_expiry
             keys.add((ad_id, metric.fingerprint))
-            upserts.append(MetricEvidenceUpsert(advertisement_id=ad_id, metric=metric, expires_at=retention_expires_at))
+            upserts.append(MetricEvidenceUpsert(advertisement_id=ad_id, metric=metric, expires_at=expires_at))
     written = await MetricEvidenceRepository(session).upsert_batch(upserts, cache_replay=cache_replay)
     return [record for record, keys in zip(records, bundle_keys, strict=True) if keys & written]
 

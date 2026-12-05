@@ -9,7 +9,11 @@ from typing import Any
 from sqlalchemy import and_, exists, func, literal, or_
 from sqlalchemy.orm import aliased
 
-from backend.app.models import Advertisement, AdvertisementSource
+from backend.app.models import (
+    Advertisement,
+    AdvertisementObservation,
+    AdvertisementSource,
+)
 
 INVALID_PERMISSION_STATUSES: tuple[str, ...] = (
     "unverified",
@@ -21,6 +25,15 @@ INVALID_PERMISSION_STATUSES: tuple[str, ...] = (
     "suspended",
 )
 VALID_RETENTION_POLICIES: tuple[str, ...] = ("allowed", "until_expiry")
+
+
+def observation_within_retention(evaluated_at: datetime) -> Any:
+    """A fresh source row cannot extend the original observation's lifetime."""
+    days = AdvertisementSource.permission_metadata["retention_period_days"].as_integer()
+    duration = func.coalesce(func.make_interval(0, 0, 0, days),
+                             AdvertisementSource.retention_expires_at - AdvertisementSource.last_seen_at)
+    return or_(AdvertisementSource.retention_policy == "allowed",
+               AdvertisementObservation.observed_at + duration > evaluated_at)
 
 
 def valid_source_row_predicate(

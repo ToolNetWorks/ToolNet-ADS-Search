@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
+from hashlib import sha256
 
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import ToolNetError
 from backend.app.core.logging import get_logger
+from backend.app.schemas.ad_transparency import reported_location, reported_reach_field
 from backend.app.schemas.ads import NormalizedAd
 from backend.app.schemas.search import SearchQuery
 from backend.app.services.collector.exceptions import (
@@ -18,7 +19,7 @@ from backend.app.services.collector.policy import (
     SourcePolicyRegistry,
     SourceStoragePolicy,
 )
-from backend.app.services.collector.schemas import IngestSearchRequest
+from backend.app.services.collector.schemas import IngestAdsRequest, IngestSearchRequest
 from backend.app.services.collector.service import CollectorService
 from backend.app.services.collector.transparency import transparency_for_storage
 from backend.app.services.search.local import LocalSearchService
@@ -36,15 +37,14 @@ from backend.app.services.search.media_policy import (
 from backend.app.services.search.parallel import (
     ParallelSearchService,
     ParallelSearchState,
+    ProviderPageResult,
     create_parallel_search_service,
 )
 from backend.app.services.search.relevance import matches_product, product_match_tier
 from backend.app.services.search.schemas import (
     PageAdsQuery,
-    PaginationState,
     SearchAd,
     SearchResponse,
-    SearchResults,
 )
 from backend.app.services.search.service import SearchService
 from backend.app.services.search.strategy import LocalFirstStrategy
@@ -151,7 +151,7 @@ class LocalFirstSearchOrchestrator:
                 idempotency_key=request.idempotency_key,
                 upstream_access=request.upstream_access,
             )
-            parallel_result, _ = await self.parallel_search.search(
+            parallel_result, _, source_pages = await self.parallel_search.search_with_sources(
                 parallel_request,
                 local_result=local_result,
                 state=parallel_state,
@@ -159,7 +159,7 @@ class LocalFirstSearchOrchestrator:
 
             # Still ingest results through collector for persistence
             if self.collector_service is not None and parallel_result.upstream_attempted:
-                await self._ingest_parallel_results(parallel_request, parallel_result)
+                await self._ingest_parallel_results(parallel_request, parallel_result, source_pages)
 
             return parallel_result
 
@@ -234,83 +234,45 @@ class LocalFirstSearchOrchestrator:
         self,
         request: LocalFirstSearchRequest,
         parallel_result: LocalFirstSearchResponse,
+        source_pages: list[ProviderPageResult],
     ) -> None:
-        """Persist upstream-derived parallel results without failing the search."""
-        if self.collector_service is None:
+        """Persist original source observations for identities present on the returned page."""
+        if self.collector_service is None or self.policy_registry is None:
             return
-
-        # Only new upstream records need ingestion; stored local ads are already
-        # persisted and must not create a second observation for the same page.
-        search_ads: list[SearchAd] = []
-        for item in parallel_result.items:
-            if item.advertisement_id is not None:
-                continue
-            norm_ad = NormalizedAd.model_validate(
-                item.model_dump(exclude={"relevance", "analytics"})
-            )
-            search_ads.append(
-                SearchAd.model_validate(
-                    {**norm_ad.model_dump(), "relevance": item.relevance}
-                )
-            )
-        if not search_ads:
-            return
-
-        providers = sorted({item.provider for item in parallel_result.items})
-        page_provider = providers[0] if providers else "parallel"
-        results = SearchResults(
-            schema_version="unified-response-v2",
-            provider=page_provider,
-            count=len(search_ads),
-            items=search_ads,
-            has_next_page=parallel_result.has_more,
-            pagination=PaginationState(
-                query_fingerprint=parallel_result.query_fingerprint,
-                next_cursor=parallel_result.next_cursor,
-                seen_library_ids=frozenset(),
-            ),
-        )
-        response = SearchResponse(
-            success=True,
-            data=results,
-            provider=page_provider,
-            request_id=None,
-            cache=None,
-        )
-        active_status = request.query.filters.active_status
-        if active_status == "active":
-            collector_active_status: Literal["all", "active", "inactive"] = "active"
-        elif active_status == "inactive":
-            collector_active_status = "inactive"
-        else:
-            collector_active_status = "all"
-        collector_query = SearchQuery(
-            provider=page_provider,
-            country=request.query.filters.country or self.settings.default_country,
-            keyword=request.query.keyword or "",
-            active_status=collector_active_status,
-            media_type=request.query.filters.media_type,
-            exact_match=request.query.exact_match,
-            page_size=request.query.page_size,
-            cursor=request.query.cursor,
-            publisher_platforms=request.query.filters.publisher_platforms,
-        )
-        try:
-            await self.collector_service.ingest_search_response(
-                IngestSearchRequest(
-                    response=response,
-                    query=collector_query,
-                    platform=request.query.filters.platform or "meta",
-                    operation="parallel_search",
-                    idempotency_key=(
-                        f"parallel:{request.idempotency_key}"
-                        if request.idempotency_key
-                        else None
-                    ),
-                )
-            )
-        except (ToolNetError, ValueError, TypeError, OSError) as exc:
-            logger.warning("parallel_ingest_failed error=%s", type(exc).__name__)
+        returned = {(ad.library_id, ad.page_id): ad for ad in parallel_result.items}
+        permitted = self.policy_registry.storable_providers()
+        country = request.query.filters.country or self.settings.default_country
+        for page in source_pages:
+            groups: dict[str, list[SearchAd]] = {}
+            for raw in page.items:
+                item = returned.get((raw.library_id, raw.page_id))
+                if item is None:
+                    continue
+                for part in storage_records(SearchAd.model_validate(raw.model_dump()), permitted):
+                    if page.cache_status in {"hit", "stale"} and not part.observed_at:
+                        continue
+                    if item.advertisement_id is not None and not any(
+                        getattr(part, field) is not None for field in (
+                            "spend_min", "spend_max", "eu_total_reach", "uk_total_reach", "vn_total_reach",
+                            "global_reach", "total_reach", "regional_audience", "impressions", "cpm", "frequency",
+                        )
+                    ):
+                        continue
+                    groups.setdefault(part.provider, []).append(part)
+            for provider, records in groups.items():
+                key = None
+                if request.idempotency_key:
+                    digest = sha256(request.idempotency_key.encode()).hexdigest()
+                    key = f"parallel:{digest}:{page.provider}:{provider}"
+                try:
+                    await self.collector_service.ingest_ads(IngestAdsRequest(
+                        ads=records, provider=provider, platform=request.query.filters.platform or "meta",
+                        country_code=None if country == "ALL" else country, operation="parallel_search",
+                        query_fingerprint=parallel_result.query_fingerprint, cache_state=page.cache_status,
+                        idempotency_key=key,
+                    ))
+                except (ToolNetError, ValueError, TypeError, OSError) as exc:
+                    logger.warning("parallel_ingest_failed provider=%s error=%s", provider, type(exc).__name__)
 
     async def cached_search(
         self, request: LocalFirstSearchRequest, local: LocalFirstSearchResponse,
@@ -586,15 +548,26 @@ def _storage_pages(response: SearchResponse, permitted: frozenset[str]) -> list[
 
 def storage_records(ad: SearchAd, permitted: frozenset[str]) -> list[SearchAd]:
     """Separate a unified result by field ownership before applying storage grants."""
-    if ad.provider != "auto":
+    owners = set(ad.field_sources.values()) | set(ad.media_sources.values())
+    if ad.provider != "auto" and owners.issubset({ad.provider}):
         return [ad] if ad.provider in permitted else []
     if not ad.page_id or not ad.field_sources.get("library_id"):
         return []
     records = []
-    owners = set(ad.field_sources.values()) | set(ad.media_sources.values())
     for source in sorted(permitted.intersection(owners)):
         fields = {key for key, owner in ad.field_sources.items() if owner == source and key in NormalizedAd.model_fields}
         payload = ad.model_dump(include=fields)
+        # A nested total from a supplemental response must not recreate a scalar
+        # selected from another source when this partial record is normalized.
+        other_reach = {key for key, owner in ad.field_sources.items() if owner != source}
+        for key in ("regional_audience", "total_reach_by_location"):
+            for row in payload.get(key) or ():
+                if reported_reach_field(reported_location(row)) in other_reach:
+                    for amount in ("reach", "total_reach", "value"):
+                        row.pop(amount, None)
+        if reported_reach_field(ad.field_provenance.get("total_reach", {}).get("metric_scope")) in other_reach:
+            payload.pop("total_reach", None)
+            fields.discard("total_reach")
         provenance = {k: v for k, v in ad.field_provenance.items() if k in fields}
         media = []
         for item in ad.media:
@@ -609,7 +582,7 @@ def storage_records(ad: SearchAd, permitted: frozenset[str]) -> list[SearchAd]:
         records.append(SearchAd.model_validate({
             **payload, "library_id": ad.library_id, "page_id": ad.page_id,
             "provider": source, "media": media, "data_sources": [source],
-            "observed_at": next(iter(timestamps)) if len(timestamps) == 1 else None,
+            "observed_at": next(iter(timestamps)) if len(timestamps) == 1 else ad.observed_at if owners == {source} else None,
             "field_sources": dict.fromkeys(fields, source), "field_provenance": provenance,
             "field_status": {k: v for k, v in ad.field_status.items() if k in fields},
             "media_sources": {url: source for m in media for url in (m.url, m.thumbnail_url) if url},

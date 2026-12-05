@@ -1,5 +1,9 @@
 # ToolNet ADS Search — MASTER PLAN
 
+## Customer Task 02 — Spend & Reach Intelligence, 05/12/2026
+
+Đã kiểm tra trực tiếp Crawl Ads HTTP, Meta Official (PL) và Details cache-only qua ToolNet ADS API Gateway (VN). Đã sửa mapping impressions, việc giữ nguồn/kỳ đo của số liệu qua Collector và Neon, phép chọn benchmark và các trường Reach trên API/UI khách hàng. Trên cùng 12 quảng cáo thật (6 VN, 6 PL), số quảng cáo có UK Reach trong analytics tăng từ 0 lên 6. EU Reach đã có trên 7/12. Không quảng cáo nào trong mẫu có đủ đầu vào để ước tính chi tiêu hoặc reach. Có 176 bản ghi điểm chưa đủ lịch sử cho Burst/Scaling. Benchmark F&B Việt Nam đo trên ba chiến dịch năm 2025 của một nhà hàng, độ tin cậy thấp. Production đã đối chiếu API với UI trên Chromium/WebKit. Full pytest đạt 1.292/1.292, gồm 138 integration, Vitest đạt 32/32 và hồi quy bố cục đạt 14/14. Báo cáo ghi tỷ lệ từng trường, giới hạn quyền, coverage theo ngày, điều kiện đầu vào và kết quả production. [Báo cáo Customer Task 02](docs/CUSTOMER_02_SPEND_REACH.md)
+
 ## Critical Mobile Layout & CSS Hotfix — 05/12/2026
 
 **Frontend đã triển khai và nghiệm thu ảnh production bằng Chromium/WebKit.** Chromium/WebKit production trước sửa xác nhận sidebar trong suốt do thiếu semantic CSS variables, sidebar/overlay cùng z-index 300 và vòng tham chiếu font. Bản vá giới hạn Customer Frontend: nối đúng token, sidebar trắng đặc z-index 310 trên overlay 300, khóa/khôi phục scroll iOS, đóng bằng nút/overlay/Escape/navigation/resize; viewport, input 16 px và lưới 1/2/3/4/5 cột; viền xám nhẹ, một nút làm mới và menu thao tác phụ; xử lý tải/lỗi/thiếu media, không tạo ảnh giả.

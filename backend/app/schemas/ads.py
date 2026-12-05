@@ -109,7 +109,8 @@ class NormalizedAd(AdTransparency):
             return value
         if value.get("impressions") is not None:
             return value
-        parsed = parse_count_range(value.get("impressions_with_index"))
+        raw = value.get("impressions_text")
+        parsed = parse_count_range(raw if raw is not None else value.get("impressions_with_index"))
         if parsed is None:
             return value
         lower, upper = parsed

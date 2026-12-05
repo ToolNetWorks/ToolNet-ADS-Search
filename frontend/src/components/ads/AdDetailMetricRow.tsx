@@ -27,6 +27,7 @@ export function AdDetailMetricRow({
         {values && (
           <small className="block font-normal text-zinc-500">
             {source}
+            {metric.calculation_mode === "ESTIMATED" && ` · Độ tin cậy ${({high: "cao", medium: "trung bình", low: "thấp", unavailable: "chưa xác định"})[metric.confidence ?? "unavailable"]}`}
             {label === "Tỷ lệ hội thoại" &&
               (metric.conversion_basis === "clicks"
                 ? " · trên lượt nhấp"

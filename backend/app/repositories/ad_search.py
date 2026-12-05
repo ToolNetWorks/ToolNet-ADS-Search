@@ -59,6 +59,7 @@ from backend.app.repositories.discovery_scores import (
 from backend.app.repositories.estimation_search import join_metric_estimates
 from backend.app.repositories.source_policy import (
     advertisement_source_policy_predicate,
+    observation_within_retention,
     valid_source_row_predicate,
 )
 from backend.app.schemas.ads import MESSAGE_DESTINATION_APPS
@@ -745,11 +746,11 @@ class AdSearchRepository:
         obs = AdvertisementObservation
         observations = select(
             obs.advertisement_id, obs.observed_at, obs.id, obs.source_updated_at,
-            obs.source_metadata, obs.provider, is_detail.label("is_detail"),
+            obs.source_metadata, obs.impressions_min, obs.impressions_max, obs.provider, is_detail.label("is_detail"),
         ).join(Advertisement, Advertisement.id == obs.advertisement_id).join(
             AdvertisementSource, and_(AdvertisementSource.advertisement_id == obs.advertisement_id,
                                       AdvertisementSource.provider == obs.provider),
-        ).where(obs.advertisement_id.in_(ad_ids), valid_source_row_predicate(
+        ).where(obs.advertisement_id.in_(ad_ids), observation_within_retention(criteria.evaluated_at), valid_source_row_predicate(
             permitted_providers=criteria.permitted_providers, evaluated_at=criteria.evaluated_at,
             provider_allowed_countries=criteria.provider_allowed_countries,
         )).cte("page_observations")
@@ -760,11 +761,16 @@ class AdSearchRepository:
         # Select the newest supplied value per field. An absent field on a later
         # search or a partial details response cannot erase previously observed facts.
         facts = o.source_metadata["ad_transparency"]
-        entries = func.jsonb_each(facts).table_valued("key", "value").alias("fact")
+        empty_object = cast(literal("{}"), JSONB)
+        impression_fact = case((or_(o.impressions_min.is_not(None), o.impressions_max.is_not(None)),
+            func.jsonb_build_object("impressions", func.jsonb_build_object("lower", o.impressions_min, "upper", o.impressions_max))),
+            else_=empty_object)
+        entries = func.jsonb_each(func.coalesce(facts, empty_object).op("||")(impression_fact)).table_valued("key", "value").alias("fact")
         chosen = select(
             o.advertisement_id, entries.c.key, entries.c.value,
-            facts["field_sources"].op("->")(entries.c.key).label("owner"),
-            facts["field_provenance"].op("->")(entries.c.key).label("provenance"),
+            func.coalesce(facts["field_sources"].op("->")(entries.c.key), func.to_jsonb(o.provider)).label("owner"),
+            func.jsonb_build_object("observed_at", o.observed_at).op("||")(func.coalesce(
+                facts["field_provenance"].op("->")(entries.c.key), empty_object)).label("provenance"),
         ).select_from(observations.join(entries, literal(True))).ext(
             distinct_on(o.advertisement_id, entries.c.key)
         ).order_by(o.advertisement_id, entries.c.key, (o.provider == "meta_official").desc(),
@@ -778,9 +784,16 @@ class AdSearchRepository:
         checked = select(
             o.advertisement_id, func.max(o.source_metadata["details_checked_at"].as_string()).label("checked_at")
         ).where(o.is_detail).group_by(o.advertisement_id).subquery()
-        statement = select(latest, by_ad.c.facts, by_ad.c.owners, by_ad.c.provenance, checked.c.checked_at).outerjoin(
+        # A spend range and its currency must come from a single observation.
+        spend = select(o.advertisement_id, facts.label("spend_facts"), o.provider.label("spend_owner"), o.observed_at.label("spend_observed_at")).where(
+            or_(*(facts[k].as_string().is_not(None) for k in ("spend", "spend_min", "spend_max", "spend_text")))
+        ).ext(distinct_on(o.advertisement_id)).order_by(o.advertisement_id, (o.provider == "meta_official").desc(),
+                                                      o.is_detail.desc(), o.observed_at.desc(), o.id.desc()).subquery()
+        statement = select(latest, spend.c.spend_facts, spend.c.spend_owner, spend.c.spend_observed_at, by_ad.c.facts, by_ad.c.owners, by_ad.c.provenance, checked.c.checked_at).outerjoin(
             by_ad, by_ad.c.advertisement_id == latest.c.advertisement_id
-        ).outerjoin(checked, checked.c.advertisement_id == latest.c.advertisement_id)
+        ).outerjoin(checked, checked.c.advertisement_id == latest.c.advertisement_id).outerjoin(
+            spend, spend.c.advertisement_id == latest.c.advertisement_id
+        )
         result: dict[UUID, LocalAdObservationSummary] = {}
         for row in (await self.session.execute(statement)).all():
             stored = dict(row.facts or {})
@@ -788,6 +801,19 @@ class AdSearchRepository:
                 stored["field_sources"] = row.owners
             if row.provenance:
                 stored["field_provenance"] = row.provenance
+
+            if row.spend_facts:
+                owners = stored.setdefault("field_sources", {})
+                provenance = stored.setdefault("field_provenance", {})
+                for key in ("spend", "spend_min", "spend_max", "spend_text", "currency"):
+                    stored.pop(key, None)
+                    owners.pop(key, None)
+                    provenance.pop(key, None)
+                    if row.spend_facts.get(key) is not None:
+                        stored[key] = row.spend_facts[key]
+                        owners[key] = row.spend_facts.get("field_sources", {}).get(key, row.spend_owner)
+                        provenance[key] = {"observed_at": row.spend_observed_at.isoformat(),
+                                           **row.spend_facts.get("field_provenance", {}).get(key, {})}
 
             observed_scope: str | None = None
             dest_app: str | None = None

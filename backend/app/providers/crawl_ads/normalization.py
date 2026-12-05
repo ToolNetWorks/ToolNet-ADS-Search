@@ -144,6 +144,9 @@ def normalize_ad(payload: dict[str, Any], *, collected_at: str | None = None, se
             raise ValueError()
     except ValueError:
         raise ProviderResponseError() from None
+    impression_display = record.get("impressions_with_index")
+    if isinstance(impression_display, dict):
+        impression_display = impression_display.get("impressions_text")
     fields: dict[str, Any] = {
         "provider": PROVIDER, "library_id": identity, "page_id": page_id,
         "page_name": page.get("name") or record.get("page_name") or snapshot.get("page_name"),
@@ -167,7 +170,7 @@ def normalize_ad(payload: dict[str, Any], *, collected_at: str | None = None, se
         "collation_count": group.get("ad_count") if group.get("ad_count") is not None else record.get("collation_count"),
         "creative_variants": variants or None, "grouped_ad_ids": group.get("related_library_ids") or None,
         "currency": record.get("currency"), "spend": record.get("spend"),
-        "impressions_text": _text(record.get("impressions_with_index")),
+        "impressions_text": _text(impression_display),
         "estimated_audience_size": record.get("reach_estimate"), "observed_at": at,
     }
     transparency = _dict(payload.get("transparency"))

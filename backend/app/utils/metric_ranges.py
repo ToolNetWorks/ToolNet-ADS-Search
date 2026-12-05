@@ -76,7 +76,7 @@ def _parse_token(token: str) -> tuple[Decimal | None, Decimal | None]:
     text = token.strip()
     if not text:
         return None, None
-    match = _NUMBER_TOKEN.search(text)
+    match = _NUMBER_TOKEN.fullmatch(text.removesuffix("+").strip())
     if match is None:
         return None, None
     number = _clean_number(match.group("number"))
@@ -87,7 +87,7 @@ def _parse_token(token: str) -> tuple[Decimal | None, Decimal | None]:
         number *= _MULTIPLIERS.get(suffix, Decimal(1))
     prefix = (match.group("prefix") or "").casefold()
     if prefix in {"<", "less than", "under"}:
-        return Decimal(0), number
+        return None, number
     if prefix in {">", "more than", "over"}:
         return number, None
     if text.rstrip().endswith("+"):
@@ -158,10 +158,14 @@ def parse_count_range(value: Any) -> tuple[int | None, int | None] | None:
     text = _coerce_text(value)
     if text is None:
         return None
+    if text.startswith("-") or len(_RANGE_SEPARATOR.split(text)) > 2:
+        return None
     lower_token, upper_token = _split_range(text)
     lower, upper = _parse_token(lower_token)
     if upper_token is not None:
         _, upper = _parse_token(upper_token)
+        if lower is None or upper is None:
+            return None
     lower_int = int(lower) if lower is not None and lower >= 0 else None
     upper_int = int(upper) if upper is not None and upper >= 0 else None
     if lower_int is not None and upper_int is not None and upper_int < lower_int:
@@ -202,10 +206,14 @@ def parse_money_range(
     if detected is not None:
         currency = detected
     cleaned = _CURRENCY_PATTERN.sub(" ", text)
+    if cleaned.strip().startswith("-") or len(_RANGE_SEPARATOR.split(cleaned.strip())) > 2:
+        return None
     lower_token, upper_token = _split_range(cleaned)
     lower, upper = _parse_token(lower_token)
     if upper_token is not None:
         _, upper = _parse_token(upper_token)
+        if lower is None or upper is None:
+            return None
     if lower is None and upper is None:
         return None
     if lower is not None and lower < 0:

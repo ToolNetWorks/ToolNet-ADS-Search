@@ -7,6 +7,7 @@ from backend.app.schemas.ad_transparency import AdTransparency
 from backend.app.schemas.ads import NormalizedAd
 from backend.app.schemas.metrics import AdMetricEvidence, MetricScope
 from backend.app.services.collector.policy import SourceStoragePolicy
+from backend.app.services.collector.source_metrics import metric_media_type
 from backend.app.utils.transparency_storage import bounded_transparency
 from backend.app.utils.url_safety import (
     cdn_media_url_for_storage,
@@ -33,20 +34,31 @@ def regional_reach_evidence(ad: NormalizedAd, *, platform: str, observed_at: dat
         totals["EU"] = (ad.eu_total_reach, "eu_total_reach")
     if ad.uk_total_reach is not None:
         totals["UK"] = (ad.uk_total_reach, "uk_total_reach")
-    for row in ad.regional_audience or []:
-        region, reach = row.get("scope"), row.get("total_reach")
-        if region in ("EU", "UK") and type(reach) is int and 0 <= reach <= 999_999_999_999_999_999:
-            totals.setdefault(region, (reach, "regional_audience"))
+    if ad.vn_total_reach is not None:
+        totals["VN"] = (ad.vn_total_reach, "vn_total_reach")
+    if ad.global_reach is not None:
+        totals["global"] = (ad.global_reach, "global_reach")
     records = []
     for region, (reach, field) in totals.items():
+        geography = {"VN": "country:VN", "global": "global"}.get(region, f"region:{region}")
+        info = ad.field_provenance.get(field, {})
+        try:
+            stamp = datetime.fromisoformat(str(info["observed_at"])) if info.get("observed_at") else observed_at
+            scope = MetricScope(geographic_scope=geography, platform=platform, media_type=metric_media_type(ad),
+                                period_start=info.get("period_start"), period_end=info.get("period_end"))
+        except (TypeError, ValueError):
+            continue
+        if stamp.tzinfo is None or (scope.period_end and scope.period_end > stamp.date()):
+            continue
         if field == "eu_total_reach":
-            records.append(source_reach_evidence(ad, platform=platform, observed_at=observed_at))
+            record = source_reach_evidence(ad, platform=platform, observed_at=stamp)
+            records.append(record.model_copy(update={"metric_scope": scope}))
             continue
         records.append(AdMetricEvidence(
-            reach_min=reach, reach_max=reach, metric_scope=MetricScope(geographic_scope=f"region:{region}", platform=platform),
-            source_provider=ad.field_sources.get(field, ad.provider), observed_at=observed_at,
+            reach_min=reach, reach_max=reach, metric_scope=scope,
+            source_provider=ad.field_sources.get(field, ad.provider), observed_at=stamp,
             evidence_reference=f"gateway:{ad.provider}:{ad.library_id}:{field}:{region}",
-            data_quality="partial",
+            reach_classification="SOURCE_ESTIMATED", data_quality="partial",
         ))
     return records
 

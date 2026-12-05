@@ -30,7 +30,6 @@ from backend.app.schemas.ads import (
     AdMedia,
     MessageDestinationApp,
     MessagingDestination,
-    MetricRange,
     NormalizedAd,
 )
 from backend.app.schemas.analytics import (
@@ -435,11 +434,6 @@ def row_to_local_search_ad(
             if creative.thumbnail_url:
                 media_sources[creative.thumbnail_url] = creative.source_provider
 
-    impressions = (
-        MetricRange(lower=row.impressions_min, upper=row.impressions_max)
-        if row.impressions_min is not None or row.impressions_max is not None
-        else None
-    )
     is_active: bool | None
     if row.status == "active":
         is_active = True
@@ -496,7 +490,6 @@ def row_to_local_search_ad(
         # Use publisher_platforms (new field name matching ADS API contract)
         publisher_platforms=list(row.publisher_platforms),
         media=permitted_media,
-        impressions=impressions,
         relevance=relevance,
         platform=row.platform,
         status=cast(LocalAdStatus, row.status),
@@ -552,11 +545,13 @@ def row_to_local_search_ad(
     if query.filters.estimation_context is not None:
         # Filter/sort projections belong to the exact requested measurement context.
         return ad
-    return _with_observed_analytics(ad, benchmarks or BenchmarkRegistry(), _utc_now())
+    return with_observed_analytics(ad, benchmarks or BenchmarkRegistry(), _utc_now())
 
 
-def _with_observed_analytics(ad: LocalSearchAd, benchmarks: BenchmarkRegistry, now: datetime) -> LocalSearchAd:
-    analytics = observed_analytics(ad, benchmarks, now)
+def with_observed_analytics(
+    ad: LocalSearchAd, benchmarks: BenchmarkRegistry, now: datetime, *, supplemental: bool = False,
+) -> LocalSearchAd:
+    analytics = observed_analytics(ad, benchmarks, now, supplemental=supplemental)
     volume = analytics.estimated_metrics
     return ad.model_copy(update={"analytics": analytics, "estimated_spend_min": volume.estimated_total_spend.lower_bound,
                                 "estimated_spend_max": volume.estimated_total_spend.upper_bound,
@@ -649,7 +644,8 @@ async def load_authorized_stored_ad(
             scoring_config_version=scoring.config_version,
         )
         if rows:
-            reach_history = await AdDetailRepository(session).reach_history(rows[0].id, providers=permitted)
+            reach_history = await AdDetailRepository(session).reach_history(rows[0].id, providers=permitted, now=now,
+                countries=policies.allowed_countries_by_provider())
             ad = row_to_local_search_ad(
                 rows[0],
                 policy_registry=policies,
@@ -693,7 +689,7 @@ async def _load_publication(
             "last_seen_at": observation.observed_at, "status": "unknown",
             "details_checked_at": metadata["details_checked_at"],
         })
-        return _with_observed_analytics(ad, benchmarks, now)
+        return with_observed_analytics(ad, benchmarks, now)
     raise NotFoundError()
 
 

@@ -89,3 +89,64 @@ def test_gateway_ctr_requires_compatible_units_and_geography(unit, scope, value,
                                           end_date=None, observed_at=datetime.now(UTC))
     assert bundle.ctr_min == bundle.ctr_max == expected
     assert bundle.clicks_min == 10
+
+
+def test_delivery_dates_do_not_supply_measurement_scope_or_benchmark_volume():
+    from backend.app.services.analytics.estimation.presentation import (
+        observed_analytics,
+    )
+    from tests.fixtures.estimation import ESTIMATION_NOW, make_benchmark_registry
+    from tests.fixtures.local_search import make_local_search_ad
+
+    ad = make_local_search_ad().model_copy(update={
+        "impressions": NormalizedAd(provider="toolzerhub", library_id="1", impressions_text="1K – 2K").impressions,
+        "currency": "USD", "eu_total_reach": 23, "uk_total_reach": 0,
+    })
+    analytics = observed_analytics(ad, make_benchmark_registry(), ESTIMATION_NOW)
+    assert analytics.estimated_metrics.estimated_total_spend.value is None
+    assert analytics.estimated_metrics.estimated_reach.value is None
+    facts = {m.metric_scope.geographic_scope: m for m in analytics.source_metrics}
+    assert facts["unknown"].lower_bound == 1000
+    assert facts["region:EU"].upper_bound == 23
+    assert facts["region:UK"].upper_bound == 0
+    assert all(m.metric_scope.period_start is None for m in facts.values())
+
+
+def test_same_source_dated_impressions_use_measured_cpm_and_frequency_only():
+    from backend.app.schemas.ads import AdMedia, MetricRange
+    from backend.app.services.analytics.estimation.presentation import (
+        observed_analytics,
+    )
+    from tests.fixtures.estimation import ESTIMATION_NOW, make_benchmark_registry
+    from tests.fixtures.local_search import make_local_search_ad
+
+    ad = make_local_search_ad(provider="toolzerhub").model_copy(update={
+        "impressions": MetricRange(lower=1000, upper=2000), "currency": "USD",
+        "media": [AdMedia(type="image", url="https://example.com/ad.jpg")],
+        "field_provenance": {"impressions": {"metric_scope": "VN", "period_start": "2026-11-01",
+                                               "period_end": "2026-11-30"}},
+        "eu_total_reach": 45,
+    })
+    volume = observed_analytics(ad, make_benchmark_registry(), ESTIMATION_NOW).estimated_metrics
+    assert (volume.estimated_total_spend.lower_bound, volume.estimated_total_spend.upper_bound) == (2, 10)
+    assert (volume.estimated_reach.lower_bound, volume.estimated_reach.upper_bound) == (250, 1000)
+    assert volume.estimated_total_spend.calculation_mode == "ESTIMATED"
+    assert volume.estimated_impressions.calculation_mode == "SOURCE"
+
+
+def test_vn_reach_requires_an_explicit_delivery_scope_and_retains_owner():
+    raw = {"provider": "toolzerhub", "library_id": "100", "total_reach": 0, "country": "VN",
+           "eu_total_reach": 21, "target_countries": ["VN"]}
+    assert NormalizedAd.model_validate(raw).vn_total_reach is None
+    scoped = NormalizedAd.model_validate({**raw, "field_sources": {"total_reach": "crawl_ads"},
+                                          "field_provenance": {"total_reach": {"metric_scope": "country:VN"}}})
+    assert scoped.vn_total_reach == 0 and scoped.global_reach is None
+    assert scoped.field_sources["vn_total_reach"] == "crawl_ads"
+
+
+def test_conflicting_named_delivery_totals_are_not_added_or_selected():
+    base = {"provider": "toolzerhub", "library_id": "42",
+            "total_reach_by_location": [{"location": "VN", "reach": 0}, {"location": "EU", "reach": 20}]}
+    ad = NormalizedAd.model_validate(base)
+    assert (ad.vn_total_reach, ad.eu_total_reach, ad.uk_total_reach) == (0, 20, None)
+    assert NormalizedAd.model_validate({**base, "regional_audience": [{"scope": "VN", "total_reach": 30}]}).vn_total_reach is None

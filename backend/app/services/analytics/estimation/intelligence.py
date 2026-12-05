@@ -75,11 +75,13 @@ def estimate_intelligence(
             classification=item.metric_classification, references=(item.evidence_reference,),
             methodology=f"Source {name}; Base uses range midpoint when not exact.", expires_at=retention_expires_at)
 
+    delivery_registry = benchmarks.delivery_benchmarks()
     selected = {}
 
     def benchmark(kind: BenchmarkKind, unit: str, *, money: bool = False) -> AnalyticsMetric:
         currency = context.currency if money else None
-        item, reason = benchmarks.resolve(kind=kind, context=context, calculated_at=now, publisher_platform=publisher_platform,
+        registry = delivery_registry if kind in ("cpm", "frequency") else benchmarks
+        item, reason = registry.resolve(kind=kind, context=context, calculated_at=now, publisher_platform=publisher_platform,
                                           require_conversion_basis=kind == "conversation_rate")
         if item is None:
             return unavailable(reason, unit=unit, currency=currency)
@@ -141,7 +143,7 @@ def estimate_intelligence(
         legacy[name] = available(estimate.lower_bound, min(estimate.upper_bound, max(estimate.lower_bound, base)), estimate.upper_bound,
             unit="currency" if name == "spend" else "people", currency=estimate.currency,
             references=estimate.evidence_references, methodology=estimate.formula_version + "; Base uses evidenced benchmark or midpoint.",
-            expires_at=estimate.expires_at)
+            expires_at=estimate.expires_at, confidence=estimate.benchmark.confidence_level)
 
     reach = choose(reach, legacy.get("reach", combine(impressions, frequency, operation="divide", unit="people",
         methodology="Reach = Impressions / Frequency; conservative interval division.")))

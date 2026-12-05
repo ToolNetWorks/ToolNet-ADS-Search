@@ -60,6 +60,13 @@ class BenchmarkRegistry:
             sorted((_fingerprint_item(item) for item in self.benchmarks), key=metric_fingerprint)
         )
 
+    def delivery_benchmarks(self) -> "BenchmarkRegistry":
+        """Ad cost and reach estimates require measured CPM/frequency with a dated sample."""
+        return BenchmarkRegistry(tuple(item for item in self.benchmarks
+            if item.kind not in {"cpm", "frequency"}
+            or (item.data_source_type == "OBSERVED" and item.sample_size
+                and item.observation_period_start and item.observation_period_end)))
+
     def resolve(
         self,
         *,

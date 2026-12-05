@@ -48,6 +48,9 @@ def make_metric_benchmark(**overrides: Any) -> MetricBenchmark:
         "methodology": "Synthetic local test arithmetic fixture; never a production benchmark.",
         "benchmark_version": "fixture-cpm-v1", "configuration_version": "fixture-config-v1", "verified": True,
     }
+    if overrides.get("kind", "cpm") in ("cpm", "frequency"):
+        values.update(data_source_type="OBSERVED", sample_size=3,
+                      observation_period_start=date(2026, 10, 1), observation_period_end=date(2026, 10, 31))
     values.update(overrides)
     return MetricBenchmark(**values)
 

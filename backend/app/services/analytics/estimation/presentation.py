@@ -4,15 +4,21 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from backend.app.schemas.analytics import ANALYTICS_VERSION, AdAnalytics, exact_metric
-from backend.app.schemas.metrics import SourceMetric
+from backend.app.schemas.analytics import (
+    ANALYTICS_VERSION,
+    AdAnalytics,
+    SourceMetricState,
+    exact_metric,
+)
+from backend.app.schemas.metrics import MetricComparisonContext, SourceMetric
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.analytics.estimation.context import build_ad_analytics_context
 from backend.app.services.analytics.estimation.intelligence import estimate_intelligence
 from backend.app.services.analytics.estimation.normalization import (
     normalize_metric_evidence,
 )
-from backend.app.services.collector.source_metrics import build_source_metric_evidence
+from backend.app.services.collector.source_metrics import source_metric_bundles
+from backend.app.services.collector.transparency import regional_reach_evidence
 
 if TYPE_CHECKING:
     from backend.app.services.search.local_schemas import LocalSearchAd
@@ -65,17 +71,41 @@ def current_cached_analytics(
 
 
 def observed_analytics(
-    ad: "LocalSearchAd", benchmarks: BenchmarkRegistry, now: datetime
+    ad: "LocalSearchAd", benchmarks: BenchmarkRegistry, now: datetime, *, supplemental: bool = False
 ) -> AdAnalytics:
     previous = ad.analytics
     observed = min(ad.last_seen_at or now, now)
 
     start = _observation_date(ad.start_date)
-    if previous.comparison_context is not None and previous.updated_at is not None:
-        # Repository selected this exact, authorized and current evidence fingerprint.
-        return _add_observation_scores(ad, previous, start)
-    result = _calculate_from_observation(ad, benchmarks, now, observed, start)
-    return _add_observation_scores(ad, result, start)
+    bundles = source_metric_bundles(ad, platform=ad.platform, observed_at=observed)
+    bundles.extend(regional_reach_evidence(ad, platform=ad.platform, observed_at=observed))
+    candidates = [metric for bundle in bundles for metric in normalize_metric_evidence(bundle)
+                  if metric.observed_at <= now]
+    result = previous
+    recalculate = previous.comparison_context is None or previous.updated_at is None
+    if supplemental:
+        # Published facts without measurement dates extend the source list only.
+        cached = [SourceMetric.model_validate(m.model_dump(exclude={"status", "reason_codes"}))
+                  for m in previous.source_metrics]
+        recalculate = any(m.metric_scope.is_comparable and m not in cached for m in candidates)
+        if recalculate:
+            candidates = [*cached, *candidates]
+    if recalculate:
+        result = _calculate_from_observation(ad, benchmarks, now, observed, start, candidates)
+
+    # The comparison context limits arithmetic. Source facts retain their original
+    # market and owner, including when a second provider supplies a regional total.
+    source_states = {(m.source_provider, m.metric_scope.geographic_scope, m.metric_name): m for m in result.source_metrics}
+    for metric in candidates:
+        key = (metric.source_provider, metric.metric_scope.geographic_scope, metric.metric_name)
+        if key in source_states:
+            continue
+        incomplete = metric.lower_bound is None or metric.upper_bound is None
+        source_states[key] = SourceMetricState(**metric.model_dump(),
+            status="INSUFFICIENT_DATA" if incomplete else "UNVERIFIED",
+            reason_codes=("incomplete_source_range" if incomplete else "unverified_source_evidence",))
+    result = result.model_copy(update={"source_metrics": tuple(source_states.values())})
+    return result if supplemental and not recalculate else _add_observation_scores(ad, result, start)
 
 
 def _calculate_from_observation(
@@ -84,13 +114,14 @@ def _calculate_from_observation(
     now: datetime,
     observed: datetime,
     start: date | None,
+    candidates: list[SourceMetric],
 ) -> AdAnalytics:
     end = _observation_date(ad.end_date)
     resolved = build_ad_analytics_context(
         source_provider=ad.provider,
         platform=ad.platform,
         country_code=ad.country_code,
-        benchmarks=benchmarks,
+        benchmarks=benchmarks.delivery_benchmarks(),
         evaluated_at=observed,
         start_date=start or observed.date(),
         end_date=end,
@@ -108,51 +139,30 @@ def _calculate_from_observation(
     if resolved is None:
         return ad.analytics
     context = resolved.context
-    metrics = {}
-    # The legacy list range has no delivery geography unless the source tagged it.
-    scoped_ad = (
-        ad
-        if ad.field_provenance.get("impressions", {}).get("metric_scope")
-        else ad.model_copy(update={"impressions": None})
-    )
-    bundle = build_source_metric_evidence(
-        scoped_ad,
-        platform=ad.platform,
-        country_code=ad.country_code,
-        start_date=start,
-        end_date=end,
-        observed_at=observed,
-    )
-    candidates = list(normalize_metric_evidence(bundle)) if bundle else []
-    if ad.eu_total_reach is not None:
-        candidates.append(
-            SourceMetric(
-                metric_name="eu_total_reach",
-                unit="people",
-                metric_classification="SOURCE_ESTIMATED",
-                lower_bound=Decimal(ad.eu_total_reach),
-                upper_bound=Decimal(ad.eu_total_reach),
-                metric_scope=context.metric_scope.model_copy(
-                    update={"geographic_scope": "region:EU"}
-                ),
-                source_provider=context.source_provider,
-                observed_at=observed,
-                data_quality="partial",
-                evidence_reference=f"stored:{ad.provider}:{ad.library_id}:eu_total_reach",
-            )
-        )
-    for metric in candidates:
+    # Prefer a published volume with an explicit period. Delivery dates and
+    # the query market alone cannot establish a measurement context.
+    priority = {"spend": 3, "impressions": 2, "reach": 1}
+    anchor = max((m for m in candidates if m.metric_scope.is_comparable and m.metric_name in priority
+                  and m.metric_scope.geographic_scope == context.metric_scope.geographic_scope),
+                 key=lambda m: (priority[m.metric_name], m.observed_at), default=None)
+    if anchor is not None:
+        scope = anchor.metric_scope
+        context = MetricComparisonContext(source_provider=anchor.source_provider,
+            metric_scope=scope.model_copy(update={
+                "industry": context.metric_scope.industry,
+                "ad_objective": context.metric_scope.ad_objective,
+            }), currency=anchor.currency or context.currency)
+    metrics: dict[str, SourceMetric] = {}
+    for metric in sorted(candidates, key=lambda m: m.observed_at):
         scope = metric.metric_scope
-        if metric.source_provider != context.source_provider:
+        if (metric.source_provider != context.source_provider
+                or scope.geographic_scope != context.metric_scope.geographic_scope
+                or scope.period_start != context.metric_scope.period_start
+                or scope.period_end != context.metric_scope.period_end
+                or scope.media_type != context.metric_scope.media_type
+                or metric.currency not in (None, context.currency)):
             continue
-        if (
-            scope.geographic_scope == context.metric_scope.geographic_scope
-            and scope.period_start == context.metric_scope.period_start
-            and scope.period_end == context.metric_scope.period_end
-            and scope.platform == context.metric_scope.platform
-        ):
-            metric = metric.model_copy(update={"metric_scope": context.metric_scope})
-        metrics[(metric.metric_scope.key, metric.metric_name)] = metric
+        metrics[metric.metric_name] = metric.model_copy(update={"metric_scope": context.metric_scope})
     return estimate_intelligence(
         source_metrics=list(metrics.values()),
         context=context,

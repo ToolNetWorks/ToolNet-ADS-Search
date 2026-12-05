@@ -163,3 +163,15 @@ async def test_key_never_sent_to_non_internal_or_credential_url(base):
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail("Key recipient forbidden"))) as http:
         provider = CrawlAdsProvider(settings(crawl_ads_base_url=base), http)
         assert await provider.ready() is False
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ({"impressions_text": "< 1K", "impressions_index": 5}, (None, 1000)),
+    ({"impressions_text": None, "impressions_index": 5}, None),
+    ({"impressions_text": "rank 5"}, None),
+])
+def test_document_maps_only_published_impression_text(raw, expected):
+    doc = document()
+    doc["ad"]["impressions_with_index"] = raw
+    ad = normalize_ad(doc)
+    assert ((ad.impressions.lower, ad.impressions.upper) if ad.impressions else None) == expected

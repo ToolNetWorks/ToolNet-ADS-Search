@@ -21,6 +21,52 @@ class MetricRange(BaseModel):
     upper: int | None = Field(default=None, ge=0)
 
 
+def reported_reach_field(scope: object) -> str | None:
+    if not isinstance(scope, str):
+        return None
+    return {
+        "EU": "eu_total_reach", "region:EU": "eu_total_reach",
+        "UK": "uk_total_reach", "GB": "uk_total_reach", "region:UK": "uk_total_reach", "country:GB": "uk_total_reach",
+        "VN": "vn_total_reach", "country:VN": "vn_total_reach", "global": "global_reach", "GLOBAL": "global_reach",
+    }.get(scope)
+
+
+def reported_location(row: dict[str, Any]) -> object:
+    return row.get("scope") or row.get("location") or row.get("key") or row.get("country")
+
+
+def _map_scoped_reach(payload: dict[str, Any]) -> None:
+    """Promote only explicitly labelled delivery totals, preserving field ownership."""
+    owners = dict(payload.get("field_sources") or {})
+    provenance = dict(payload.get("field_provenance") or {})
+    info = provenance.get("total_reach") or {}
+    scope = info.get("metric_scope") if isinstance(info, dict) else None
+    totals = [(reported_reach_field(scope), payload.get("total_reach"), "total_reach")]
+    for key in ("total_reach_by_location", "regional_audience"):
+        rows = payload.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if isinstance(row, dict):
+                totals.append((reported_reach_field(reported_location(row)),
+                               row.get("total_reach", row.get("reach", row.get("value"))), key))
+    for target in {name for name, _, _ in totals if name is not None}:
+        if payload.get(target) is not None:
+            continue
+        amounts = [(amount, key) for name, amount, key in totals if name == target and type(amount) is int and amount >= 0]
+        if len({amount for amount, _ in amounts}) != 1:
+            continue
+        amount, field = amounts[0]
+        payload[target] = amount
+        owner = owners.get(field) or payload.get("provider")
+        if owner:
+            owners[target] = owner
+            payload["field_sources"] = owners
+        if field in provenance:
+            provenance[target] = provenance[field]
+            payload["field_provenance"] = provenance
+
+
 class AdTransparency(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
@@ -51,6 +97,7 @@ class AdTransparency(BaseModel):
     target_countries: list[str] | None = None
     included_locations: list[dict[str, Any]] | None = None
     target_regions: list[dict[str, Any] | str] | None = None
+    vn_total_reach: int | None = Field(default=None, ge=0)
     uk_total_reach: int | None = Field(default=None, ge=0)
     delivery_by_region: list[dict[str, Any]] | None = None
     demographic_distribution: list[dict[str, Any]] | None = None
@@ -128,9 +175,11 @@ class AdTransparency(BaseModel):
         if not isinstance(value, dict):
             return value
         payload = dict(value)
+        _map_scoped_reach(payload)
         if payload.get("spend_min") is None and payload.get("spend_max") is None:
             parsed_spend = parse_money_range(
-                payload.get("spend"), payload.get("currency")
+                payload.get("spend") if payload.get("spend") is not None else payload.get("spend_text"),
+                payload.get("currency")
             )
             if parsed_spend is not None:
                 lower, upper, currency = parsed_spend
