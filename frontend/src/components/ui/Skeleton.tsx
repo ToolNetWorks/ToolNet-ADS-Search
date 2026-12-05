@@ -113,9 +113,9 @@ export function TableSkeleton({ rows = 5, columns = 5 }: { rows?: number; column
   );
 }
 
-export function GridSkeleton({ items = 6, cols = 3 }: { items?: number; cols?: number }) {
+export function GridSkeleton({ items = 6, cols = 3, className }: { items?: number; cols?: number; className?: string }) {
   return (
-    <div className={cn("grid gap-4", `grid-cols-1 sm:grid-cols-2 lg:grid-cols-${cols}`)}>
+    <div className={className ?? cn("grid gap-4", `grid-cols-1 sm:grid-cols-2 lg:grid-cols-${cols}`)}>
       {[...Array(items)].map((_, i) => (
         <Skeleton key={i} variant="card" />
       ))}

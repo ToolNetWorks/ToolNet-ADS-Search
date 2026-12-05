@@ -14,6 +14,7 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  MoreHorizontal,
   Play,
   Store,
 } from "lucide-react";
@@ -26,7 +27,7 @@ import {
 } from "@/lib/format";
 import { PlatformBadgeList } from "@/components/ads/PlatformBadge";
 import { AdDetailEstimateOverview } from "./AdDetailEstimateOverview";
-import { Button, Badge, Card } from "@/components/ui";
+import { Button, Badge, Card, Dropdown, DropdownItem } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { LocalSearchAd } from "@/types/api";
 
@@ -53,14 +54,18 @@ export function AdCardV2({
   const [saving, setSaving] = useState(false);
   const [playingVideo, setPlayingVideo] = useState(false);
   const [mediaLoadError, setMediaLoadError] = useState(false);
+  const [thumbnailError, setThumbnailError] = useState(false);
+  const [mediaLoading, setMediaLoading] = useState(true);
   const [dlState, setDlState] = useState<DownloadUiState>({ status: "idle" });
 
-  const primaryMedia = ad.media[0];
+  const primaryMedia = ad.media.find((media) => safeExternalHref(media.url));
   const hasVideo = ad.media.some((m) => m.type === "video");
   const hasImage = ad.media.some((m) => m.type === "image");
 
   useEffect(() => {
     setMediaLoadError(false);
+    setThumbnailError(false);
+    setMediaLoading(true);
     setPlayingVideo(false);
   }, [ad.library_id, primaryMedia?.url, primaryMedia?.thumbnail_url]);
 
@@ -173,7 +178,7 @@ export function AdCardV2({
   };
 
   return (
-    <Card variant="bordered" padding="md" className="flex flex-col h-full transition-all duration-120 hover:border-[var(--color-primary-border)] hover:shadow-[var(--shadow-md)]">
+    <Card variant="bordered" padding="md" className="flex min-w-0 flex-col h-full transition-all duration-120 hover:border-[var(--color-primary-border)] hover:shadow-[var(--shadow-md)]">
       {/* Top Meta Header */}
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -184,7 +189,7 @@ export function AdCardV2({
             <div className="truncate text-sm font-semibold text-[var(--color-text-primary)]">
               {ad.page_name || "Fanpage chưa rõ tên"}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-text-tertiary)] font-mono">
+            <div className="flex flex-wrap items-center gap-1.5 break-all text-[11px] text-[var(--color-text-tertiary)] font-mono">
               <span>ID: {ad.library_id}</span>
               {ad.country_code && <span>• {ad.country_code}</span>}
             </div>
@@ -213,7 +218,16 @@ export function AdCardV2({
       </div>
 
       {/* Creative Viewer */}
-      <div className="relative mb-3 overflow-hidden rounded-lg border border-[var(--color-border-hairline)] bg-[var(--color-neutral-100)] aspect-video flex items-center justify-center">
+      <div className={cn(
+        "relative mb-3 flex items-center justify-center overflow-hidden rounded-lg bg-[var(--color-neutral-50)]",
+        primaryMedia && !mediaLoadError ? "aspect-video" : "min-h-24 p-3",
+      )}>
+        {primaryMedia && !mediaLoadError && !playingVideo && mediaLoading &&
+          (primaryMedia.type === "image" || (safeThumbUrl && !thumbnailError)) && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--color-neutral-50)]" role="status" aria-label="Đang tải media">
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--color-text-quaternary)]" />
+          </div>
+        )}
         {primaryMedia && safePrimaryUrl && !mediaLoadError ? (
           primaryMedia.type === "video" ? (
             playingVideo ? (
@@ -227,23 +241,27 @@ export function AdCardV2({
               />
             ) : (
               <div className="relative flex h-full w-full items-center justify-center bg-zinc-900">
-                {safeThumbUrl ? (
+                {safeThumbUrl && !thumbnailError ? (
                   <img
                     src={safeThumbUrl}
                     alt={ad.title || `Thumbnail ${ad.library_id}`}
                     loading="lazy"
                     referrerPolicy="no-referrer"
-                    onError={() => setMediaLoadError(true)}
+                    onLoad={() => setMediaLoading(false)}
+                    onError={() => { setThumbnailError(true); setMediaLoading(false); }}
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <Film className="h-8 w-8 text-zinc-400" />
+                  <div className="flex flex-col items-center gap-2 pb-12 text-zinc-300">
+                    <Film className="h-8 w-8" />
+                    <span className="text-xs">{thumbnailError ? "Không tải được ảnh xem trước" : "Video chưa có ảnh xem trước"}</span>
+                  </div>
                 )}
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => setPlayingVideo(true)}
-                  className="absolute bg-black/75 text-white hover:bg-[var(--color-primary)]"
+                  className="absolute bottom-3 bg-black/75 text-white hover:bg-[var(--color-primary)]"
                 >
                   <Play className="h-3.5 w-3.5" />
                   Phát video
@@ -256,6 +274,7 @@ export function AdCardV2({
               alt={ad.title || `Creative ${ad.library_id}`}
               loading="lazy"
               referrerPolicy="no-referrer"
+              onLoad={() => setMediaLoading(false)}
               onError={() => setMediaLoadError(true)}
               className="h-full w-full object-cover"
             />
@@ -397,55 +416,7 @@ export function AdCardV2({
           </div>
         )}
 
-        <div className="flex flex-wrap gap-1.5">
-          {hasVideo && (
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() => void handleDownload("video")}
-              disabled={dlState.status === "authorizing"}
-              className="gap-1"
-            >
-              {dlState.status === "authorizing" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              Tải video
-            </Button>
-          )}
-
-          <Button
-            variant="outline"
-            size="xs"
-            onClick={() => void handleDownload(hasImage ? "image" : "thumbnail")}
-            disabled={dlState.status === "authorizing" || !primaryMedia}
-            className="gap-1"
-          >
-            <ImageIcon className="h-3.5 w-3.5" />
-            {hasImage ? "Tải ảnh" : "Tải thumbnail"}
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => void handleCopyLibraryId()}
-            className="gap-1"
-          >
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? "Đã chép ID" : "Sao chép Library ID"}
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => onFindSimilar?.(ad)}
-            className="gap-1"
-          >
-            <Layers className="h-3.5 w-3.5" />
-            Tìm tương tự
-          </Button>
-
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href={`/ads/${encodeURIComponent(ad.library_id)}?platform=${encodeURIComponent(ad.platform)}`}
             className="inline-flex items-center gap-1 rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-xs font-medium text-[var(--color-primary-on)] hover:bg-[var(--color-primary-hover)]"
@@ -464,42 +435,18 @@ export function AdCardV2({
             <Bookmark className="h-3.5 w-3.5" />
             {saved ? "Đã lưu" : "Lưu"}
           </Button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-[var(--color-text-quaternary)]">
-          <a
-            href={metaLibraryHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 hover:text-[var(--color-text-secondary)]"
+          <Dropdown
+            align="end"
+            trigger={<Button variant="ghost" size="xs" aria-label={`Thêm thao tác cho ${ad.library_id}`}><MoreHorizontal className="h-4 w-4" />Thêm</Button>}
           >
-            Meta Ads Library
-            <ExternalLink className="h-3 w-3" />
-          </a>
-          {safePageHref && (
-            <a
-              href={safePageHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 hover:text-[var(--color-text-secondary)]"
-            >
-              Fanpage
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
-          {safeLandingHref ? (
-            <a
-              href={safeLandingHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 hover:text-[var(--color-text-secondary)]"
-            >
-              Landing Page
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          ) : (
-            <span>Landing Page: không khả dụng</span>
-          )}
+            {hasVideo && <DropdownItem icon={<Download className="h-4 w-4" />} onSelect={() => void handleDownload("video")} disabled={dlState.status === "authorizing"}>Tải video</DropdownItem>}
+            {primaryMedia && <DropdownItem icon={<ImageIcon className="h-4 w-4" />} onSelect={() => void handleDownload(hasImage ? "image" : "thumbnail")} disabled={dlState.status === "authorizing"}>{hasImage ? "Tải ảnh" : "Tải thumbnail"}</DropdownItem>}
+            <DropdownItem icon={copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} onSelect={() => void handleCopyLibraryId()}>{copied ? "Đã chép ID" : "Sao chép Library ID"}</DropdownItem>
+            {onFindSimilar && <DropdownItem icon={<Layers className="h-4 w-4" />} onSelect={() => onFindSimilar(ad)}>Tìm tương tự</DropdownItem>}
+            <DropdownItem asChild><a href={metaLibraryHref} target="_blank" rel="noopener noreferrer">Meta Ads Library<ExternalLink className="h-3 w-3" /></a></DropdownItem>
+            {safePageHref && <DropdownItem asChild><a href={safePageHref} target="_blank" rel="noopener noreferrer">Fanpage<ExternalLink className="h-3 w-3" /></a></DropdownItem>}
+            {safeLandingHref && <DropdownItem asChild><a href={safeLandingHref} target="_blank" rel="noopener noreferrer">Landing Page<ExternalLink className="h-3 w-3" /></a></DropdownItem>}
+          </Dropdown>
         </div>
       </div>
     </Card>

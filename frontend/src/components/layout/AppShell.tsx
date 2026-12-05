@@ -42,6 +42,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const sidebarRef = React.useRef<HTMLElement>(null);
+  const menuTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const closeMenuRef = React.useRef<HTMLButtonElement>(null);
   const { authenticated, user, tenant, subscription, usage, logout } = useAuth();
 
   // Persist sidebar collapsed state (desktop only).
@@ -70,6 +73,71 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setAccountMenuOpen(false);
   }, [pathname]);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+
+    const body = document.body;
+    const root = document.documentElement;
+    const menuTrigger = menuTriggerRef.current;
+    const scrollY = window.scrollY;
+    const previous = {
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflow: body.style.overflow,
+      rootOverflow: root.style.overflow,
+    };
+    // Fixed body also locks background touch scrolling in iOS Safari.
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+    root.style.overflow = "hidden";
+    closeMenuRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(sidebarRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled])',
+      ) ?? []).filter((element) => element.getClientRects().length > 0);
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+        return;
+      }
+      if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    const handleResize = () => {
+      if (window.innerWidth < 1024) return;
+      setMobileMenuOpen(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", handleResize);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", handleResize);
+      Object.assign(body.style, {
+        position: previous.position,
+        top: previous.top,
+        width: previous.width,
+        overflow: previous.overflow,
+      });
+      root.style.overflow = previous.rootOverflow;
+      window.scrollTo(0, scrollY);
+      menuTrigger?.focus({ preventScroll: true });
+    };
+  }, [mobileMenuOpen]);
+
   const searchUsage = usage?.operations.find((op) => op.operation_kind === "search");
   const planName = subscription?.plan.display_name ?? (authenticated ? "Chưa kích hoạt gói" : "Chưa đăng nhập");
   const limit = searchUsage?.cycle_limit ?? searchUsage?.daily_limit;
@@ -88,11 +156,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="flex min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Sidebar Overlay for Mobile */}
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-[var(--z-overlay)] bg-black/30 lg:hidden"
+          data-mobile-overlay
           onClick={() => setMobileMenuOpen(false)}
           aria-hidden="true"
         />
@@ -100,14 +169,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Sidebar */}
       <aside
+        ref={sidebarRef}
+        id="navigation-sidebar"
         className={cn(
-          "fixed left-0 top-0 z-[var(--z-overlay)] h-screen border-r border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)]",
+          "fixed left-0 top-0 z-[var(--z-sidebar)] h-dvh max-w-[calc(100%-3rem)] border-r border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)]",
           "flex w-[var(--sidebar-width)] flex-col transition-transform duration-200 ease-out",
-          "lg:transition-[width] lg:translate-x-0",
+          "lg:visible lg:transition-[width] lg:translate-x-0",
           sidebarCollapsed ? "lg:w-[var(--sidebar-width-collapsed)]" : "lg:w-[var(--sidebar-width)]",
-          mobileMenuOpen ? "translate-x-0" : "-translate-x-full",
+          mobileMenuOpen ? "visible translate-x-0 shadow-xl" : "invisible -translate-x-full",
         )}
         aria-label="Navigation sidebar"
+        role={mobileMenuOpen ? "dialog" : undefined}
+        aria-modal={mobileMenuOpen || undefined}
       >
         <div className="flex h-full flex-col">
           {/* Logo & Brand */}
@@ -132,9 +205,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
             <div className="flex shrink-0 items-center gap-1">
               <button
+                ref={closeMenuRef}
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)] lg:hidden"
+                className="flex h-11 w-11 items-center justify-center rounded-lg text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)] lg:hidden"
                 aria-label="Đóng menu"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -152,7 +226,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           {/* Navigation */}
-          <nav className="flex-1 overflow-y-auto py-4 px-3" aria-label="Main navigation">
+          <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-4 px-3" aria-label="Main navigation">
             <ul className="space-y-1" role="list">
               {NAV_ITEMS.map((item) => {
                 if (item.href === "/campaigns" && pathname.startsWith("/ads/")) return null;
@@ -189,7 +263,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </nav>
 
           {/* Footer: Plan Info & Account */}
-          <div className="border-t border-[var(--color-border-hairline)] p-3">
+          <div className="shrink-0 border-t border-[var(--color-border-hairline)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {authenticated && (
               <div className={cn("space-y-3 mb-3", sidebarCollapsed && "lg:hidden")}>
                 <div className="rounded-lg border border-[var(--color-border-hairline)] bg-[var(--color-neutral-50)] p-3">
@@ -298,25 +372,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content */}
       <div
+        inert={mobileMenuOpen}
         className={cn(
           "flex min-w-0 flex-1 flex-col transition-[margin] duration-200 ease-out",
           sidebarCollapsed ? "lg:ml-[var(--sidebar-width-collapsed)]" : "lg:ml-[var(--sidebar-width)]",
         )}
       >
         {/* Header */}
-        <header className="sticky top-0 z-[var(--z-sticky)] flex h-[var(--header-height)] items-center justify-between border-b border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)]/95 px-4 backdrop-blur lg:px-8">
+        <header className="sticky top-0 z-[var(--z-sticky)] flex h-[var(--header-height)] shrink-0 items-center justify-between border-b border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)] px-4 lg:px-8">
           <div className="flex items-center gap-3">
-            {!mobileMenuOpen && (
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)] lg:hidden"
-                aria-label="Mở menu"
-                aria-expanded="false"
-              >
-                <Menu className="h-5 w-5" aria-hidden="true" />
-              </button>
-            )}
+            <button
+              ref={menuTriggerRef}
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)] lg:hidden"
+              aria-label="Mở menu"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="navigation-sidebar"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
 
             <button
               type="button"
@@ -383,7 +458,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Main */}
-        <main className="mx-auto w-full max-w-[var(--container-max)] flex-1 px-4 py-6 lg:px-8">
+        <main className="mx-auto min-w-0 w-full max-w-[var(--container-max)] flex-1 px-4 py-6 lg:px-8">
           {children}
         </main>
       </div>

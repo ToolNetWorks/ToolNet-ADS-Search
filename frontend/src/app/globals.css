@@ -5,15 +5,42 @@
  * Minimal global styles, all design tokens in tokens.css
  */
 
-/* Font variables from next/font */
-:root {
-  --font-inter: var(--font-sans);
-  --font-jetbrains-mono: var(--font-mono);
-}
-
 /* Ensure full height layout */
 html,
 body,
 #__next {
   height: 100%;
+}
+
+/* Safari zooms focused controls below 16px, which makes the page appear shrunk
+   after closing the keyboard. Preserve pinch zoom and size the controls. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Leave room for readable cards beside the desktop sidebar. */
+.ads-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+@media (min-width: 768px) {
+  .ads-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1200px) {
+  .ads-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1600px) {
+  .ads-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1920px) {
+  .ads-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }

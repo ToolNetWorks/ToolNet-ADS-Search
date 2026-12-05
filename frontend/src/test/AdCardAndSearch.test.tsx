@@ -6,6 +6,7 @@ import { AudienceDelivery, deliveryRows } from "@/components/ads/AudienceIntelli
 import { AdDetailEstimateOverview } from "@/components/ads/AdDetailEstimateOverview";
 import { AdDetailEstimateDetailPanel } from "@/components/ads/AdDetailEstimateDetailPanel";
 import { AdCard } from "@/components/ads/AdCard";
+import { AdCardV2 } from "@/components/ads/AdCardV2";
 import { SearchWorkspace } from "@/components/search/SearchWorkspace";
 import * as AuthContext from "@/context/AuthContext";
 import { customerApi, ApiClientError } from "@/lib/api";
@@ -262,6 +263,35 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
     const adWithoutMedia = makeAd({ media: [], creative_media_types: [] });
     render(<AdCard ad={adWithoutMedia} />);
     expect(screen.getByText(/Nguồn không cung cấp media/i)).toBeInTheDocument();
+  });
+
+  it("keeps a video playable when its thumbnail fails", () => {
+    render(<AdCardV2 ad={makeAd()} />);
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.getByText("Không tải được ảnh xem trước")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Phát video" }));
+    expect(document.querySelector("video")).toHaveAttribute("src", "https://video.xx.fbcdn.net/v/test.mp4");
+  });
+
+  it("uses an available source image after an invalid URL and resolves loading", () => {
+    render(<AdCardV2 ad={makeAd({ media: [
+      { type: "image", url: "javascript:invalid" },
+      { type: "image", url: "https://scontent.xx.fbcdn.net/img.jpg" },
+    ] })} />);
+    const image = screen.getByRole("img");
+    expect(image).toHaveAttribute("src", "https://scontent.xx.fbcdn.net/img.jpg");
+    expect(screen.getByRole("status", { name: "Đang tải media" })).toBeInTheDocument();
+    fireEvent.load(image);
+    expect(screen.queryByRole("status", { name: "Đang tải media" })).toBeNull();
+    fireEvent.error(image);
+    expect(screen.getByText(/URL CDN đã hết hạn/)).toBeInTheDocument();
+  });
+
+  it("does not invent an image when the source has no media", () => {
+    render(<AdCardV2 ad={makeAd({ media: [], creative_media_types: [] })} />);
+    expect(screen.getByText("Nguồn không cung cấp media")).toBeInTheDocument();
+    expect(document.querySelector("img, video")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Tải ảnh|Tải thumbnail/ })).toBeNull();
   });
 });
 

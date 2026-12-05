@@ -18,7 +18,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
     const selectId = providedId || generatedId;
 
     return (
-      <div className={cn("w-full", fullWidth && "max-w-full")}>
+      <div className={cn("min-w-0 w-full", fullWidth && "max-w-full")}>
         {label && (
           <label
             htmlFor={selectId}

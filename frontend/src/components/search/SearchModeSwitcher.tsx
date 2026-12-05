@@ -28,7 +28,7 @@ export function SearchModeSwitcher({ inputMethod, onMethodChange }: SearchModeSw
             type="button"
             onClick={() => onMethodChange(mode.id)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+              "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors sm:px-3 sm:text-xs",
               active
                 ? "bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs"
                 : "text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"

@@ -40,7 +40,7 @@ export function MediaInput({
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary-subtle)] text-[var(--color-primary)]">
               <ImageIcon className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0 break-words">
               <div className="text-sm font-medium text-[var(--color-text-primary)]">
                 Tải lên ảnh sản phẩm (JPEG/PNG/WebP tối đa 10 MiB)
               </div>
@@ -49,13 +49,13 @@ export function MediaInput({
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:items-center">
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"
               onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
               className={cn(
-                "text-xs text-[var(--color-text-secondary)]",
+                "min-w-0 w-full text-xs text-[var(--color-text-secondary)]",
                 "file:mr-2 file:rounded-md file:border file:border-[var(--color-border-hairline)] file:bg-[var(--color-bg-surface)] file:px-3 file:py-1.5 file:text-xs file:font-medium"
               )}
             />
@@ -136,7 +136,7 @@ export function MediaInput({
               />
             </div>
           </div>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
             <span className="text-xs text-[var(--color-text-tertiary)]">
               Trích xuất tối đa 3–4 frame chính; chỉ hoạt động khi adapter & AI vision được bật.
             </span>

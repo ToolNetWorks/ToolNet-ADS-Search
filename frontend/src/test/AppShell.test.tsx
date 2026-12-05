@@ -20,6 +20,7 @@ describe("AppShell navigation regressions", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     vi.spyOn(AuthContext, "useAuth").mockReturnValue({
       loading: false,
       authenticated: true,
@@ -61,11 +62,26 @@ describe("AppShell navigation regressions", () => {
     expect(aside.className).toContain("translate-x-0");
     expect(aside.className).not.toContain("-translate-x-full");
     expect(document.querySelector(".fixed.inset-0.bg-black\\/30")).not.toBeNull();
+    expect(document.body.style.position).toBe("fixed");
+    expect(document.documentElement.style.overflow).toBe("hidden");
 
     fireEvent.click(screen.getByRole("button", { name: "Đóng menu" }));
 
     expect(screen.getByRole("button", { name: "Mở menu" })).toHaveAttribute("aria-expanded", "false");
     expect(aside.className).toContain("-translate-x-full");
+    expect(document.body.style.position).toBe("");
+    expect(document.documentElement.style.overflow).toBe("");
+  });
+
+  it("closes on Escape and restores background scrolling and menu focus", () => {
+    render(<AppShell><div>Nội dung</div></AppShell>);
+    const trigger = screen.getByRole("button", { name: "Mở menu" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("dialog")).toHaveAttribute("aria-modal", "true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.style.overflow).toBe("");
+    expect(trigger).toHaveFocus();
   });
 
   it("keeps desktop collapse reversible and moves the content margin", () => {

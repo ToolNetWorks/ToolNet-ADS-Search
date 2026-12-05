@@ -5,7 +5,6 @@ import { AdCardV2 } from "@/components/ads/AdCardV2";
 import { Button } from "@/components/ui";
 import { GridSkeleton } from "@/components/ui";
 import { EmptySearchState, ErrorState } from "@/components/ui";
-import { cn } from "@/lib/cn";
 import type { LocalSearchAd } from "@/types/api";
 
 interface SearchResultsProps {
@@ -35,7 +34,7 @@ export function SearchResults({
 }: SearchResultsProps) {
   // Show skeleton while loading initial results
   if (busy) {
-    return <GridSkeleton items={6} cols={3} />;
+    return <GridSkeleton items={6} className="ads-grid" />;
   }
 
   // Show error state if there's an error and no items
@@ -63,15 +62,7 @@ export function SearchResults({
     <div className="space-y-4">
       {/* Results Grid */}
       <div
-        className={cn(
-          "grid gap-4",
-          "grid-cols-1",
-          "sm:grid-cols-2",
-          "md:grid-cols-2",
-          "lg:grid-cols-3",
-          "xl:grid-cols-4",
-          "2xl:grid-cols-5"
-        )}
+        className="ads-grid"
         role="list"
         aria-label="Kết quả quảng cáo"
       >

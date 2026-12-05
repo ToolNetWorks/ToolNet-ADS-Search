@@ -46,7 +46,7 @@ interface DropdownItemProps extends React.ComponentPropsWithoutRef<typeof Dropdo
   disabled?: boolean;
 }
 
-export function DropdownItem({ className, icon, shortcut, disabled, children, ...props }: DropdownItemProps) {
+export function DropdownItem({ className, icon, shortcut, disabled, children, asChild, ...props }: DropdownItemProps) {
   return (
     <DropdownMenuPrimitive.Item
       className={cn(
@@ -57,11 +57,14 @@ export function DropdownItem({ className, icon, shortcut, disabled, children, ..
         className
       )}
       disabled={disabled}
+      asChild={asChild}
       {...props}
     >
-      {icon && <span className="h-4 w-4 flex-shrink-0">{icon}</span>}
-      <span className="truncate flex-1">{children}</span>
-      {shortcut && <span className="ml-auto text-[11px] text-[var(--color-text-quaternary)]">{shortcut}</span>}
+      {asChild ? children : <>
+        {icon && <span className="h-4 w-4 flex-shrink-0">{icon}</span>}
+        <span className="truncate flex-1">{children}</span>
+        {shortcut && <span className="ml-auto text-[11px] text-[var(--color-text-quaternary)]">{shortcut}</span>}
+      </>}
     </DropdownMenuPrimitive.Item>
   );
 }

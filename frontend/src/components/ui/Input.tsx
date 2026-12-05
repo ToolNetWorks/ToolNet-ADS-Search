@@ -18,7 +18,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
     const inputId = providedId || generatedId;
 
     return (
-      <div className={cn("w-full", fullWidth && "max-w-full")}>
+      <div className={cn("min-w-0 w-full", fullWidth && "max-w-full")}>
         {label && (
           <label
             htmlFor={inputId}

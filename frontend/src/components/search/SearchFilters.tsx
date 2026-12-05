@@ -62,11 +62,9 @@ interface SearchFiltersProps {
 
   // Loading states
   busy: boolean;
-  loadingMore: boolean;
 
   // Actions
   onSearch: (e: React.FormEvent) => void;
-  onRefresh: () => void;
 }
 
 export function SearchFilters({
@@ -106,9 +104,7 @@ export function SearchFilters({
   activeFilters,
   onClearAllFilters,
   busy,
-  loadingMore,
   onSearch,
-  onRefresh,
 }: SearchFiltersProps) {
   const hasActiveFilters = activeFilters.length > 0;
 
@@ -116,7 +112,7 @@ export function SearchFilters({
     <div className="space-y-4">
       {/* Search Input Row */}
       <form className="flex flex-col gap-2 sm:flex-row" onSubmit={onSearch}>
-        <div className="relative flex-1">
+        <div className="relative min-w-0 flex-1">
           <svg
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-quaternary)]"
             fill="none"
@@ -268,7 +264,7 @@ export function SearchFilters({
               key={filter.key}
               variant="primary"
               size="sm"
-              className="gap-1"
+              className="max-w-full gap-1 whitespace-normal break-words"
             >
               {filter.label}
               <button
@@ -390,7 +386,7 @@ export function SearchFilters({
           </div>
           <div>
             <Input
-              label={`Burst Index min ${!canAdvanced && "(Gói trả phí)"}`}
+              label={`Burst Index min${canAdvanced ? "" : " (Gói trả phí)"}`}
               type="number"
               min={0}
               max={100}
@@ -429,33 +425,6 @@ export function SearchFilters({
           </div>
         </div>
       )}
-
-      {/* Refresh Button */}
-      <div className="flex items-center justify-end">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onRefresh}
-          disabled={busy || loadingMore}
-          className="border-[var(--color-primary)] text-[var(--color-primary)] hover:bg-[var(--color-primary-subtle)]"
-        >
-          <svg
-            className={cn("h-3.5 w-3.5", (busy || loadingMore) && "animate-spin")}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-            />
-          </svg>
-          Làm mới quảng cáo
-        </Button>
-      </div>
     </div>
   );
 }

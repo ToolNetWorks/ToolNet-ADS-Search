@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
 /*
  * ToolNet ADS Search — Design System Tokens
  * Premium Modern SaaS Design System
@@ -57,8 +62,8 @@
   --bg-inverse: var(--color-neutral-900);
 
   /* Semantic Borders */
-  --border-hairline: var(--color-neutral-200);
-  --border-default: var(--color-neutral-300);
+  --border-hairline: var(--color-neutral-100);
+  --border-default: var(--color-neutral-200);
   --border-strong: var(--color-neutral-400);
   --border-focus: var(--color-primary);
   --border-error: var(--color-error);
@@ -71,6 +76,19 @@
   --text-inverse: var(--color-neutral-0);
   --text-link: var(--color-primary);
   --text-link-hover: var(--color-primary-hover);
+
+  /* Existing components use color-prefixed semantic tokens. Keep both public
+     spellings bound to one palette so an unset variable cannot erase a surface. */
+  --color-bg-surface: var(--bg-surface);
+  --color-border-hairline: var(--border-hairline);
+  --color-border-default: var(--border-default);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-tertiary: var(--text-tertiary);
+  --color-text-quaternary: var(--text-quaternary);
+  --color-text-link: var(--text-link);
+  --color-text-link-hover: var(--text-link-hover);
+  --color-focus: var(--border-focus);
 
   /* Status Colors */
   --color-success: #16a34a;
@@ -89,6 +107,7 @@
 
   --color-error: #dc2626;
   --color-error-hover: #b91c1c;
+  --color-error-active: #991b1b;
   --color-error-subtle: #fef2f2;
   --color-error-border: #fecaca;
   --color-error-text: #991b1b;
@@ -200,6 +219,7 @@
   --z-dropdown: 100;
   --z-sticky: 200;
   --z-overlay: 300;
+  --z-sidebar: 310;
   --z-modal: 400;
   --z-popover: 500;
   --z-tooltip: 600;
@@ -211,7 +231,7 @@
   --header-height: 3.5rem;        /* 56px */
   --sidebar-width: 16rem;         /* 256px */
   --sidebar-width-collapsed: 4rem; /* 64px */
-  --container-max: 80rem;         /* 1280px */
+  --container-max: 120rem;        /* Room for up to five readable ad cards */
   --container-narrow: 64rem;      /* 1024px */
 }
 
@@ -242,8 +262,8 @@ body {
 
 /* Focus visible for accessibility */
 :focus-visible {
-  outline: none;
-  ring: var(--focus-ring);
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 button,

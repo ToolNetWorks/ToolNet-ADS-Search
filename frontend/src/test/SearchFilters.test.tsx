@@ -44,9 +44,7 @@ function renderFilters(onSearch: (event: React.FormEvent) => void) {
       activeFilters={[]}
       onClearAllFilters={noop}
       busy={false}
-      loadingMore={false}
       onSearch={onSearch}
-      onRefresh={noop}
     />,
   );
 }

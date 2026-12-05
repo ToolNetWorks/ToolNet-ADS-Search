@@ -676,7 +676,7 @@ export function SearchWorkspaceV2() {
   return (
     <div className="space-y-6">
       {/* Search Header Card */}
-      <section className="rounded-xl border border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)] p-5">
+      <section className="space-y-4 rounded-xl border border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)] p-4 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-[var(--color-text-primary)]">
@@ -769,9 +769,7 @@ export function SearchWorkspaceV2() {
           activeFilters={activeFilters}
           onClearAllFilters={clearAllFilters}
           busy={busy}
-          loadingMore={loadingMore}
           onSearch={handleSearchSubmit}
-          onRefresh={handleRefreshDiscovery}
         />
       </section>
 
