@@ -130,15 +130,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               </div>
             </Link>
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-tertiary)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)] transition-colors lg:flex"
-              aria-label={sidebarCollapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
-              aria-expanded={!sidebarCollapsed}
-            >
-              {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)] lg:hidden"
+                aria-label="Đóng menu"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-tertiary)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)] transition-colors lg:flex"
+                aria-label={sidebarCollapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
+                aria-expanded={!sidebarCollapsed}
+              >
+                {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
           {/* Navigation */}
@@ -296,15 +306,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Header */}
         <header className="sticky top-0 z-[var(--z-sticky)] flex h-[var(--header-height)] items-center justify-between border-b border-[var(--color-border-hairline)] bg-[var(--color-bg-surface)]/95 px-4 backdrop-blur lg:px-8">
           <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)] lg:hidden"
-              aria-label={mobileMenuOpen ? "Đóng menu" : "Mở menu"}
-              aria-expanded={mobileMenuOpen}
-            >
-              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </button>
+            {!mobileMenuOpen && (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)] lg:hidden"
+                aria-label="Mở menu"
+                aria-expanded="false"
+              >
+                <Menu className="h-5 w-5" aria-hidden="true" />
+              </button>
+            )}
 
             <button
               type="button"

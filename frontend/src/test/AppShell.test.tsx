@@ -57,7 +57,7 @@ describe("AppShell navigation regressions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Mở menu" }));
 
-    expect(screen.getByRole("button", { name: "Đóng menu" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Đóng menu" })).toBeInTheDocument();
     expect(aside.className).toContain("translate-x-0");
     expect(aside.className).not.toContain("-translate-x-full");
     expect(document.querySelector(".fixed.inset-0.bg-black\\/30")).not.toBeNull();
