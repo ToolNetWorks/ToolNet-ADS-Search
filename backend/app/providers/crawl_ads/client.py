@@ -173,12 +173,7 @@ class CrawlAdsProvider:
 
     async def search_ads(self, *, keyword: str, country: str, active_status: str = "active",
                          media_type: str = "all", page_size: int = 10, cursor: str | None = None,
-                         offset: int = 0, cache_only: bool = False) -> dict[str, Any] | None:
-        # Crawl Ads API doesn't support offset; offset is handled client-side by the caller.
-        # Only fetch from API on first page (offset=0); subsequent pages return None
-        # to signal the caller should use local search results instead.
-        if offset > 0:
-            return None
+                         cache_only: bool = False) -> dict[str, Any] | None:
         params: Params = {"query": keyword, "country": country, "active_status": active_status,
                           "media_type": media_type, "limit": page_size, "include_details": False}
         if cursor:
