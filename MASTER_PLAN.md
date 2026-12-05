@@ -251,47 +251,49 @@ Nền tảng ADS Intelligence cho khách hàng thuê theo tháng: tìm quảng c
 **CUSTOMER TASK 01: HOÀN TẤT.** Multi-source parallel backend search (Crawl Ads + Meta Official + ToolNet ADS Gateway) triển khai, nghiệm thu live và commit.
 
 ### Triển khai & Nghiệm thu Live (05/12/2026, 13:05 UTC+7)
-- Backend image: `toolnet/ads-search-backend:e5ad956` (source commit `e5ad956`)
+- Backend image: `toolnet/ads-search-backend:67ace6e` (source commit `67ace6e`)
 - 6/6 container production healthy
 - Tài khoản nghiệm thu: `toolnetadssearch@gmail.com` (plan `acceptance`, 100 search/day, 2 upstream/day)
 
 | Query | HTTP | Merged | Providers | Images | Videos | Creative Media | Targeting | Load More |
 |-------|------|--------|-----------|--------|--------|----------------|-----------|-----------|
-| Áo nam | 200 | 20 | crawl_ads(20), toolzerhub(3) | 13 | 7 | 19 | 20 | 200 (0 new) |
+| Áo nam | 200 | 20 | crawl_ads(20), toolzerhub(3) | 13 | 7 | 19 | 20 | 200 (0 new — crawl exhausted, gateway exhausted) |
 | Áo thun | 200 | 10 | local only (upstream skipped) | — | — | — | 10 | — |
-| Quần jean | 200 | 8 | crawl_ads(8), toolzerhub(2) | — | — | 8 | 8 | 200 (0 new) |
-| Mỹ phẩm | 200 | 20 | crawl_ads(20), toolzerhub(8) | 13 | 7 | 19 | 20 | 200 (0 new) |
-| Nước hoa | 200 | 20 | crawl_ads(20) | 9 | 12 | 20 | 20 | 200 (0 new) |
-| Lee Boutique | 200 | 20 | crawl_ads(20) | 2 | 18 | 20 | 20 | 200 (0 new) |
+| Quần jean | 200 | 21 | crawl_ads(20), toolzerhub(3) | 9 | 12 | 21 | 21 | 200 (10 new from toolzerhub) |
+| Mỹ phẩm | 200 | 20 | crawl_ads(20), toolzerhub(3) | 13 | 7 | 19 | 20 | 200 (0 new — both exhausted) |
+| Nước hoa | 200 | 24 | crawl_ads(20), toolzerhub(4) | 11 | 14 | 24 | 24 | 200 (1 new from toolzerhub) |
+| Lee Boutique | 200 | 21 | crawl_ads(20), toolzerhub(1) | 2 | 19 | 21 | 21 | 200 (1 new from toolzerhub) |
 
 **Latency**: 2.4–8.5s/page (fan-out parallel, upstream timeout 8s).
 **API Cost/query**: Crawl Ads 1 request; Gateway 1 request (page_size capped at 10); Meta 0 (VN market not eligible).
 
-### Load More Behavior
-Returns HTTP 200 with 0 new upstream results (graceful degradation):
-- Crawl Ads: only fetches page 1 (cursor doesn't advance — API limitation, handled client-side)
-- Gateway: returns 503 `GatewayUnavailableError` (service unavailable, infra issue)
+### Load More Behavior (FIXED - Real Pagination)
+Returns HTTP 200 with new unique IDs when upstream has data:
+- Crawl Ads: cursor advances but returns duplicate library_ids (API limitation); exhaustion detection stops redundant calls after page 1
+- Gateway (auto → toolzerhub): cursor-based pagination works; returns new results on subsequent pages
 - Meta Official: not eligible for VN commercial market
-No errors; cursor expires cleanly.
+- Parallel cursor compressed with gzip to stay within 32768 char schema limit
+- `exhausted_providers` tracking prevents re-calling sources that return only duplicates
 
 ### Key Implementation Files
-- `backend/app/services/search/parallel.py` — ParallelSearchService (asyncio fan-out, merge by Library ID, smart enrichment, offset-based pagination for Crawl/Gateway, cursor-based for Meta)
-- `backend/app/services/search/orchestration.py` — Orchestrator wiring, gateway fallback with parallel state offsets
+- `backend/app/services/search/parallel.py` — ParallelSearchService (asyncio fan-out, merge by Library ID, smart enrichment, cursor-based pagination for all providers, exhaustion detection, gzip-compressed cursor)
+- `backend/app/services/search/orchestration.py` — Orchestrator wiring, gateway fallback with parallel state cursors
 - `backend/app/services/search/customer.py` — Cursor decode/strip, quota/idempotency per cursor page
 - `backend/app/services/search/strategy.py` — `parallel.v1.` cursor passthrough for Load More
 - `backend/app/services/search/media_policy.py` — Shared media projection helper
-- `backend/app/providers/crawl_ads/client.py` — Offset-gated fetch (returns None for offset > 0)
-- `backend/app/providers/gateway/client.py` — page_size capped at 10, offset as cursor string
+- `backend/app/providers/crawl_ads/client.py` — Cursor-based fetch (returns cursor from API)
+- `backend/app/providers/gateway/client.py` — page_size capped at 10, cursor string passthrough
 - `backend/app/services/search/enrichment.py` — `merge_official_ad`, `missing_groups`
 
 ### Tests
 - Full pytest: **1178 passed, 104 skipped**
-- Parallel search unit tests: 5/5 pass (merge, media/creative/EU-UK Reach preservation, provider attribution, cursor round-trip, Load More)
+- Parallel search unit tests: 5/5 pass (merge, media/creative/EU-UK Reach preservation, provider attribution, cursor round-trip, Load More with exhaustion)
 - Ruff/Mypy scoped: clean
 
 ### Limitations
 - Crawl Ads only eligible for VN; Meta Official only for commercial markets (EU/UK/US/CA/AU/NZ/JP/KR/SG/MY/ID/TH)
-- Gateway (toolzerhub/serpapi) currently 503 — infra issue to resolve separately
+- Crawl Ads API returns duplicates on subsequent pages (exhaustion detection handles this)
+- Gateway (toolzerhub/serpapi) returns limited pages for some queries
 - EU/UK Reach = 0 for VN queries (expected — only Meta Official has EU/UK reach)
 
 ### Documentation
