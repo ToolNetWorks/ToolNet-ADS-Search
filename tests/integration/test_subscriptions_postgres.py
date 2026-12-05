@@ -24,6 +24,7 @@ from backend.app.repositories.subscriptions import UsageMeteringRepository
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.schemas.media_download import MediaDownloadRequestRecord
 from backend.app.schemas.search import SearchQuery
+from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.auth import AuthService, PostgresRateLimiter, RegisterRequest
 from backend.app.services.matching import (
     ProductMatchingService,
@@ -658,6 +659,9 @@ async def test_pg_ai_search_routes_reserve_quota_and_reject_duplicate_idempotenc
     app.dependency_overrides[deps.get_video_recognition_service] = lambda: mock_video
     app.dependency_overrides[deps.get_video_pipeline_service] = lambda: mock_pipeline
     app.dependency_overrides[deps.get_local_search_service] = lambda: mock_local
+    # The route must never open the configured production database while this
+    # test runs against the isolated PostgreSQL database.
+    app.dependency_overrides[deps.get_active_benchmark_registry] = lambda: BenchmarkRegistry()
 
     buf = BytesIO()
     Image.new("RGB", (8, 8), color=(10, 20, 30)).save(buf, format="PNG")
