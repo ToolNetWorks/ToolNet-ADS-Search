@@ -27,7 +27,7 @@ function PerformanceMetric({ spend, base, low, high, unit, compact }: {
   return <div className={`@container row-span-4 grid min-w-0 grid-rows-subgrid gap-y-0 rounded-xl border border-slate-200/80 ${compact ? "p-2.5" : "p-3 sm:p-5"} ${spend ? "bg-indigo-50/50" : "bg-teal-50/50"}`}>
     <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
       <Icon aria-hidden="true" className={`hidden size-3.5 shrink-0 @[9rem]:block ${spend ? "text-indigo-600" : "text-teal-700"}`} />
-      {spend ? "Chi tiêu mô phỏng" : "Tiếp cận mô phỏng"}
+      {spend ? "Chi tiêu" : "Tiếp cận"}
     </dt>
     <dd className="mt-2 flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
       <strong className={`min-w-0 break-words font-semibold leading-none tracking-tight text-slate-950 ${compact ? "text-[clamp(1.125rem,15cqw,1.6rem)]" : "text-[clamp(1.35rem,13cqw,2.4rem)]"}`}>
@@ -82,6 +82,6 @@ export function AdDeliveryScenario({ result, compact = false }: { result: Predic
       <PerformanceMetric spend base={result.estimated_spend_base} low={result.estimated_spend_min} high={result.estimated_spend_max} unit={result.currency} compact={compact} />
       <PerformanceMetric base={result.estimated_reach_base} low={result.estimated_reach_min} high={result.estimated_reach_max} unit="người" compact={compact} />
     </dl>
-    <p className="mt-2 text-[11px] leading-snug text-slate-500">Số mô phỏng có thể khác kết quả thực tế.</p>
+    <p className="mt-2 text-[11px] leading-snug text-slate-500">Ước tính theo giả định, chưa được kiểm chứng.</p>
   </section>;
 }

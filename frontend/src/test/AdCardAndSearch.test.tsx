@@ -400,6 +400,9 @@ it("displays the same simulated amounts on cards and detail and discloses assump
   for (const Card of [AdCard, AdCardV2]) {
     const card = render(<Card ad={ad} />);
     expect(screen.getByRole("heading", { name: "Ước tính hiệu suất" })).toBeVisible();
+    expect(screen.getByText("Chi tiêu", { selector: "dt" })).toBeVisible();
+    expect(screen.getByText("Tiếp cận", { selector: "dt" })).toBeVisible();
+    expect(screen.getByText("Ước tính theo giả định, chưa được kiểm chứng.")).toBeVisible();
     expect(screen.getByText("Chi tiêu do nguồn công bố")).toBeVisible();
     expect(screen.getByText("4", { selector: "strong" })).toBeVisible();
     expect(screen.getByText("1 – 12")).toBeVisible();
@@ -411,6 +414,9 @@ it("displays the same simulated amounts on cards and detail and discloses assump
     card.unmount();
   }
   const view = render(<><AdDetailEstimateOverview ad={ad} /><AdDetailEstimateDetailPanel ad={ad} /></>);
+  expect(screen.getByText("Chi tiêu", { selector: "dt" })).toBeVisible();
+  expect(screen.getByText("Tiếp cận", { selector: "dt" })).toBeVisible();
+  expect(screen.getByText("Ước tính theo giả định, chưa được kiểm chứng.")).toBeVisible();
   expect(screen.getByText("4", { selector: "strong" })).toBeVisible();
   expect(screen.getByText("500", { selector: "strong" })).toBeVisible();
   expect(view.container.querySelector("form, input, table, details")).toBeNull();

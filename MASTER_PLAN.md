@@ -1,5 +1,9 @@
 # ToolNet ADS Search — MASTER PLAN
 
+## Customer Frontend — Chuẩn hóa nhãn chi tiêu và tiếp cận, 05/12/2026
+
+**Đã triển khai production và nghiệm thu nội dung.** Đổi đồng nhất nhãn thành **Chi tiêu**, **Tiếp cận** và lưu ý **Ước tính theo giả định, chưa được kiểm chứng.** trong component dùng chung của trang chủ, kết quả tìm kiếm, quảng cáo đã lưu và chi tiết quảng cáo. Giữ phương pháp/giả định/nguồn trong cửa sổ thông tin hiện có. Runtime chỉ thay ba chuỗi; giao diện, công thức, số liệu, backend và database giữ nguyên, không thêm tính năng. TypeScript/ESLint, Vitest **34/34**, production Docker build và full pytest offline **1.190 passed, 106 skipped** đạt. Chỉ frontend được recreate với image `customer-metric-copy-20261205`; sáu container healthy, health/readiness công khai HTTP 200. Chromium desktop/WebKit mobile kiểm tra bốn khu vực bằng fixture chặn API tại trình duyệt: **8/8 đạt**, giữ số và khoảng giá trị, không tràn ngang; cửa sổ phương pháp mở/đóng và trả focus đúng. Cảnh báo WebKit RSC prefetch ghi riêng trong [báo cáo và bằng chứng](docs/CUSTOMER_02_2_PREDICTIVE_INTELLIGENCE.md#chuẩn-hóa-nội-dung-customer-frontend--05122026). Bản sửa và bằng chứng được chốt cùng commit trên `main`. Giữ nguyên 19 TASK chính và v0.3; TASK 04 IN PROGRESS, SePay DEFERRED.
+
 ## Customer Task 02.2 — Predictive Advertising Intelligence V1, 05/12/2026
 
 Card và trang chi tiết tự tính kịch bản chi tiêu và tiếp cận Min / Base / Max từ kỳ chạy, giả định phân phối, CPM, tần suất và nhóm creative quan sát được. Khách hàng có thể điều chỉnh ba mức và xem phương pháp, nguồn, độ tin cậy. Kiểm tra production trên cùng 6 quảng cáo VN và 6 quảng cáo PL có đủ sáu trường kịch bản ở 12/12. Cả 12 thiếu lịch sử hợp lệ cho Burst Index và Scaling Score. Dữ liệu hiệu chỉnh được cấp quyền và phép đo sai số thuộc V2. [Phương pháp và kết quả nghiệm thu](docs/CUSTOMER_02_2_PREDICTIVE_INTELLIGENCE.md)
