@@ -231,9 +231,15 @@ def _duration_for_active(
 def _unverified_active_duration(
     *, start_date: date, end_date: date | None, report_date: date, tz_clean: str
 ) -> RunningDurationAssessment:
+    # Calendar span is always computable from start_date to report_date (or end_date if earlier)
+    # but running_days remains None since status is not verified fresh.
+    if end_date is not None and end_date < report_date:
+        span = (end_date - start_date).days + 1
+    else:
+        span = (report_date - start_date).days + 1
     return RunningDurationAssessment(
         running_days=None,
-        calendar_span_days=None,
+        calendar_span_days=span,
         confirmed_active_days=0,
         is_continuous_verified=False,
         continuous_delivery_claimed=False,
@@ -243,7 +249,7 @@ def _unverified_active_duration(
         report_cutoff_date=report_date,
         timezone_name=tz_clean,
         data_quality="stale_or_unverified_active_status",
-        note="ACTIVE status is stale or lacks a recent source observation; duration is null.",
+        note="ACTIVE status is stale or lacks a recent source observation; running_days is null; calendar_span_days reflects schedule only.",
     )
 
 
