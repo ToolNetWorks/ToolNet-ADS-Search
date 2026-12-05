@@ -51,6 +51,7 @@ class LocalFirstStrategy:
         settings: Settings,
         has_search_service: bool,
         has_collector_service: bool,
+        is_parallel_page: bool = False,
     ) -> StrategyDecision:
         mode = request.execution_mode or settings.local_search_default_mode
         is_sufficient = (
@@ -80,7 +81,11 @@ class LocalFirstStrategy:
                 exc=UnsupportedFilterError("keyword"),
             )
 
-        if request.query.cursor is not None:
+        if (
+            request.query.cursor is not None
+            and not request.query.cursor.startswith("parallel.v1.")
+        ):
+            # Only parallel cursors may continue into upstream Load More.
             return self._blocked(
                 mode=mode,
                 reason="skipped_cursor_pagination",
@@ -88,7 +93,7 @@ class LocalFirstStrategy:
                 exc=InvalidPaginationError(),
             )
 
-        if mode == "auto" and is_sufficient:
+        if mode == "auto" and is_sufficient and not is_parallel_page:
             return StrategyDecision(
                 execution_mode=mode,
                 should_call_upstream=False,

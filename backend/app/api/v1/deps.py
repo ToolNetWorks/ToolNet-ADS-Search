@@ -221,14 +221,41 @@ def get_customer_search_service(
     subscriptions: Annotated[SubscriptionService, Depends(get_subscription_service)],
     tracking: Annotated[TrackingRefreshService, Depends(get_tracking_refresh_service)],
 ) -> CustomerSearchService:
-    search = SearchService(GatewayClient(settings, client=getattr(request.app.state, "gateway_http", None)),
+    gateway_http = getattr(request.app.state, "gateway_http", None)
+    search = SearchService(GatewayClient(settings, client=gateway_http),
                            routing=getattr(request.app.state, "ads_routing", None))
+
+    # Create parallel search service with all providers
+    parallel_search = None
+    if gateway_http:
+        from backend.app.providers.crawl_ads import CrawlAdsProvider
+        from backend.app.providers.gateway.client import (
+            GatewayClient as GatewayClientImpl,
+        )
+        from backend.app.providers.meta_official.client import MetaOfficialClient
+        from backend.app.services.search.parallel import ParallelSearchService
+
+        parallel_search = ParallelSearchService(
+            settings=settings,
+            local_service=local_search,
+            crawl_provider=CrawlAdsProvider(settings, gateway_http) if settings.crawl_ads_enabled else None,
+            meta_client=MetaOfficialClient(settings, gateway_http) if settings.meta_official_enabled else None,
+            gateway_client=GatewayClientImpl(settings, client=gateway_http),
+            policies=policies,
+            policy=policies.get("meta_official"),
+            http_client=gateway_http,
+        )
+
     return CustomerSearchService(
         LocalFirstSearchOrchestrator(
             settings=settings,
             local_service=local_search,
             search_service=search,
             collector_service=CollectorService(settings=settings, policy_registry=policies, benchmarks=benchmarks),
+            parallel_search=parallel_search,
+            policy_registry=policies,
+            source_policy=policies.get("meta_official"),
+            http_client=gateway_http,
         ),
         subscriptions,
         PostgresRateLimiter(session_factory=session_transaction),
@@ -424,7 +451,7 @@ def get_admin_service(
 
 async def load_authorized_stored_ad(
     *,
-    platform: str,
+    platform: str | None,
     library_id: str,
     policies: SourcePolicyRegistry,
     benchmarks: BenchmarkRegistry,

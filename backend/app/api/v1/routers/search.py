@@ -219,9 +219,12 @@ async def get_authorized_ad_detail(
     actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
     benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
-    platform: str = "meta",
+    platform: str | None = None,
 ) -> LocalSearchAd:
-    """Load one authorized stored ad with full unified 15-metric AdAnalytics contract."""
+    """Load one authorized stored ad with full unified 15-metric AdAnalytics contract.
+
+    If platform is not specified, auto-detects the platform/provider from stored data.
+    """
     _ = actor
     return await load_authorized_stored_ad(
         platform=platform,

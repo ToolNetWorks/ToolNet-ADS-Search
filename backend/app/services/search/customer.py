@@ -23,6 +23,7 @@ from backend.app.services.collector.exceptions import SourceStorageDeniedError
 from backend.app.services.collector.schemas import IngestAdsRequest
 from backend.app.services.search.detail_refresh import detail_refresh_lease
 from backend.app.services.search.enrichment import merge_official_ad, missing_groups
+from backend.app.services.search.exceptions import InvalidPaginationError
 from backend.app.services.search.local import load_authorized_stored_ad
 from backend.app.services.search.local_schemas import (
     AdDetailEnrichmentResponse,
@@ -37,6 +38,7 @@ from backend.app.services.search.orchestration import (
     overlay_display_detail,
     storage_records,
 )
+from backend.app.services.search.parallel import ParallelSearchState
 from backend.app.services.search.schemas import AdDetailsQuery, PageAdsQuery, SearchAd
 from backend.app.services.subscriptions import SubscriptionService
 from backend.app.services.subscriptions.exceptions import (
@@ -49,10 +51,18 @@ logger = get_logger(__name__)
 def search_submission_identity(
     actor: AuthenticatedActor, query: LocalSearchQuery, idempotency_key: str,
 ) -> tuple[str, str]:
-    """Identify one customer's submitted query across retries and cursor pages."""
+    """Identify one customer's submitted query and one specific cursor page.
+
+    The fingerprint is cursor-free so strategy/relevance stay stable across
+    pages.  The quota key includes the page cursor so Load More consumes its own
+    reservation while a retry of the same page replays idempotently.
+    """
     first_page = query.model_copy(update={"cursor": None})
     fingerprint = hashlib.sha256(first_page.model_dump_json().encode()).hexdigest()
-    key = hashlib.sha256(f"{actor.user_id}:{idempotency_key}:{fingerprint}".encode()).hexdigest()
+    page_token = hashlib.sha256((query.cursor or "first").encode()).hexdigest()
+    key = hashlib.sha256(
+        f"{actor.user_id}:{idempotency_key}:{fingerprint}:{page_token}".encode()
+    ).hexdigest()
     return fingerprint, key
 
 
@@ -144,11 +154,27 @@ class CustomerSearchService:
             if token is not None:
                 await self.subscriptions.finish_search(token, success=success)
 
+    @staticmethod
+    def _decode_parallel_state(query: LocalSearchQuery) -> ParallelSearchState | None:
+        """Decode a parallel cursor and reject malformed opaque pagination state."""
+        if query.cursor is None or not query.cursor.startswith("parallel.v1."):
+            return None
+        state = ParallelSearchState.decode_cursor(query.cursor)
+        if state is None:
+            raise InvalidPaginationError()
+        return state
+
     async def _submitted_search(
         self, actor: AuthenticatedActor, query: LocalSearchQuery, submission_key: str,
         fingerprint: str, duplicate_replayed: bool, uses_cycle: bool,
     ) -> LocalFirstSearchResponse:
-        local = await self.orchestrator.local_service.search(query, execution_mode="auto")
+        parallel_state = self._decode_parallel_state(query)
+        local_query = (
+            query.model_copy(update={"cursor": parallel_state.local_cursor})
+            if parallel_state is not None
+            else query
+        )
+        local = await self.orchestrator.local_service.search(local_query, execution_mode="auto")
         if duplicate_replayed and query.keyword is None:
             await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
@@ -209,6 +235,9 @@ class CustomerSearchService:
         uses_cycle: bool = False,
         cache_only: bool = False,
     ) -> LocalFirstSearchResponse:
+        # The parallel cursor is opaque to local search. Decode it once, keep the
+        # original query for strategy evaluation, and pass explicit state onward.
+        parallel_state = self._decode_parallel_state(query)
         request = LocalFirstSearchRequest(
             query=query,
             execution_mode="auto",
@@ -228,12 +257,19 @@ class CustomerSearchService:
             settings=self.orchestrator.settings,
             has_search_service=self.orchestrator.search_service is not None,
             has_collector_service=self.orchestrator.collector_service is not None,
+            is_parallel_page=parallel_state is not None,
         )
         if not decision.should_call_upstream:
             await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": decision.block_reason})
 
-        cached = await self.orchestrator.cached_search(request, local)
+        # Parallel pages own per-provider cursors; the Gateway cursor cache must
+        # not replay an earlier page while a multi-source Load More is in flight.
+        cached = (
+            None
+            if parallel_state is not None
+            else await self.orchestrator.cached_search(request, local)
+        )
         if isinstance(cached, LocalFirstSearchResponse):
             await self._record_search_telemetry_best_effort(gateway_served=cached.gateway_requests_made)
             return cached
@@ -241,14 +277,20 @@ class CustomerSearchService:
             await self._record_search_telemetry_best_effort(local_served=1)
             return local.model_copy(update={"upstream_status": "skipped_duplicate_submission"})
         if uses_cycle:
-            result = await self.orchestrator.search(request, local_result=local, gateway_query=cached)
+            result = await self.orchestrator.search(
+                request, local_result=local, gateway_query=cached, parallel_state=parallel_state,
+            )
             await self._record_search_telemetry_best_effort(gateway_served=result.gateway_requests_made)
             return result
 
         # Coalesce equivalent submissions for one minute, including concurrent users
         # within the same tenant. The persistent quota reservation survives restarts.
+        # Each cursor page is its own submission so Load More is never replayed.
         now = datetime.now(UTC)
-        reservation_key = f"search:{fingerprint}:{int(now.timestamp()) // 60}"
+        page_token = hashlib.sha256((query.cursor or "first").encode()).hexdigest()[:16]
+        reservation_key = (
+            f"search:{fingerprint}:{page_token}:{int(now.timestamp()) // 60}"
+        )
         try:
             reservation = await self.subscriptions.consume_customer_quota(
                 actor,
@@ -281,7 +323,9 @@ class CustomerSearchService:
             if not budget.allowed:
                 await self._record_search_telemetry_best_effort(local_served=1)
                 return local.model_copy(update={"upstream_status": "skipped_daily_gateway_budget"})
-        result = await self.orchestrator.search(request, local_result=local, gateway_query=cached)
+        result = await self.orchestrator.search(
+            request, local_result=local, gateway_query=cached, parallel_state=parallel_state,
+        )
         if result.upstream_attempted:
             await self.subscriptions.consume_customer_quota(
                 actor,

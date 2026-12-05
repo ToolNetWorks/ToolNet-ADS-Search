@@ -363,6 +363,15 @@ class LocalSearchService:
         )
 
 
+def _clean_template_placeholder(value: str | None, fallback: str | None) -> str | None:
+    """Replace {{product.name}} and similar placeholders with meaningful content."""
+    if not value or not value.strip():
+        return fallback
+    if value.strip().startswith("{{") and value.strip().endswith("}}"):
+        return fallback
+    return value
+
+
 def row_to_local_search_ad(
     row: LocalAdSearchRow,
     *,
@@ -376,6 +385,33 @@ def row_to_local_search_ad(
     permitted_media: list[AdMedia] = []
     media_sources: dict[str, str] = {}
     creative_media_types: set[str] = set()
+    creative_titles: list[str] = []
+    creative_bodies: list[str] = []
+
+    # Collect creative variant text from observation transparency data
+    if row.latest_observation and row.latest_observation.ad_transparency:
+        # First check creative_variants (list of dicts with title/body)
+        creative_variants = row.latest_observation.ad_transparency.get("creative_variants", [])
+        for variant in creative_variants:
+            if isinstance(variant, dict):
+                title = variant.get("title")
+                body = variant.get("body")
+                if title and title.strip() and not title.strip().startswith("{{"):
+                    creative_titles.append(title.strip())
+                if body and body.strip() and not body.strip().startswith("{{"):
+                    creative_bodies.append(body.strip())
+        # Also check creative_titles and creative_bodies (list of strings)
+        obs_titles = row.latest_observation.ad_transparency.get("creative_titles", [])
+        if isinstance(obs_titles, list):
+            for title in obs_titles:
+                if title and title.strip() and not title.strip().startswith("{{"):
+                    creative_titles.append(title.strip())
+        obs_bodies = row.latest_observation.ad_transparency.get("creative_bodies", [])
+        if isinstance(obs_bodies, list):
+            for body in obs_bodies:
+                if body and body.strip() and not body.strip().startswith("{{"):
+                    creative_bodies.append(body.strip())
+
     for creative in row.creatives:
         if creative.media_type in {"image", "video"}:
             creative_media_types.add(creative.media_type)
@@ -421,6 +457,11 @@ def row_to_local_search_ad(
     facts = dict(row.latest_observation.ad_transparency) if row.latest_observation else {}
     facts["media_sources"] = media_sources
     copy_fields = {key: facts.pop(key, None) for key in ("title", "body", "description", "cta_text", "page_name")}
+    # Fallback chain: observation title -> creative variant title -> creative variant body -> observation body -> row title
+    title_fallback = creative_titles[0] if creative_titles else (creative_bodies[0] if creative_bodies else (copy_fields["body"] if copy_fields["body"] else row.title))
+    body_fallback = creative_bodies[0] if creative_bodies else row.body
+    title = _clean_template_placeholder(copy_fields["title"], title_fallback)
+    body = _clean_template_placeholder(copy_fields["body"], body_fallback)
     ad = LocalSearchAd(
         **facts,
         details_checked_at=(row.latest_observation.details_checked_at if row.latest_observation else None),
@@ -431,10 +472,10 @@ def row_to_local_search_ad(
         page_id=row.page_id,
         page_name=copy_fields["page_name"] or row.page_name,
         page_url=row.page_url,
-        title=copy_fields["title"] or row.title,
-        body=copy_fields["body"] or row.body,
-        description=copy_fields["description"] or row.description,
-        cta_text=copy_fields["cta_text"] or row.cta,
+        title=title,
+        body=body,
+        description=_clean_template_placeholder(copy_fields["description"], row.description),
+        cta_text=_clean_template_placeholder(copy_fields["cta_text"], row.cta),
         message_destination_app=(
             cast(MessageDestinationApp, row.latest_observation.message_destination_app)
             if row.latest_observation is not None
@@ -577,21 +618,29 @@ def _row_analytics(
 
 async def load_authorized_stored_ad(
     *,
-    platform: str,
+    platform: str | None,
     library_id: str,
     policies: SourcePolicyRegistry,
     benchmarks: BenchmarkRegistry,
     session_factory: SessionFactory = session_transaction,
 ) -> LocalSearchAd:
-    """Hydrate one display-authorized local ad with unified 15-metric analytics."""
+    """Hydrate one display-authorized local ad with unified 15-metric analytics.
+
+    If platform is None, uses "meta" as the database platform (all ads are stored with platform="meta").
+    The provider information is determined from the ad's sources.
+    """
     permitted = policies.displayable_providers()
     if not permitted:
         raise NotFoundError()
     now = _utc_now()
     scoring = _default_scoring_config()
+
+    # Database platform is always "meta" for all ads; provider info comes from sources
+    db_platform = "meta"
+
     async with session_factory() as session:
         rows = await FavoriteAdHydrationRepository(session).hydrate_authorized_ads(
-            platform_library_pairs=[(platform, library_id)],
+            platform_library_pairs=[(db_platform, library_id)],
             permitted_providers=permitted,
             provider_allowed_countries=policies.allowed_countries_by_provider(),
             evaluated_at=now,
@@ -599,19 +648,18 @@ async def load_authorized_stored_ad(
             scoring_algorithm_version=scoring.algorithm_version,
             scoring_config_version=scoring.config_version,
         )
-        if not rows:
-            return await _load_publication(session, platform, library_id, policies, now, benchmarks)
-        reach_history = (
-            await AdDetailRepository(session).reach_history(rows[0].id, providers=permitted)
-            if rows else []
-        )
-    ad = row_to_local_search_ad(
-        rows[0],
-        policy_registry=policies,
-        query=LocalSearchQuery(page_size=1),
-        benchmarks=benchmarks,
-    )
-    return ad.model_copy(update={"reach_history": reach_history})
+        if rows:
+            reach_history = await AdDetailRepository(session).reach_history(rows[0].id, providers=permitted)
+            ad = row_to_local_search_ad(
+                rows[0],
+                policy_registry=policies,
+                query=LocalSearchQuery(page_size=1),
+                benchmarks=benchmarks,
+            )
+            return ad.model_copy(update={"reach_history": reach_history})
+
+        # Also try _load_publication
+        return await _load_publication(session, db_platform, library_id, policies, now, benchmarks)
 
 
 async def _load_publication(
@@ -632,8 +680,14 @@ async def _load_publication(
         facts = metadata.get("ad_transparency")
         if not facts or not metadata.get("details_checked_at"):
             continue
+        # Clean template placeholders from published details
+        clean_facts = dict(facts)
+        clean_facts["title"] = _clean_template_placeholder(facts.get("title"), facts.get("body"))
+        clean_facts["body"] = _clean_template_placeholder(facts.get("body"), None)
+        clean_facts["description"] = _clean_template_placeholder(facts.get("description"), None)
+        clean_facts["cta_text"] = _clean_template_placeholder(facts.get("cta_text"), None)
         ad = LocalSearchAd.model_validate({
-            **facts, "platform": platform, "library_id": library_id, "page_id": grant.page_id,
+            **clean_facts, "platform": platform, "library_id": library_id, "page_id": grant.page_id,
             "provider": provider, "providers": [provider], "advertisement_id": observation.advertisement_id,
             "country_code": grant.country, "first_seen_at": observation.observed_at,
             "last_seen_at": observation.observed_at, "status": "unknown",

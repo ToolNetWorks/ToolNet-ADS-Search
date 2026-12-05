@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Literal
 
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import ToolNetError
-from backend.app.schemas.ads import AdMedia, NormalizedAd
+from backend.app.core.logging import get_logger
+from backend.app.schemas.ads import NormalizedAd
 from backend.app.schemas.search import SearchQuery
 from backend.app.services.collector.exceptions import (
     InvalidAdvertisementError,
     SourceStorageDeniedError,
 )
-from backend.app.services.collector.policy import SourceStoragePolicy
+from backend.app.services.collector.policy import (
+    SourcePolicyRegistry,
+    SourceStoragePolicy,
+)
 from backend.app.services.collector.schemas import IngestSearchRequest
 from backend.app.services.collector.service import CollectorService
 from backend.app.services.collector.transparency import transparency_for_storage
@@ -25,23 +30,43 @@ from backend.app.services.search.local_schemas import (
     LocalSearchQuery,
     SearchExecutionMode,
 )
+from backend.app.services.search.media_policy import (
+    permitted_temporary_media as _permitted_temporary_media,
+)
+from backend.app.services.search.parallel import (
+    ParallelSearchService,
+    ParallelSearchState,
+    create_parallel_search_service,
+)
 from backend.app.services.search.relevance import matches_product, product_match_tier
-from backend.app.services.search.schemas import PageAdsQuery, SearchAd, SearchResponse
+from backend.app.services.search.schemas import (
+    PageAdsQuery,
+    PaginationState,
+    SearchAd,
+    SearchResponse,
+    SearchResults,
+)
 from backend.app.services.search.service import SearchService
 from backend.app.services.search.strategy import LocalFirstStrategy
 from backend.app.utils.text_normalization import (
     product_noun_queries,
     product_query_variants,
 )
-from backend.app.utils.url_safety import (
-    cdn_media_url_for_storage,
-    is_approved_cdn_media_url,
-    public_url_for_storage,
-)
+
+logger = get_logger(__name__)
+
+
+def _clean_template_placeholder(value: str | None, fallback: str | None) -> str | None:
+    """Replace {{product.name}} and similar placeholders with meaningful content."""
+    if not value or not value.strip():
+        return fallback
+    if value.strip().startswith("{{") and value.strip().endswith("}}"):
+        return fallback
+    return value
 
 
 class LocalFirstSearchOrchestrator:
-    """Execute local search first and supplement via Gateway + Mode A when permitted."""
+    """Execute local search first and supplement via parallel multi-source search when permitted."""
 
     def __init__(
         self,
@@ -51,22 +76,48 @@ class LocalFirstSearchOrchestrator:
         collector_service: CollectorService | None = None,
         settings: Settings | None = None,
         strategy: LocalFirstStrategy | None = None,
+        parallel_search: ParallelSearchService | None = None,
+        policy_registry: SourcePolicyRegistry | None = None,
+        source_policy: SourceStoragePolicy | None = None,
+        http_client=None,
     ) -> None:
         self.local_service = local_service
         self.search_service = search_service
         self.collector_service = collector_service
         self.settings = settings or local_service.settings or get_settings()
         self.strategy = strategy or LocalFirstStrategy()
+        self.parallel_search = parallel_search
+        self.policy_registry = policy_registry
+        self.source_policy = source_policy
+        self.http_client = http_client
 
     async def search(
         self, request: LocalFirstSearchRequest, *, local_result: LocalFirstSearchResponse | None = None,
         gateway_query: SearchQuery | None = None,
+        parallel_state: ParallelSearchState | None = None,
     ) -> LocalFirstSearchResponse:
-        """Run local-first search flow without holding DB locks across Gateway HTTP."""
+        """Run local-first search flow with parallel multi-source upstream when available."""
 
         mode = request.execution_mode or self.settings.local_search_default_mode
+
+        # Decode the parallel cursor when the caller did not pass the state.
+        if (
+            parallel_state is None
+            and request.query.cursor is not None
+            and request.query.cursor.startswith("parallel.v1.")
+        ):
+            parallel_state = ParallelSearchState.decode_cursor(request.query.cursor)
+
+        # Local search must receive a local cursor, never the opaque parallel cursor.
+        if parallel_state is not None:
+            local_query = request.query.model_copy(
+                update={"cursor": parallel_state.local_cursor}
+            )
+        else:
+            local_query = request.query
+
         if local_result is None:
-            local_result = await self.local_service.search(request.query, execution_mode=mode)
+            local_result = await self.local_service.search(local_query, execution_mode=mode)
 
         decision = self.strategy.evaluate(
             request=request,
@@ -74,7 +125,45 @@ class LocalFirstSearchOrchestrator:
             settings=self.settings,
             has_search_service=self.search_service is not None,
             has_collector_service=self.collector_service is not None,
+            is_parallel_page=parallel_state is not None,
         )
+
+        # Use parallel search if available and configured AND strategy allows upstream calls
+        # (parallel search makes live upstream requests, so we respect the strategy decision)
+        if (decision.should_call_upstream and
+            self.parallel_search is not None and
+            self.policy_registry is not None and
+            self.source_policy is not None):
+            # Lazy-initialize parallel search if needed
+            if self.parallel_search.crawl_provider is None and self.http_client:
+                self.parallel_search = await create_parallel_search_service(
+                    settings=self.settings,
+                    local_service=self.local_service,
+                    policies=self.policy_registry,
+                    policy=self.source_policy,
+                    http_client=self.http_client,
+                )
+
+            # Use parallel search with the original query (which has the parallel cursor)
+            parallel_request = LocalFirstSearchRequest(
+                query=request.query,
+                execution_mode=mode,
+                idempotency_key=request.idempotency_key,
+                upstream_access=request.upstream_access,
+            )
+            parallel_result, _ = await self.parallel_search.search(
+                parallel_request,
+                local_result=local_result,
+                state=parallel_state,
+            )
+
+            # Still ingest results through collector for persistence
+            if self.collector_service is not None and parallel_result.upstream_attempted:
+                await self._ingest_parallel_results(parallel_request, parallel_result)
+
+            return parallel_result
+
+        # If strategy doesn't allow upstream, respect decision (no parallel search)
         if not decision.should_call_upstream:
             if decision.exception is not None:
                 raise decision.exception
@@ -91,10 +180,20 @@ class LocalFirstSearchOrchestrator:
                 }
             )
 
+        # Fallback to original sequential gateway search
         assert self.search_service is not None
         assert self.collector_service is not None
 
+        # Use gateway cursor from parallel state if available (for Load More pagination)
+        gateway_cursor = None
+        if parallel_state and parallel_state.gateway_cursors:
+            # Gateway normalizes "auto" to "toolzerhub", so try both
+            gateway_cursor = parallel_state.gateway_cursors.get("toolzerhub") or parallel_state.gateway_cursors.get("auto")
+
         submitted = self._build_gateway_query(request.query, self.search_service)
+        # Override cursor with parallel state cursor if available
+        if gateway_cursor:
+            submitted = submitted.model_copy(update={"cursor": gateway_cursor})
         gateway_query = gateway_query or submitted
         self.search_service.filters.validate(gateway_query, "search")
 
@@ -130,6 +229,88 @@ class LocalFirstSearchOrchestrator:
             )
 
         return await self._merge_pages(request, local_result, mode, gateway_query, responses, gateway_requests_made)
+
+    async def _ingest_parallel_results(
+        self,
+        request: LocalFirstSearchRequest,
+        parallel_result: LocalFirstSearchResponse,
+    ) -> None:
+        """Persist upstream-derived parallel results without failing the search."""
+        if self.collector_service is None:
+            return
+
+        # Only new upstream records need ingestion; stored local ads are already
+        # persisted and must not create a second observation for the same page.
+        search_ads: list[SearchAd] = []
+        for item in parallel_result.items:
+            if item.advertisement_id is not None:
+                continue
+            norm_ad = NormalizedAd.model_validate(
+                item.model_dump(exclude={"relevance", "analytics"})
+            )
+            search_ads.append(
+                SearchAd.model_validate(
+                    {**norm_ad.model_dump(), "relevance": item.relevance}
+                )
+            )
+        if not search_ads:
+            return
+
+        providers = sorted({item.provider for item in parallel_result.items})
+        page_provider = providers[0] if providers else "parallel"
+        results = SearchResults(
+            schema_version="unified-response-v2",
+            provider=page_provider,
+            count=len(search_ads),
+            items=search_ads,
+            has_next_page=parallel_result.has_more,
+            pagination=PaginationState(
+                query_fingerprint=parallel_result.query_fingerprint,
+                next_cursor=parallel_result.next_cursor,
+                seen_library_ids=frozenset(),
+            ),
+        )
+        response = SearchResponse(
+            success=True,
+            data=results,
+            provider=page_provider,
+            request_id=None,
+            cache=None,
+        )
+        active_status = request.query.filters.active_status
+        if active_status == "active":
+            collector_active_status: Literal["all", "active", "inactive"] = "active"
+        elif active_status == "inactive":
+            collector_active_status = "inactive"
+        else:
+            collector_active_status = "all"
+        collector_query = SearchQuery(
+            provider=page_provider,
+            country=request.query.filters.country or self.settings.default_country,
+            keyword=request.query.keyword or "",
+            active_status=collector_active_status,
+            media_type=request.query.filters.media_type,
+            exact_match=request.query.exact_match,
+            page_size=request.query.page_size,
+            cursor=request.query.cursor,
+            publisher_platforms=request.query.filters.publisher_platforms,
+        )
+        try:
+            await self.collector_service.ingest_search_response(
+                IngestSearchRequest(
+                    response=response,
+                    query=collector_query,
+                    platform=request.query.filters.platform or "meta",
+                    operation="parallel_search",
+                    idempotency_key=(
+                        f"parallel:{request.idempotency_key}"
+                        if request.idempotency_key
+                        else None
+                    ),
+                )
+            )
+        except (ToolNetError, ValueError, TypeError, OSError) as exc:
+            logger.warning("parallel_ingest_failed error=%s", type(exc).__name__)
 
     async def cached_search(
         self, request: LocalFirstSearchRequest, local: LocalFirstSearchResponse,
@@ -467,11 +648,19 @@ def _temporary_gateway_ads(
         existing.add(identity)
         data = ad.model_dump()
         data["media"] = _permitted_temporary_media(ad.media, policy)
+        # Clean template placeholders in title/body from gateway responses
+        data["title"] = _clean_template_placeholder(data.get("title"), ad.body)
+        data["body"] = _clean_template_placeholder(data.get("body"), ad.description)
+        data["description"] = _clean_template_placeholder(data.get("description"), None)
+        data["cta_text"] = _clean_template_placeholder(data.get("cta_text"), None)
+        # Derive proper provider from ad's field_sources or data_sources instead of using "auto"
+        provider = _derive_provider_from_ad(ad)
         temporary.append(
             LocalSearchAd.model_validate(
                 {
                     **data,
                     "platform": platform,
+                    "provider": provider,
                     "status": (
                         "active"
                         if ad.is_active is True
@@ -481,43 +670,35 @@ def _temporary_gateway_ads(
                     ),
                     "first_seen_at": now,
                     "last_seen_at": now,
-                    "providers": [ad.provider],
+                    "providers": [provider],
                 }
             )
         )
     return temporary
 
 
-def _permitted_temporary_media(
-    media: list[AdMedia], policy: SourceStoragePolicy
-) -> list[AdMedia]:
-    if not policy.allow_creative_urls:
-        return []
-    permitted: list[AdMedia] = []
-    for creative in media:
-        url = _permitted_media_url(creative.url, policy)
-        if url is None:
-            continue
-        thumbnail_url = _permitted_media_url(creative.thumbnail_url, policy)
-        permitted.append(
-            creative.model_copy(
-                update={"url": url, "thumbnail_url": thumbnail_url}
-            )
-        )
-    return permitted
-
-
-def _permitted_media_url(value: str | None, policy: SourceStoragePolicy) -> str | None:
-    if value is None:
-        return None
-    if is_approved_cdn_media_url(value):
-        if not policy.allow_cdn_media_urls:
-            return None
-        try:
-            return cdn_media_url_for_storage(value)
-        except ValueError:
-            return None
-    return public_url_for_storage(value)
+def _derive_provider_from_ad(ad: SearchAd) -> str:
+    """Derive a concrete provider name from ad's data sources instead of using 'auto'."""
+    # First check field_sources for concrete provider names
+    if ad.field_sources:
+        providers = set(ad.field_sources.values())
+        providers.discard("auto")
+        if providers:
+            # Prefer toolzerhub over crawl_ads for display consistency
+            if "toolzerhub" in providers:
+                return "toolzerhub"
+            if "crawl_ads" in providers:
+                return "crawl_ads"
+            if "meta_official" in providers:
+                return "meta_official"
+            return min(providers)
+    # Fall back to data_sources
+    if ad.data_sources:
+        for source in ad.data_sources:
+            if source != "auto":
+                return source
+    # Fall back to ad.provider (might be "auto")
+    return ad.provider if ad.provider != "auto" else "toolzerhub"
 
 
 def _resolve_data_source(

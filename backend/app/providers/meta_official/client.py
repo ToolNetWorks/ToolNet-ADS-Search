@@ -34,6 +34,25 @@ class MetaOfficialClient:
         page_id: str | None = None, exact_match: bool = False, media_type: str = "all",
         publisher_platforms: list[str] | str | None = None,
     ) -> list[NormalizedAd]:
+        """Backward-compatible single-page archive call."""
+        ads, _ = await self.archive_page(
+            country=country,
+            active_status=active_status,
+            limit=limit,
+            keyword=keyword,
+            page_id=page_id,
+            exact_match=exact_match,
+            media_type=media_type,
+            publisher_platforms=publisher_platforms,
+        )
+        return ads
+
+    async def archive_page(
+        self, *, country: str, active_status: str, limit: int, keyword: str | None = None,
+        page_id: str | None = None, exact_match: bool = False, media_type: str = "all",
+        publisher_platforms: list[str] | str | None = None, after: str | None = None,
+    ) -> tuple[list[NormalizedAd], str | None]:
+        """Fetch one archive page and return its normalized ads plus the next cursor."""
         if not self.settings.ads_live_requests_enabled:
             raise LiveRequestsDisabledError()
         if not self.configured or self.settings.meta_access_token is None:
@@ -43,6 +62,8 @@ class MetaOfficialClient:
             "ad_reached_countries": json.dumps([country]), "ad_type": "ALL",
             "ad_active_status": active_status.upper(), "fields": ",".join(FIELD_NAMES), "limit": limit,
         }
+        if after:
+            params["after"] = after
         if page_id is not None:
             params["search_page_ids"] = json.dumps([page_id])
         elif keyword:
@@ -82,7 +103,29 @@ class MetaOfficialClient:
             if not isinstance(rows, list) or len(rows) > limit:
                 raise ProviderResponseError()
             now = datetime.now(UTC)
-            return [ad for row in rows if (ad := normalize_ad(row, observed_at=now, token=token,
-                     active_status=active_status)) is not None and (page_id is None or ad.page_id == page_id)]
+            ads = [
+                ad
+                for row in rows
+                if (ad := normalize_ad(row, observed_at=now, token=token, active_status=active_status))
+                is not None
+                and (page_id is None or ad.page_id == page_id)
+            ]
+            return ads, _next_cursor(payload)
         except (ValueError, RecursionError):
             raise ProviderResponseError() from None
+
+
+def _next_cursor(payload: Any) -> str | None:
+    """Read the Graph API ``after`` cursor only when another page is advertised."""
+    if not isinstance(payload, dict):
+        return None
+    paging = payload.get("paging")
+    if not isinstance(paging, dict) or not paging.get("next"):
+        return None
+    cursors = paging.get("cursors")
+    if not isinstance(cursors, dict):
+        return None
+    after = cursors.get("after")
+    if not isinstance(after, str) or not after or len(after) > 4096:
+        return None
+    return after

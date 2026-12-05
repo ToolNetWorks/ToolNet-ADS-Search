@@ -151,13 +151,21 @@ async def test_cycle_search_settles_once_and_does_not_reserve_a_refresh(gateway_
     assert orchestrator.search.await_count == int(gateway_failure)
 
 
-def test_submission_identity_binds_quota_to_query_and_user_across_cursor_pages():
+def test_submission_identity_binds_fingerprint_and_quota_per_cursor_page():
     actor = SimpleNamespace(user_id=uuid4())
     query = make_local_query("Dép nam")
-    key = search_submission_identity(actor, query, "submit")
-    assert key == search_submission_identity(actor, query.model_copy(update={"cursor": "next"}), "submit")
-    assert key != search_submission_identity(actor, make_local_query("Webshare"), "submit")
-    assert key != search_submission_identity(SimpleNamespace(user_id=uuid4()), query, "submit")
+    fingerprint, first_key = search_submission_identity(actor, query, "submit")
+    next_query = query.model_copy(update={"cursor": "next"})
+    next_fingerprint, next_key = search_submission_identity(actor, next_query, "submit")
+
+    # Strategy/relevance fingerprint ignores the cursor; quota is per page so
+    # Load More is not replayed as a duplicate of the first page.
+    assert fingerprint == next_fingerprint
+    assert first_key != next_key
+    assert first_key == search_submission_identity(actor, query, "submit")[1]
+    assert next_key == search_submission_identity(actor, next_query, "submit")[1]
+    assert first_key != search_submission_identity(actor, make_local_query("Webshare"), "submit")[1]
+    assert first_key != search_submission_identity(SimpleNamespace(user_id=uuid4()), query, "submit")[1]
 
 
 @pytest.mark.asyncio
