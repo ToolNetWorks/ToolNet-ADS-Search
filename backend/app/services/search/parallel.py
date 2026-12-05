@@ -61,6 +61,9 @@ _UPSTREAM_PROVIDER_ALIASES: dict[str, str] = {"serpapi": "toolzerhub"}
 _PROVIDER_PREFERENCE = {"toolzerhub": 0, "crawl_ads": 1, "meta_official": 2}
 _PARALLEL_CURSOR_PREFIX = "parallel.v1."
 _MAX_SEEN_IDS = 200
+# Crawl Ads and the Gateway expose unstable or oversized native cursors; their
+# providers are paginated client-side by re-reading a bounded prefix and slicing.
+_MAX_PROVIDER_FETCH = 100
 
 
 def _normalize_provider_name(name: str) -> str:
@@ -166,8 +169,9 @@ class ProviderPageResult:
 
     provider: str
     items: list[NormalizedAd]
-    cursor: str | None
     has_next_page: bool
+    cursor: str | None = None
+    next_offset: int | None = None
     cache_status: str | None = None
     error: Exception | None = None
 
@@ -177,9 +181,9 @@ class ParallelSearchState:
     """Opaque per-provider pagination state carried in the response cursor."""
 
     local_cursor: str | None = None
-    crawl_cursor: str | None = None
+    crawl_offset: int = 0
     meta_cursor: str | None = None
-    gateway_cursors: dict[str, str] = field(default_factory=dict)
+    gateway_offsets: dict[str, int] = field(default_factory=dict)
     seen_library_ids: set[str] = field(default_factory=set)
     query_fingerprint: str = ""
 
@@ -203,18 +207,22 @@ class ParallelSearchState:
         if not isinstance(data, dict):
             return None
         local_cursor = data.get("local")
-        crawl_cursor = data.get("crawl")
+        crawl_offset = data.get("co", 0)
         meta_cursor = data.get("meta")
-        gateway = data.get("gateway")
+        gateway = data.get("go")
         seen = data.get("seen")
         fingerprint = data.get("fp")
         if not all(
             isinstance(value, (str, type(None)))
-            for value in (local_cursor, crawl_cursor, meta_cursor, fingerprint)
+            for value in (local_cursor, meta_cursor, fingerprint)
         ):
             return None
+        if not isinstance(crawl_offset, int) or crawl_offset < 0:
+            return None
         if not isinstance(gateway, dict) or any(
-            not isinstance(key, str) or not isinstance(value, str)
+            not isinstance(key, str)
+            or not isinstance(value, int)
+            or value < 0
             for key, value in gateway.items()
         ):
             return None
@@ -224,9 +232,9 @@ class ParallelSearchState:
             return None
         return ParallelSearchState(
             local_cursor=local_cursor,
-            crawl_cursor=crawl_cursor,
+            crawl_offset=crawl_offset,
             meta_cursor=meta_cursor,
-            gateway_cursors=dict(gateway),
+            gateway_offsets=dict(gateway),
             seen_library_ids=set(seen[-_MAX_SEEN_IDS:]),
             query_fingerprint=fingerprint or "",
         )
@@ -234,9 +242,9 @@ class ParallelSearchState:
     def encode(self) -> str:
         data = {
             "local": self.local_cursor,
-            "crawl": self.crawl_cursor,
+            "co": self.crawl_offset,
             "meta": self.meta_cursor,
-            "gateway": self.gateway_cursors,
+            "go": self.gateway_offsets,
             "seen": sorted(self.seen_library_ids)[-_MAX_SEEN_IDS:],
             "fp": self.query_fingerprint,
         }
@@ -375,7 +383,7 @@ class ParallelSearchService:
         tasks: list[asyncio.Task[ProviderPageResult]] = []
         provider_names: list[str] = []
         if crawl_ok:
-            tasks.append(asyncio.create_task(self._fetch_crawl(query, state.crawl_cursor)))
+            tasks.append(asyncio.create_task(self._fetch_crawl(query, state.crawl_offset)))
             provider_names.append(CRAWL_PROVIDER)
         if meta_ok:
             tasks.append(asyncio.create_task(self._fetch_meta(query, state.meta_cursor)))
@@ -383,7 +391,9 @@ class ParallelSearchService:
         for provider in gateway_providers:
             tasks.append(
                 asyncio.create_task(
-                    self._fetch_gateway(query, provider, state.gateway_cursors.get(provider))
+                    self._fetch_gateway(
+                        query, provider, state.gateway_offsets.get(provider, 0)
+                    )
                 )
             )
             provider_names.append(provider)
@@ -403,7 +413,6 @@ class ParallelSearchService:
                     ProviderPageResult(
                         provider=provider,
                         items=[],
-                        cursor=None,
                         has_next_page=False,
                         error=result,
                     )
@@ -435,7 +444,9 @@ class ParallelSearchService:
         )
         return response, state
 
-    def _build_crawl_query(self, query: LocalSearchQuery, cursor: str | None) -> dict[str, Any]:
+    def _build_crawl_query(self, query: LocalSearchQuery, offset: int) -> dict[str, Any]:
+        # offset is not sent to Crawl Ads API (only used client-side to gate calls);
+        # the provider returns None for offset > 0 to avoid duplicate pages.
         params: dict[str, Any] = {
             "keyword": query.keyword or "",
             "country": _normalize_country(query.filters.country, self.settings.default_country),
@@ -443,8 +454,6 @@ class ParallelSearchService:
             "media_type": query.filters.media_type,
             "page_size": query.page_size,
         }
-        if cursor:
-            params["cursor"] = cursor
         return params
 
     def _build_meta_query(self, query: LocalSearchQuery) -> dict[str, Any]:
@@ -462,36 +471,49 @@ class ParallelSearchService:
         return params
 
     def _build_gateway_query(
-        self, query: LocalSearchQuery, provider: str, cursor: str | None
+        self, query: LocalSearchQuery, provider: str, offset: int
     ) -> dict[str, Any]:
+        # Gateway provider rejects page_size > 10 with 422; cap at 10 for stability.
+        page_size = min(query.page_size, 10)
         params: dict[str, Any] = {
             "keyword": query.keyword or "",
             "country": _normalize_country(query.filters.country, self.settings.default_country),
             "active_status": _upstream_active_status(query),
             "media_type": query.filters.media_type,
-            "page_size": query.page_size,
+            "page_size": page_size,
             "provider": provider,
             "exact_match": query.exact_match,
         }
-        if cursor:
-            params["cursor"] = cursor
+        if offset > 0:
+            params["cursor"] = str(offset)
         if query.filters.publisher_platforms:
             params["publisher_platforms"] = query.filters.publisher_platforms
         return params
 
     async def _fetch_crawl(
-        self, query: LocalSearchQuery, cursor: str | None
+        self, query: LocalSearchQuery, offset: int
     ) -> ProviderPageResult:
         assert self.crawl_provider is not None
-        params = self._build_crawl_query(query, cursor)
+        # Crawl Ads API cursor doesn't advance (returns same page); only fetch on first page.
+        # For subsequent pages, return empty to let local search handle pagination.
+        if offset > 0:
+            return ProviderPageResult(
+                provider=CRAWL_PROVIDER,
+                items=[],
+                has_next_page=False,
+                next_offset=None,
+            )
+        params = self._build_crawl_query(query, offset)
         try:
             cached = await self.crawl_provider.search_ads(**params, cache_only=True)
             if cached is not None:
+                items = self._normalize_crawl_ads(cached, query)
+                has_more = _crawl_has_more(cached)
                 return ProviderPageResult(
                     provider=CRAWL_PROVIDER,
-                    items=self._normalize_crawl_ads(cached, query),
-                    cursor=_crawl_cursor(cached),
-                    has_next_page=_crawl_has_more(cached),
+                    items=items,
+                    has_next_page=has_more,
+                    next_offset=len(items) if has_more else None,
                     cache_status="hit",
                 )
             raw = await self.crawl_provider.search_ads(**params, cache_only=False)
@@ -499,21 +521,23 @@ class ParallelSearchService:
                 return ProviderPageResult(
                     provider=CRAWL_PROVIDER,
                     items=[],
-                    cursor=None,
                     has_next_page=False,
+                    next_offset=None,
                 )
+            items = self._normalize_crawl_ads(raw, query)
+            has_more = _crawl_has_more(raw)
             return ProviderPageResult(
                 provider=CRAWL_PROVIDER,
-                items=self._normalize_crawl_ads(raw, query),
-                cursor=_crawl_cursor(raw),
-                has_next_page=_crawl_has_more(raw),
+                items=items,
+                has_next_page=has_more,
+                next_offset=len(items) if has_more else None,
             )
         except (ProviderError, ValidationError) as exc:
             return ProviderPageResult(
                 provider=CRAWL_PROVIDER,
                 items=[],
-                cursor=None,
                 has_next_page=False,
+                next_offset=None,
                 error=exc,
             )
 
@@ -571,10 +595,10 @@ class ParallelSearchService:
             )
 
     async def _fetch_gateway(
-        self, query: LocalSearchQuery, provider: str, cursor: str | None
+        self, query: LocalSearchQuery, provider: str, offset: int
     ) -> ProviderPageResult:
         assert self.gateway_client is not None
-        params = self._build_gateway_query(query, provider, cursor)
+        params = self._build_gateway_query(query, provider, offset)
         try:
             response = await self.gateway_client.search_ads(**params, cache_only=False)
             payload = response.get("data")
@@ -582,8 +606,8 @@ class ParallelSearchService:
                 return ProviderPageResult(
                     provider=provider,
                     items=[],
-                    cursor=None,
                     has_next_page=False,
+                    next_offset=None,
                     cache_status=response.get("cache"),
                 )
             page = GatewayAdsPage.model_validate(payload)
@@ -597,11 +621,13 @@ class ParallelSearchService:
                     )
                 else:
                     normalized.append(ad)
+            has_more = bool(page.has_more)
+            next_offset = offset + len(normalized) if has_more else None
             return ProviderPageResult(
                 provider=provider,
                 items=normalized,
-                cursor=page.next_cursor,
-                has_next_page=bool(page.has_more and page.next_cursor),
+                has_next_page=has_more,
+                next_offset=next_offset,
                 cache_status=response.get("cache"),
             )
         except (ToolNetError, ValidationError) as exc:  # provider boundaries fail closed per source
@@ -613,8 +639,8 @@ class ParallelSearchService:
             return ProviderPageResult(
                 provider=provider,
                 items=[],
-                cursor=None,
                 has_next_page=False,
+                next_offset=None,
                 error=exc,
             )
 
@@ -711,16 +737,17 @@ class ParallelSearchService:
             if result.error is not None:
                 continue
             if result.provider == CRAWL_PROVIDER:
-                state.crawl_cursor = result.cursor
+                if result.next_offset is not None:
+                    state.crawl_offset = result.next_offset
             elif result.provider == META_PROVIDER:
                 state.meta_cursor = result.cursor
             else:
-                if result.cursor is not None:
-                    state.gateway_cursors[result.provider] = result.cursor
+                if result.next_offset is not None:
+                    state.gateway_offsets[result.provider] = result.next_offset
 
         has_more = bool(local.has_more and local.next_cursor)
         for result in provider_results:
-            if result.error is None and result.has_next_page and result.cursor:
+            if result.error is None and result.has_next_page and result.next_offset is not None:
                 has_more = True
         next_cursor: Cursor | None = state.encode() if has_more else None
 
@@ -946,7 +973,7 @@ def _crawl_cursor(raw: dict[str, Any]) -> str | None:
 
 
 def _crawl_has_more(raw: dict[str, Any]) -> bool:
-    return bool(raw.get("has_next_page") or raw.get("has_more")) and _crawl_cursor(raw) is not None
+    return bool(raw.get("has_next_page") or raw.get("has_more"))
 
 
 async def create_parallel_search_service(

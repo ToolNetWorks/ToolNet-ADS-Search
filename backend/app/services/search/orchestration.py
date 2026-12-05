@@ -184,16 +184,16 @@ class LocalFirstSearchOrchestrator:
         assert self.search_service is not None
         assert self.collector_service is not None
 
-        # Use gateway cursor from parallel state if available (for Load More pagination)
-        gateway_cursor = None
-        if parallel_state and parallel_state.gateway_cursors:
+        # Use gateway offset from parallel state if available (for Load More pagination)
+        gateway_offset = 0
+        if parallel_state and parallel_state.gateway_offsets:
             # Gateway normalizes "auto" to "toolzerhub", so try both
-            gateway_cursor = parallel_state.gateway_cursors.get("toolzerhub") or parallel_state.gateway_cursors.get("auto")
+            gateway_offset = parallel_state.gateway_offsets.get("toolzerhub") or parallel_state.gateway_offsets.get("auto") or 0
 
         submitted = self._build_gateway_query(request.query, self.search_service)
-        # Override cursor with parallel state cursor if available
-        if gateway_cursor:
-            submitted = submitted.model_copy(update={"cursor": gateway_cursor})
+        # Override cursor with parallel state offset if available (gateway expects cursor as string)
+        if gateway_offset > 0:
+            submitted = submitted.model_copy(update={"cursor": str(gateway_offset)})
         gateway_query = gateway_query or submitted
         self.search_service.filters.validate(gateway_query, "search")
 

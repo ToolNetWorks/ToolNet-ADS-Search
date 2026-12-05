@@ -72,16 +72,16 @@ def _local(query: LocalSearchQuery, items=None, *, has_more: bool = False):
 class FakeCrawl:
     configured = True
 
-    def __init__(self, pages: dict[str | None, dict[str, Any]]) -> None:
+    def __init__(self, pages: dict[int, dict[str, Any]]) -> None:
         self.pages = pages
-        self.calls: list[str | None] = []
+        self.calls: list[int] = []
 
     async def search_ads(self, **kwargs: Any) -> dict[str, Any] | None:
         if kwargs.get("cache_only"):
             return None
-        cursor = kwargs.get("cursor")
-        self.calls.append(cursor)
-        return self.pages.get(cursor)
+        offset = kwargs.get("offset", 0)
+        self.calls.append(offset)
+        return self.pages.get(offset)
 
 
 class FakeMeta:
@@ -123,12 +123,11 @@ def _crawl_ad(library_id: str, *, title: str, page_id: str = "7001") -> dict[str
     }
 
 
-def _crawl_page(ads: list[dict[str, Any]], *, cursor: str | None = None) -> dict[str, Any]:
+def _crawl_page(ads: list[dict[str, Any]], *, has_more: bool = False) -> dict[str, Any]:
     return {
         "ads": ads,
         "collected_at": NOW.isoformat(),
-        "cursor": cursor,
-        "has_next_page": cursor is not None,
+        "has_next_page": has_more,
     }
 
 
@@ -157,7 +156,7 @@ async def test_parallel_search_merges_sources_and_preserves_creative_media():
     query = make_local_query("Áo nam", country="VN")
     crawl = FakeCrawl(
         {
-            None: _crawl_page(
+            0: _crawl_page(
                 [_crawl_ad("9001", title="Áo nam cotton"), _crawl_ad("9002", title="Áo nam lụa")]
             )
         }
@@ -201,8 +200,8 @@ async def test_parallel_search_keeps_local_analytics_and_fills_reach_by_library_
         eu_total_reach=4321,
         uk_total_reach=11,
     )
-    crawl = FakeCrawl({None: _crawl_page([])})
-    crawl.pages[None] = {
+    crawl = FakeCrawl({0: _crawl_page([])})
+    crawl.pages[0] = {
         "ads": [
             {
                 "library_id": "9100",
@@ -267,14 +266,14 @@ async def test_meta_policy_without_media_permission_drops_creative_urls():
 
 
 @pytest.mark.asyncio
-async def test_load_more_uses_per_provider_cursor_and_drops_seen_ids():
+async def test_load_more_uses_per_provider_offset_and_drops_seen_ids():
     query = make_local_query("Áo nam", country="VN")
+    # Crawl Ads only called on first page (offset=0); cursor doesn't advance.
+    # Second page should return empty from crawl, relying on local search for pagination.
     crawl = FakeCrawl(
         {
-            None: _crawl_page([_crawl_ad("9300", title="Áo nam page 1")], cursor="crawl-page-2"),
-            "crawl-page-2": _crawl_page(
-                [_crawl_ad("9300", title="Áo nam page 1"), _crawl_ad("9301", title="Áo nam page 2")]
-            ),
+            0: _crawl_page([_crawl_ad("9300", title="Áo nam page 1")], has_more=True),
+            # Offset 1 not called - crawl provider returns None for offset > 0
         }
     )
     policies = SourcePolicyRegistry(
@@ -285,7 +284,7 @@ async def test_load_more_uses_per_provider_cursor_and_drops_seen_ids():
     first, state = await service.search(_request(query), local_result=_local(query))
     assert [item.library_id for item in first.items] == ["9300"]
     assert first.has_more is True
-    assert state.crawl_cursor == "crawl-page-2"
+    assert state.crawl_offset == 1
 
     second_query = query.model_copy(update={"cursor": state.encode()})
     second, next_state = await service.search(
@@ -294,11 +293,13 @@ async def test_load_more_uses_per_provider_cursor_and_drops_seen_ids():
         state=state,
     )
 
-    assert crawl.calls == [None, "crawl-page-2"]
-    assert [item.library_id for item in second.items] == ["9301"]
+    # Crawl Ads only called once (first page); subsequent pages use local search
+    assert crawl.calls == [0]
+    # Second page returns no new upstream results (crawl not called again)
+    assert [item.library_id for item in second.items] == []
     assert second.has_more is False
     assert second.next_cursor is None
-    assert next_state.crawl_cursor is None
+    assert next_state.crawl_offset == 1
 
 
 @pytest.mark.asyncio
@@ -306,9 +307,9 @@ async def test_parallel_cursor_round_trip_and_fingerprint_guard():
     query = make_local_query("Áo nam", country="VN")
     state = ParallelSearchState(
         local_cursor="local-next",
-        crawl_cursor="crawl-next",
+        crawl_offset=5,
         meta_cursor="meta-next",
-        gateway_cursors={"toolzerhub": "gw-next"},
+        gateway_offsets={"toolzerhub": 10},
         seen_library_ids={"1", "2"},
         query_fingerprint=ParallelSearchState.query_fingerprint_for(query),
     )
@@ -317,9 +318,9 @@ async def test_parallel_cursor_round_trip_and_fingerprint_guard():
     decoded = ParallelSearchState.decode_cursor(encoded)
     assert decoded is not None
     assert decoded.local_cursor == "local-next"
-    assert decoded.crawl_cursor == "crawl-next"
+    assert decoded.crawl_offset == 5
     assert decoded.meta_cursor == "meta-next"
-    assert decoded.gateway_cursors == {"toolzerhub": "gw-next"}
+    assert decoded.gateway_offsets == {"toolzerhub": 10}
     assert decoded.seen_library_ids == {"1", "2"}
     assert decoded.query_fingerprint == state.query_fingerprint
 

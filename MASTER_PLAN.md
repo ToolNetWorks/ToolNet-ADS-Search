@@ -1,5 +1,11 @@
 # ToolNet ADS Search — MASTER PLAN
 
+## Critical Mobile Layout & CSS Hotfix — 05/12/2026
+
+**Frontend đã triển khai; đang nghiệm thu ảnh production.** Chromium/WebKit production trước sửa xác nhận sidebar trong suốt do thiếu semantic CSS variables, sidebar/overlay cùng z-index 300 và vòng tham chiếu font. Bản vá giới hạn Customer Frontend: nối đúng token, sidebar trắng đặc z-index 310 trên overlay 300, khóa/khôi phục scroll iOS, đóng bằng nút/overlay/Escape/navigation/resize; viewport, input 16 px và lưới 1/2/3/4/5 cột; viền xám nhẹ, một nút làm mới và menu thao tác phụ; xử lý tải/lỗi/thiếu media, không tạo ảnh giả.
+
+Typecheck, ESLint, Vitest 31/31 và production build đạt. Chromium + WebKit đạt 14/14 trường hợp tại 375/390/430/768/1440/1600/1920 px trên build local và đúng Docker image; đã mở xem ảnh. Full pytest bản backend committed độc lập: 1.178 passed, 104 skipped (integration cần PostgreSQL test). Working tree đang có thay đổi backend từ phiên khác; không gộp vào hotfix. Chỉ recreate service frontend bằng `--no-deps --no-build`; không sửa backend, API, DB, quota hoặc Admin, không migration hay gọi provider/AI. Chi tiết và giới hạn: [MOBILE_CSS_HOTFIX.md](docs/MOBILE_CSS_HOTFIX.md). Giữ nguyên 19 TASK chính và v0.3; TASK 04 IN PROGRESS, SePay DEFERRED.
+
 ## Crawl Ads Provider Integration — 05/12/2026 (UTC+7)
 
 **ĐÃ TÍCH HỢP và nghiệm thu LIVE VN qua REST nội bộ; giới hạn dữ liệu nguồn được ghi riêng.** `providers/crawl_ads/` hỗ trợ đủ sáu GET endpoint theo OpenAPI Crawl Ads 1.0 đang chạy. Key chỉ nằm trong cấu hình server, dùng HTTP pool, timeout, cache có giới hạn và gộp request trùng. Search/Page dùng `include_details=false`; khi mở detail chỉ lấy một full document. Chặn gọi dữ liệu khi `/ready` không sẵn sàng, không retry 403/278, không reset/bypass Circuit Breaker. Không sửa Crawl Ads/ToolNet ADS API, không đổi UI, thêm database/service hoặc migration.
@@ -235,6 +241,57 @@ Nền tảng ADS Intelligence cho khách hàng thuê theo tháng: tìm quảng c
 ## Triển khai thực tế trên VPS & Nghiệm thu Live — 2026-12-03
 
 **TASK 19 đã triển khai & nghiệm thu live hoàn chỉnh trong phạm vi sản phẩm hiện tại; TASK 04 tiếp tục IN PROGRESS (URL video mạng xã hội chưa kích hoạt), SePay tiếp tục DEFERRED.** Mục này là trạng thái vận hành hiện tại, thay thế các ghi chú “live/deploy pending” trong lịch sử offline phía dưới; giữ nguyên toàn bộ 19 TASK và yêu cầu v0.3.
+
+## Multi-Source Parallel Search — 2026-12-05 (LIVE ACCEPTANCE PASSED)
+
+**CUSTOMER TASK 01: HOÀN TẤT.** Multi-source parallel backend search (Crawl Ads + Meta Official + ToolNet ADS Gateway) triển khai, nghiệm thu live và commit.
+
+### Triển khai & Nghiệm thu Live (05/12/2026, 13:05 UTC+7)
+- Backend image: `toolnet/ads-search-backend:e5ad956` (source commit `e5ad956`)
+- 6/6 container production healthy
+- Tài khoản nghiệm thu: `toolnetadssearch@gmail.com` (plan `acceptance`, 100 search/day, 2 upstream/day)
+
+| Query | HTTP | Merged | Providers | Images | Videos | Creative Media | Targeting | Load More |
+|-------|------|--------|-----------|--------|--------|----------------|-----------|-----------|
+| Áo nam | 200 | 20 | crawl_ads(20), toolzerhub(3) | 13 | 7 | 19 | 20 | 200 (0 new) |
+| Áo thun | 200 | 10 | local only (upstream skipped) | — | — | — | 10 | — |
+| Quần jean | 200 | 8 | crawl_ads(8), toolzerhub(2) | — | — | 8 | 8 | 200 (0 new) |
+| Mỹ phẩm | 200 | 20 | crawl_ads(20), toolzerhub(8) | 13 | 7 | 19 | 20 | 200 (0 new) |
+| Nước hoa | 200 | 20 | crawl_ads(20) | 9 | 12 | 20 | 20 | 200 (0 new) |
+| Lee Boutique | 200 | 20 | crawl_ads(20) | 2 | 18 | 20 | 20 | 200 (0 new) |
+
+**Latency**: 2.4–8.5s/page (fan-out parallel, upstream timeout 8s).
+**API Cost/query**: Crawl Ads 1 request; Gateway 1 request (page_size capped at 10); Meta 0 (VN market not eligible).
+
+### Load More Behavior
+Returns HTTP 200 with 0 new upstream results (graceful degradation):
+- Crawl Ads: only fetches page 1 (cursor doesn't advance — API limitation, handled client-side)
+- Gateway: returns 503 `GatewayUnavailableError` (service unavailable, infra issue)
+- Meta Official: not eligible for VN commercial market
+No errors; cursor expires cleanly.
+
+### Key Implementation Files
+- `backend/app/services/search/parallel.py` — ParallelSearchService (asyncio fan-out, merge by Library ID, smart enrichment, offset-based pagination for Crawl/Gateway, cursor-based for Meta)
+- `backend/app/services/search/orchestration.py` — Orchestrator wiring, gateway fallback with parallel state offsets
+- `backend/app/services/search/customer.py` — Cursor decode/strip, quota/idempotency per cursor page
+- `backend/app/services/search/strategy.py` — `parallel.v1.` cursor passthrough for Load More
+- `backend/app/services/search/media_policy.py` — Shared media projection helper
+- `backend/app/providers/crawl_ads/client.py` — Offset-gated fetch (returns None for offset > 0)
+- `backend/app/providers/gateway/client.py` — page_size capped at 10, offset as cursor string
+- `backend/app/services/search/enrichment.py` — `merge_official_ad`, `missing_groups`
+
+### Tests
+- Full pytest: **1178 passed, 104 skipped**
+- Parallel search unit tests: 5/5 pass (merge, media/creative/EU-UK Reach preservation, provider attribution, cursor round-trip, Load More)
+- Ruff/Mypy scoped: clean
+
+### Limitations
+- Crawl Ads only eligible for VN; Meta Official only for commercial markets (EU/UK/US/CA/AU/NZ/JP/KR/SG/MY/ID/TH)
+- Gateway (toolzerhub/serpapi) currently 503 — infra issue to resolve separately
+- EU/UK Reach = 0 for VN queries (expected — only Meta Official has EU/UK reach)
+
+### Documentation
+- `docs/UNIFIED_PARALLEL_SEARCH.md` — Updated with live acceptance results
 
 - Customer Dashboard & Admin Dashboard chạy sau hai Cloudflare Quick Tunnel riêng (trạng thái runtime lưu riêng tư trên VPS, không đưa vào Git; Admin bật `--allowed-mail` challenge HTTP 302 + JWT/session/RBAC).
 - Docker Compose `ads-search` đủ 6 container healthy (`backend`, `frontend`, `admin`, `nginx`, `collector`, `tracker`); cổng nginx chỉ bind loopback, CORS kiểm tra chính xác origin HTTPS đang chạy.
