@@ -219,6 +219,7 @@ async def get_authorized_ad_detail(
     actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
     benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
     platform: str | None = None,
 ) -> LocalSearchAd:
     """Load one authorized stored ad with full unified 15-metric AdAnalytics contract.
@@ -231,6 +232,7 @@ async def get_authorized_ad_detail(
         library_id=library_id,
         policies=policies,
         benchmarks=benchmarks,
+        settings=settings,
     )
 
 

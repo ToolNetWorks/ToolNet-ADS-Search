@@ -12,11 +12,13 @@ from backend.app.api.v1.deps import (
     ActorEntitlementBundle,
     get_active_benchmark_registry,
     get_actor_entitlements,
+    get_app_settings,
     get_current_actor,
     get_media_download_service,
     get_source_policy_registry,
     load_authorized_stored_ad,
 )
+from backend.app.core.config import Settings
 from backend.app.schemas.auth import AuthenticatedActor
 from backend.app.services.analytics.estimation import BenchmarkRegistry
 from backend.app.services.collector.policy import SourcePolicyRegistry
@@ -57,12 +59,14 @@ async def inspect_stored_ad_downloads(
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
     benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
     downloader: Annotated[AdMediaDownloadService, Depends(get_media_download_service)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> AdDownloadCapabilities:
     ad = await load_authorized_stored_ad(
         platform=payload.platform,
         library_id=payload.library_id,
         policies=policies,
         benchmarks=benchmarks,
+        settings=settings,
     )
     return downloader.inspect_ad_capabilities(
         ad,
@@ -79,12 +83,14 @@ async def resolve_stored_ad_download(
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
     benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
     downloader: Annotated[AdMediaDownloadService, Depends(get_media_download_service)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> MediaDownloadResolution:
     ad = await load_authorized_stored_ad(
         platform=payload.platform,
         library_id=payload.library_id,
         policies=policies,
         benchmarks=benchmarks,
+        settings=settings,
     )
     return await downloader.resolve_download(
         ad,

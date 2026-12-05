@@ -100,10 +100,11 @@ async def simulate_stored_ad(
     actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
     benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
     platform: str = "meta",
 ) -> AdAnalytics:
     """Use the same authorized stored record as the detail view. No upstream I/O."""
-    ad = await load_authorized_stored_ad(platform=platform, library_id=library_id, policies=policies, benchmarks=benchmarks)
+    ad = await load_authorized_stored_ad(platform=platform, library_id=library_id, policies=policies, benchmarks=benchmarks, settings=settings)
     return simulate_ad_analytics(simulation=payload, context=ad.analytics.comparison_context,
                                  benchmarks=benchmarks, calculated_at=datetime.now(UTC),
                                  publisher_platform=ad.publisher_platforms[0] if len(ad.publisher_platforms) == 1 else None)
@@ -118,7 +119,7 @@ async def calculate_delivery_scenario(
     settings: Annotated[Settings, Depends(get_app_settings)],
     platform: str = "meta",
 ) -> PredictivePerformance:
-    ad = await load_authorized_stored_ad(platform=platform, library_id=library_id, policies=policies, benchmarks=benchmarks)
+    ad = await load_authorized_stored_ad(platform=platform, library_id=library_id, policies=policies, benchmarks=benchmarks, settings=settings)
     return project_delivery(
         ad, ad.analytics, benchmarks, datetime.now(UTC), overrides=payload,
         status_freshness_seconds=settings.local_search_freshness_seconds,
