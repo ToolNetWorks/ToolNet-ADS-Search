@@ -3,12 +3,10 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  Activity,
   AlertTriangle,
   BarChart3,
   Bookmark,
   Check,
-  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -17,17 +15,11 @@ import {
   Layers,
   Loader2,
   Play,
-  Sparkles,
   Store,
 } from "lucide-react";
 import { customerApi, ApiClientError } from "@/lib/api";
-import {
-  formatNumeric,
-  formatShortDate,
-  safeExternalHref,
-  translateMissingReasons,
-} from "@/lib/format";
-import { AdDetailEstimateOverview } from "./AdDetailEstimateOverview";
+import { safeExternalHref } from "@/lib/format";
+import { AdDetailKpiBentoTiles } from "./AdDetailKpiBentoTiles";
 import { PlatformBadgeList } from "@/components/ads/PlatformBadge";
 import type { LocalSearchAd } from "@/types/api";
 
@@ -67,19 +59,6 @@ export function AdCard({
 
   const safePrimaryUrl = safeExternalHref(primaryMedia?.url);
   const safeThumbUrl = safeExternalHref(primaryMedia?.thumbnail_url);
-
-  const runningDays = ad.running_days ?? ad.predictive?.running_days;
-  const volume = ad.analytics.estimated_metrics;
-  const burstReasons = ad.analytics.burst_index.reason_codes;
-  const dupReasons = ad.analytics.duplicate_statistics.reason_codes;
-  const analyticsNote =
-    volume.estimated_total_spend.status !== "AVAILABLE"
-      ? "Chưa đủ dữ liệu chi tiêu"
-      : null;
-  const growthNote =
-    ad.burst_index == null
-      ? translateMissingReasons(burstReasons, "Chưa đủ lịch sử nhiều ngày")
-      : null;
 
   const safePageHref = safeExternalHref(ad.page_url);
   const safeLandingHref = safeExternalHref(ad.landing_url);
@@ -192,12 +171,7 @@ export function AdCard({
             >
               {statusBadge.label}
             </span>
-            {runningDays != null && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#0866FF]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0866FF] tabular-nums">
-                <Clock className="h-2.5 w-2.5" />
-                {runningDays} ngày
-              </span>
-            )}
+
           </div>
         </div>
 
@@ -295,66 +269,11 @@ export function AdCard({
           </p>
         </div>
 
-        {/* Observed & Estimated Metrics Summary */}
-        <div className="grid grid-cols-2 gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 text-xs">
-          <AdDetailEstimateOverview ad={ad} compact />
-          <div>
-            <div className="text-[11px] text-zinc-500">Creative trùng / tương đồng</div>
-            <div className="font-semibold text-zinc-900 tabular-nums truncate">
-              {ad.duplicate_count !== null && ad.duplicate_count !== undefined
-                ? `${formatNumeric(ad.duplicate_count)} trùng${ad.similar_creative_count ? ` • ${formatNumeric(ad.similar_creative_count)} tương đồng` : ""}`
-                : ad.similar_creative_count !== null && ad.similar_creative_count !== undefined
-                  ? formatNumeric(ad.similar_creative_count)
-                  : translateMissingReasons(dupReasons, "Chưa quét creative")}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500">
-              Số ngày chạy {ad.running_days_cutoff ? `(đến ${formatShortDate(ad.running_days_cutoff)})` : ""}
-            </div>
-            <div className="font-semibold text-zinc-900 tabular-nums">
-              {runningDays != null
-                ? `${runningDays} ngày`
-                : "Chưa rõ ngày bắt đầu"}
-            </div>
-          </div>
+        <div className="mb-3 space-y-3 empty:hidden">
+          <AdDetailKpiBentoTiles ad={ad} compact />
+          {ad.cta_text && <span className="inline-block rounded border border-zinc-200 px-2 py-0.5 text-xs text-slate-700">{ad.cta_text}</span>}
         </div>
-
-
-        {/* Growth Signals + Explicit Missing Reason Note */}
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 tabular-nums">
-            <span className="inline-flex items-center gap-1" title={growthNote ?? undefined}>
-              <Activity className="h-3.5 w-3.5 text-purple-600" />
-              Burst:{" "}
-              <strong className="text-zinc-900">
-                {ad.burst_index !== null && ad.burst_index !== undefined
-                  ? ad.burst_index.toFixed(1)
-                  : "Chưa đủ dữ liệu"}
-              </strong>
-            </span>
-            <span className="inline-flex items-center gap-1" title={growthNote ?? undefined}>
-              <Sparkles className="h-3.5 w-3.5 text-[#0866FF]" />
-              Scaling:{" "}
-              <strong className="text-zinc-900">
-                {ad.scaling_score !== null && ad.scaling_score !== undefined
-                  ? ad.scaling_score.toFixed(1)
-                  : "Chưa đủ dữ liệu"}
-              </strong>
-            </span>
-            {ad.cta_text && (
-              <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-800">
-                {ad.cta_text}
-              </span>
-            )}
-          </div>
-          {(analyticsNote || growthNote) && (
-            <div className="truncate text-[10px] text-zinc-500" title={`${analyticsNote ?? ""} ${growthNote ?? ""}`}>
-              Lý do thiếu: {analyticsNote ?? growthNote}
-            </div>
-          )}
         </div>
-      </div>
 
       {/* Actions Footer */}
       <div className="mt-4 space-y-2 border-t border-zinc-200 pt-3">

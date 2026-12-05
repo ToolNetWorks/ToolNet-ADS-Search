@@ -24,8 +24,7 @@ export function AdDetailMetricRow({
     <div className="grid grid-cols-3 gap-x-2 border-b border-zinc-100 py-2 text-right text-xs tabular-nums sm:grid-cols-[minmax(10rem,2fr)_repeat(3,minmax(0,1fr))]">
       <div className="col-span-3 mb-1 text-left font-medium text-zinc-900 sm:col-span-1">
         {label}{" "}
-        {values && (
-          <small className="block font-normal text-zinc-500">
+        <small className="block font-normal text-zinc-500">
             {source}
             {metric.calculation_mode === "ESTIMATED" && ` · Độ tin cậy ${({high: "cao", medium: "trung bình", low: "thấp", unavailable: "chưa xác định"})[metric.confidence ?? "unavailable"]}`}
             {label === "Tỷ lệ hội thoại" &&
@@ -34,8 +33,7 @@ export function AdDetailMetricRow({
                 : metric.conversion_basis === "reach"
                   ? " · trên số người tiếp cận"
                   : " · chưa rõ mẫu số")}
-          </small>
-        )}
+        </small>
       </div>
       {values ? (
         (["low", "base", "high"] as const).map((k) => (
@@ -44,7 +42,10 @@ export function AdDetailMetricRow({
           </span>
         ))
       ) : (
-        <span className="col-span-3 text-zinc-500">Chưa đủ dữ liệu</span>
+        <span className="col-span-3 text-slate-700">{metric.value != null
+          ? metricAmount(metric.value, metric)
+          : [metric.lower_bound != null && `Từ ${metricAmount(metric.lower_bound, metric)}`,
+             metric.upper_bound != null && `Tối đa ${metricAmount(metric.upper_bound, metric)}`].filter(Boolean).join(" · ")}</span>
       )}
     </div>
   );

@@ -4,12 +4,10 @@ import { Activity } from "lucide-react";
 import { formatShortDate } from "@/lib/format";
 import type { AdvertisementHistory } from "@/types/api";
 
-interface SnapshotTrendChartProps {
-  snapshots: AdvertisementHistory["snapshots"];
-  metricMode: "impressions" | "creatives";
-}
+type ChartMetric = "impressions" | "creatives";
+type ChartPoint = { date: string; time: number; value: number };
 
-function SnapshotTrendChart({ snapshots, metricMode }: SnapshotTrendChartProps) {
+function observedPoints(snapshots: AdvertisementHistory["snapshots"], metricMode: ChartMetric): ChartPoint[] {
   // One latest measurement per UTC date and source. A re-scan on the same
   // day is not growth. Only adjacent observed dates are connected below.
   const latest = new Map<string, AdvertisementHistory["snapshots"][number]>();
@@ -17,21 +15,15 @@ function SnapshotTrendChart({ snapshots, metricMode }: SnapshotTrendChartProps) 
     const previous = latest.get(point.snapshot_date);
     if (!previous || Date.parse(point.observed_at) > Date.parse(previous.observed_at)) latest.set(point.snapshot_date, point);
   }
-  const numericPoints = [...latest.values()].sort((a, b) => a.snapshot_date.localeCompare(b.snapshot_date))
+  return [...latest.values()].sort((a, b) => a.snapshot_date.localeCompare(b.snapshot_date))
     .map(pt => ({
       date: formatShortDate(pt.snapshot_date), time: Date.parse(pt.snapshot_date),
       value: metricMode === "impressions" ? pt.impressions_max ?? pt.impressions_min : pt.creative_count,
     }))
-    .filter((point): point is { date: string; time: number; value: number } => point.value != null);
+    .filter((point): point is ChartPoint => point.value != null);
+}
 
-  if (numericPoints.length < 2) {
-    return (
-      <div className="flex h-44 items-center justify-center rounded-lg border border-zinc-100 bg-zinc-50 text-xs text-zinc-500">
-        Chưa đủ mốc snapshot quan sát hợp lệ để vẽ biểu đồ xu hướng (cần tối thiểu 2 ngày snapshot).
-      </div>
-    );
-  }
-
+function SnapshotTrendChart({ numericPoints, metricMode }: { numericPoints: ChartPoint[]; metricMode: ChartMetric }) {
   const width = 640;
   const height = 180;
   const padX = 36;
@@ -117,16 +109,18 @@ export function AdDetailHistoryCard({
     items.push(point);
     series.set(point.provider, items);
   }
+  const charts = [...series].map(([provider, snapshots]) => ({ provider, points: observedPoints(snapshots, chartMetric) }))
+    .filter(({ points }) => points.length >= 2);
+  if (!charts.length && historyWindow === "30d" && chartMetric === "creatives") return null;
+
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-950">
-            <Activity className="h-4 w-4" /> Lịch sử & Hiệu suất quảng cáo
+            <Activity className="h-4 w-4" /> Tăng trưởng theo thời gian
           </h2>
-          <p className="text-[11px] text-zinc-500">
-            Dữ liệu snapshot thực tế kể từ ngày phát hiện đầu tiên; không nội suy lịch sử trước ngày quét.
-          </p>
+
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-md border border-zinc-200 bg-zinc-50 p-0.5 text-[11px]">
@@ -169,14 +163,15 @@ export function AdDetailHistoryCard({
         </div>
       </div>
 
+      {!isLoading && !charts.length && <p className="text-xs text-slate-500">Kỳ này chưa có hai ngày quan sát.</p>}
       {isLoading ? (
         <div className="flex h-44 items-center justify-center rounded-lg border border-zinc-100 bg-zinc-50 text-xs text-zinc-500">
           Đang tải lịch sử...
         </div>
       ) : (
-        [...series].map(([provider, points]) => <figure key={provider}>
+        charts.map(({ provider, points }) => <figure key={provider}>
           <figcaption className="text-xs text-zinc-600">Nguồn {provider} · {chartMetric === "creatives" ? "Số creative theo ngày" : "Lượt hiển thị theo ngày"}</figcaption>
-          <SnapshotTrendChart snapshots={points} metricMode={chartMetric} />
+          <SnapshotTrendChart numericPoints={points} metricMode={chartMetric} />
         </figure>)
       )}
     </section>

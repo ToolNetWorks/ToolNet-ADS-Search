@@ -145,8 +145,8 @@ describe("TASK 17 Customer Dashboard Core Components", () => {
     expect(screen.getByText("CTA → WhatsApp")).toBeInTheDocument();
     expect(screen.getByText("CTA → Instagram Direct")).toBeInTheDocument();
 
-    // Missing spend/reach shows explicit insufficient-data label, never fabricated zeros
-    expect(screen.getAllByText("Chưa đủ dữ liệu").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("Chi tiêu mô phỏng")).toBeNull();
+    expect(screen.queryByText("Chưa đủ dữ liệu")).toBeNull();
 
     // No autoplay <video> on initial render; requires explicit click
     expect(document.querySelector("video")).toBeNull();
@@ -379,11 +379,11 @@ it("shows an open published spend range and keeps all four reach scopes distinct
   const ad = makeAd({ spend_max: "100", currency: "EUR", eu_total_reach: 30, uk_total_reach: 0 });
   render(<AdDetailEstimateOverview ad={ad} />);
   expect(screen.getByText("Tối đa 100 EUR")).toBeInTheDocument();
-  expect(screen.getByText("EU 30 · UK 0 · VN Chưa có dữ liệu · Global Chưa có dữ liệu")).toBeInTheDocument();
-  expect(screen.getByText("Tiếp cận ước tính")).toBeInTheDocument();
+  expect(screen.getByText("EU 30 · UK 0")).toBeInTheDocument();
+  expect(screen.queryByText("Tiếp cận ước tính")).toBeNull();
 });
 
-it("shows hypothetical ranges on the card and lets a reader recalculate and reset the detail scenario", async () => {
+it("displays the same simulated amounts on cards and detail and discloses assumptions only in the detail dialog", async () => {
   const ad = makeAd({ eu_total_reach: 21, spend_min: "15", currency: "EUR" });
   const levels = { low: 1, base: 2, high: 3 };
   const projection: NonNullable<LocalSearchAd["predictive"]> = {
@@ -396,24 +396,43 @@ it("shows hypothetical ranges on the card and lets a reader recalculate and rese
     burst_index: null, scaling_score: null,
   };
   ad.predictive = projection;
-  const card = render(<AdCardV2 ad={ad} />);
-  expect(screen.getByText("Kịch bản giả định")).toBeInTheDocument();
-  expect(screen.getByText("Chi tiêu do nguồn công bố")).toBeInTheDocument();
-  expect(screen.getByText("Tin cậy thấp · chưa hiệu chỉnh")).toBeInTheDocument();
-  card.unmount();
+  const request = vi.spyOn(customerApi, "calculateDeliveryScenario");
+  for (const Card of [AdCard, AdCardV2]) {
+    const card = render(<Card ad={ad} />);
+    expect(screen.getByRole("heading", { name: "Ước tính hiệu suất" })).toBeVisible();
+    expect(screen.getByText("Chi tiêu do nguồn công bố")).toBeVisible();
+    expect(screen.getByText("4", { selector: "strong" })).toBeVisible();
+    expect(screen.getByText("1 – 12")).toBeVisible();
+    expect(screen.getByText("100 – 2.000")).toBeVisible();
+    expect(screen.queryByText("Burst Index")).toBeNull();
+    expect(screen.queryByText("Scaling Score")).toBeNull();
+    expect(screen.queryByText("Kỳ mô phỏng một ngày")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Thông tin về ước tính hiệu suất" })).toBeNull();
+    card.unmount();
+  }
+  const view = render(<><AdDetailEstimateOverview ad={ad} /><AdDetailEstimateDetailPanel ad={ad} /></>);
+  expect(screen.getByText("4", { selector: "strong" })).toBeVisible();
+  expect(screen.getByText("500", { selector: "strong" })).toBeVisible();
+  expect(view.container.querySelector("form, input, table, details")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Thông tin về ước tính hiệu suất" }));
+  expect(await screen.findByRole("dialog", { name: "Cách ước tính hiệu suất" })).toBeVisible();
+  expect(screen.getByText("Kỳ mô phỏng một ngày")).toBeVisible();
+  expect(screen.getByText("Giả định minh họa")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Đóng" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+  request.mockRestore();
+});
 
-  const call = vi.spyOn(customerApi, "calculateDeliveryScenario").mockResolvedValue({
-    ...projection, estimated_spend_base: 7, calculated_at: "2026-12-05T10:01:00Z",
-  });
-  render(<AdDetailEstimateOverview ad={ad} />);
-  fireEvent.click(screen.getByText("Điều chỉnh kịch bản"));
-  fireEvent.change(screen.getByLabelText("CPM Cơ sở"), { target: { value: "2.5" } });
-  fireEvent.click(screen.getByRole("button", { name: "Tính kịch bản" }));
-  expect(await screen.findByText("7", { selector: "td" })).toBeInTheDocument();
-  expect(call).toHaveBeenCalledWith(ad.library_id, ad.platform, expect.objectContaining({
-    cpm: { low: "1", base: "2.5", high: "3" }, currency: "USD",
-  }));
-  fireEvent.click(screen.getByText("Khôi phục mặc định"));
-  expect(screen.getByText("4", { selector: "td" })).toBeInTheDocument();
-  call.mockRestore();
+it("preserves observed zeros and never counts similar creatives as verified duplicates", () => {
+  const ad = makeAd({ running_days: 0, duplicate_count: null, similar_creative_count: 9, burst_index: 0, scaling_score: null });
+  const duplicates = ad.analytics.duplicate_statistics;
+  ad.analytics.duplicate_statistics = { ...duplicates, status: "INSUFFICIENT_DATA", duplicate_count: null };
+  const view = render(<AdCardV2 ad={ad} />);
+  expect(screen.getByText("Số ngày chạy").nextElementSibling).toHaveTextContent(/^0$/);
+  expect(screen.getByText("Burst Index").nextElementSibling).toHaveTextContent(/^0$/);
+  expect(screen.queryByText("Scaling Score")).toBeNull();
+  expect(screen.queryByText("Bản trùng đã xác minh")).toBeNull();
+  view.rerender(<AdCardV2 ad={{ ...ad, duplicate_count: 0 }} />);
+  expect(screen.getByText("Bản trùng đã xác minh").nextElementSibling).toHaveTextContent(/^0$/);
 });

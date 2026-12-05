@@ -189,11 +189,10 @@ export function AudienceDelivery({ ad }: { ad: LocalSearchAd }) {
     <section className="min-w-0 space-y-4 rounded-xl border border-zinc-200 bg-white p-5">
       <div><h2 className="text-sm font-semibold text-zinc-950">Audience Intelligence · Phân phối thực tế</h2><p className="mt-1 text-[11px] text-zinc-500">Reach do Meta ước tính từ nguồn; tách biệt targeting và số liệu ToolNet ước tính.</p></div>
       <dl className="grid grid-cols-2 gap-3 text-xs">
-        <div className="rounded-lg bg-blue-50 p-3"><dt className="text-blue-800">EU Total Reach</dt><dd className="mt-1 text-xl font-semibold text-[#0866FF]">{ad.eu_total_reach == null ? "Chưa có dữ liệu" : formatNumeric(ad.eu_total_reach)}</dd></div>
+        {ad.eu_total_reach != null && <div className="rounded-lg bg-blue-50 p-3"><dt className="text-blue-800">EU Total Reach</dt><dd className="mt-1 text-xl font-semibold text-[#0866FF]">{formatNumeric(ad.eu_total_reach)}</dd></div>}
         {uk != null && <div className="rounded-lg bg-blue-50 p-3"><dt className="text-blue-800">UK Total Reach</dt><dd className="mt-1 text-xl font-semibold">{formatNumeric(uk)}</dd></div>}
         {ad.global_reach != null && <div className="rounded-lg bg-zinc-50 p-3"><dt className="text-zinc-500">Global Reach do nguồn cung cấp</dt><dd className="mt-1 text-xl font-semibold">{formatNumeric(ad.global_reach)}</dd></div>}
       </dl>
-      <p className="text-[11px] text-zinc-500">EU Reach chỉ phản ánh EU. Không cộng Reach các phiên bản và không suy ra Global Reach hoặc chi tiêu khi thiếu benchmark cùng phạm vi, thị trường và kỳ đo.</p>
       {!!ad.regional_audience?.length && <label className="flex flex-wrap items-center gap-2 text-xs text-zinc-600">Phạm vi bảng và biểu đồ nhân khẩu học<select value={regionScope} onChange={(event) => { setRegionScope(event.target.value); setCountry(""); setAge(""); setGender(""); setPage(0); }} className="rounded-md border border-zinc-200 p-2">{ad.regional_audience.map((item) => <option key={item.scope} value={item.scope}>{item.scope}{item.total_reach != null ? ` · Reach ${formatNumeric(item.total_reach)}` : ""}</option>)}</select></label>}
       {geographic.length > 0 && <ReachChart title="Reach theo phạm vi nguồn công bố" data={geographic} />}
       {rows.length > 0 && <>

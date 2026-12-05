@@ -6,7 +6,7 @@ export function AdDetailEstimateOverview({ ad, compact = false }: { ad: LocalSea
   const { estimated_total_spend, estimated_reach } = ad.analytics.estimated_metrics;
   const metrics = [["Chi tiêu", estimated_total_spend], ["Tiếp cận", estimated_reach]] as const;
   const reachScopes = [["EU", ad.eu_total_reach], ["UK", ad.uk_total_reach], ["VN", ad.vn_total_reach], ["Global", ad.global_reach]] as const;
-  const sourceReach = reachScopes.filter(([, value]) => !compact || value != null)
+  const sourceReach = reachScopes.filter(([, value]) => value != null)
     .map(([scope, value]) => `${scope} ${formatNumeric(value)}`).join(" · ");
   const reported = estimated_total_spend.calculation_mode === "SOURCE" ? estimated_total_spend : null;
   const lo = ad.spend_min ?? reported?.lower_bound, hi = ad.spend_max ?? reported?.upper_bound;
@@ -16,32 +16,35 @@ export function AdDetailEstimateOverview({ ad, compact = false }: { ad: LocalSea
   if (lo != null && hi != null) publishedSpend = formatRangeDisplay(lo, hi, currency ?? "");
   else if (lo != null) publishedSpend = `Từ ${formatNumeric(lo)}${unit}`;
   else if (hi != null) publishedSpend = `Tối đa ${formatNumeric(hi)}${unit}`;
+  const available = metrics.filter(([, m]) => m.status === "AVAILABLE" && m.calculation_mode !== "SIMULATED"
+    && (m.value != null || m.lower_bound != null || m.upper_bound != null || m.scenarios != null));
+  const simulation = ad.predictive?.mode === "SCENARIO" ? ad.predictive : null;
+  if (!publishedSpend && !sourceReach && !available.length && !simulation) return null;
   return (
-    <div className={compact ? "contents" : "my-3 grid gap-2 sm:grid-cols-2"}>
-      {(publishedSpend || !compact) && <div className={compact ? "min-w-0" : "rounded-lg bg-blue-50 p-3"}>
+    <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-x-3 gap-y-2 empty:hidden">
+      {publishedSpend && <div className={compact ? "min-w-0" : "rounded-lg bg-slate-50 px-3 py-2"}>
         <div className="text-xs text-zinc-700">Chi tiêu do nguồn công bố</div>
-        <strong className="text-sm tabular-nums text-blue-950">{publishedSpend ?? "Chưa có dữ liệu"}</strong>
+        <strong className="text-sm tabular-nums text-blue-950">{publishedSpend}</strong>
       </div>}
-      {sourceReach && <div className={compact ? "min-w-0" : "rounded-lg bg-blue-50 p-3"}>
+      {sourceReach && <div className={compact ? "min-w-0" : "rounded-lg bg-slate-50 px-3 py-2"}>
         <div className="text-xs text-zinc-700">Reach do nguồn công bố</div>
         <strong className="text-sm tabular-nums text-blue-950">{sourceReach}</strong>
       </div>}
-      {metrics.map(([name, metric]) => {
-        if (ad.predictive && metric.status !== "AVAILABLE") return null;
+      {available.map(([name, metric]) => {
         if (name === "Chi tiêu" && publishedSpend && (metric.calculation_mode === "SOURCE" || compact)) return null;
         if (name === "Tiếp cận" && compact && sourceReach) return null;
         const label = metric.calculation_mode === "SOURCE" ? "từ nguồn" : "ước tính";
-        const scenarios = metric.status === "AVAILABLE" && metric.calculation_mode !== "SIMULATED" ? metric.scenarios : null;
+        const scenarios = metric.scenarios;
         const heading = <div className="text-xs text-zinc-700">{name} {label}{metric.status === "AVAILABLE" && ad.analytics.comparison_context?.metric_scope && ` · ${ad.analytics.comparison_context.metric_scope.geographic_scope.replace(/^(country|region):/, "")}`}</div>;
         if (!scenarios || compact || metric.lower_bound === metric.upper_bound) {
-          return <div key={name} className={compact ? "min-w-0" : "rounded-lg bg-blue-50 p-3"}>
+          return <div key={name} className={compact ? "min-w-0" : "rounded-lg bg-slate-50 px-3 py-2"}>
             {heading}
             <strong className="text-sm tabular-nums text-blue-950">
-              {scenarios ? formatAnalyticsMetric(metric) : "Chưa đủ dữ liệu"}
+              {formatAnalyticsMetric(metric)}
             </strong>
           </div>;
         }
-        return <div key={name} className="min-w-0 rounded-lg bg-blue-50 p-3">
+        return <div key={name} className="min-w-0 rounded-lg bg-slate-50 px-3 py-2">
           {heading}
           <dl className="mt-2 grid grid-cols-3 gap-2 text-xs tabular-nums">
             {([["low", "Thấp"], ["base", "Cơ sở"], ["high", "Cao"]] as const).map(([key, title]) => (
@@ -54,8 +57,7 @@ export function AdDetailEstimateOverview({ ad, compact = false }: { ad: LocalSea
           </dl>
         </div>;
       })}
-      {ad.predictive && <AdDeliveryScenario key={ad.platform + "/" + ad.library_id}
-        ad={ad} initial={ad.predictive} compact={compact} />}
+      {simulation && <AdDeliveryScenario key={ad.platform + "/" + ad.library_id} result={simulation} compact={compact} />}
     </div>
   );
 }

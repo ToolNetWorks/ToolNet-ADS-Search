@@ -1,7 +1,8 @@
 import { AdDetailMetricRow } from "./AdDetailMetricRow";
-import type { AdAnalytics, AnalyticsMetric, LocalSearchAd } from "@/types/api";
+import type { AnalyticsMetric, LocalSearchAd } from "@/types/api";
 
-function AnalyticsTable({ analytics: a }: { analytics: AdAnalytics }) {
+export function AdDetailEstimateDetailPanel({ ad }: { ad: LocalSearchAd }) {
+  const a = ad.analytics;
   const v = a.estimated_metrics,
     c = a.cost_metrics,
     p = a.performance_metrics;
@@ -22,31 +23,23 @@ function AnalyticsTable({ analytics: a }: { analytics: AdAnalytics }) {
     ["Tỷ lệ hội thoại", p.estimated_conversation_rate],
     ["Ngân sách dự kiến", a.budget_projection.projected_budget],
   ];
+  const available = metrics.filter(([, metric]) =>
+    metric?.status === "AVAILABLE" && metric.calculation_mode !== "SIMULATED" &&
+    (metric.scenarios != null || metric.value != null || metric.lower_bound != null || metric.upper_bound != null));
+  if (available.length === 0) return null;
+
   return (
-    <div aria-label="15 chỉ số hiệu suất">
+    <details className="border-t border-slate-100 pt-2">
+      <summary className="cursor-pointer py-1.5 text-sm font-medium text-slate-700">Chỉ số chi tiết ({available.length})</summary>
       <div className="grid grid-cols-3 gap-2 bg-zinc-50 px-1 py-2 text-right text-xs font-semibold sm:grid-cols-[minmax(10rem,2fr)_repeat(3,minmax(0,1fr))]">
         <span className="hidden text-left sm:block">Chỉ số</span>
         <span>Thấp</span>
         <span>Cơ sở</span>
         <span>Cao</span>
       </div>
-      {metrics.map(([label, metric]) => (
+      {available.map(([label, metric]) => (
         <AdDetailMetricRow key={label} label={label} metric={metric} />
       ))}
-    </div>
-  );
-}
-export function AdDetailEstimateDetailPanel({
-  ad,
-}: {
-  ad: LocalSearchAd;
-}) {
-  return (
-    <details className="my-3">
-      <summary className="cursor-pointer py-2 text-sm font-semibold">
-        Bảng 15 chỉ số hiệu suất
-      </summary>
-      <AnalyticsTable analytics={ad.analytics} />
     </details>
   );
 }

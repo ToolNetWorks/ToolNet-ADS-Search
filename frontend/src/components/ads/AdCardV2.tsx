@@ -6,7 +6,6 @@ import {
   BarChart3,
   Bookmark,
   Check,
-  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -19,14 +18,9 @@ import {
   Store,
 } from "lucide-react";
 import { customerApi, ApiClientError } from "@/lib/api";
-import {
-  formatNumeric,
-  formatShortDate,
-  safeExternalHref,
-  translateMissingReasons,
-} from "@/lib/format";
+import { safeExternalHref } from "@/lib/format";
 import { PlatformBadgeList } from "@/components/ads/PlatformBadge";
-import { AdDetailEstimateOverview } from "./AdDetailEstimateOverview";
+import { AdDetailKpiBentoTiles } from "./AdDetailKpiBentoTiles";
 import { Button, Badge, Card, Dropdown, DropdownItem } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { LocalSearchAd } from "@/types/api";
@@ -71,19 +65,6 @@ export function AdCardV2({
 
   const safePrimaryUrl = safeExternalHref(primaryMedia?.url);
   const safeThumbUrl = safeExternalHref(primaryMedia?.thumbnail_url);
-
-  const runningDays = ad.running_days ?? ad.predictive?.running_days;
-  const volume = ad.analytics.estimated_metrics;
-  const burstReasons = ad.analytics.burst_index.reason_codes;
-  const dupReasons = ad.analytics.duplicate_statistics.reason_codes;
-  const analyticsNote =
-    volume.estimated_total_spend.status !== "AVAILABLE"
-      ? "Chưa đủ dữ liệu chi tiêu"
-      : null;
-  const growthNote =
-    ad.burst_index == null
-      ? translateMissingReasons(burstReasons, "Chưa đủ lịch sử nhiều ngày")
-      : null;
 
   const safePageHref = safeExternalHref(ad.page_url);
   const safeLandingHref = safeExternalHref(ad.landing_url);
@@ -200,12 +181,7 @@ export function AdCardV2({
           <Badge variant={statusConfig.variant} size="sm" dot={statusConfig.dot}>
             {statusConfig.label}
           </Badge>
-          {runningDays != null && (
-            <Badge variant="subtle" size="xs" className="gap-1">
-              <Clock className="h-2.5 w-2.5" />
-              {runningDays} ngày
-            </Badge>
-          )}
+
         </div>
       </div>
 
@@ -336,69 +312,10 @@ export function AdCardV2({
         </p>
       </div>
 
-      {/* Metrics Summary */}
-      <div className="grid grid-cols-2 gap-2 mb-3 rounded-lg border border-[var(--color-border-hairline)] bg-[var(--color-neutral-50)] p-2.5 text-xs">
-        <AdDetailEstimateOverview ad={ad} compact />
-        <div>
-          <div className="text-[10px] text-[var(--color-text-tertiary)]">Creative trùng / tương đồng</div>
-          <div className="font-semibold text-[var(--color-text-primary)] tabular-nums truncate">
-            {ad.duplicate_count !== null && ad.duplicate_count !== undefined
-              ? `${formatNumeric(ad.duplicate_count)} trùng${ad.similar_creative_count ? ` • ${formatNumeric(ad.similar_creative_count)} tương đồng` : ""}`
-              : ad.similar_creative_count !== null && ad.similar_creative_count !== undefined
-              ? formatNumeric(ad.similar_creative_count)
-              : translateMissingReasons(dupReasons, "Chưa quét creative")}
-          </div>
+      <div className="mb-3 space-y-3 empty:hidden">
+          <AdDetailKpiBentoTiles ad={ad} compact />
+          {ad.cta_text && <span className="inline-block rounded border border-zinc-200 px-2 py-0.5 text-xs text-slate-700">{ad.cta_text}</span>}
         </div>
-        <div>
-          <div className="text-[10px] text-[var(--color-text-tertiary)]">
-            Số ngày chạy {ad.running_days_cutoff ? `(đến ${formatShortDate(ad.running_days_cutoff)})` : ""}
-          </div>
-          <div className="font-semibold text-[var(--color-text-primary)] tabular-nums">
-            {runningDays != null
-              ? `${runningDays} ngày`
-              : "Chưa rõ ngày bắt đầu"}
-          </div>
-        </div>
-      </div>
-
-      {/* Growth Signals */}
-      <div className="space-y-1.5 mb-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-tertiary)] tabular-nums">
-          <span className="inline-flex items-center gap-1" title={growthNote ?? undefined}>
-            <svg className="h-3.5 w-3.5 text-[var(--color-analytics-purple)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-            </svg>
-            Burst:
-            <strong className="text-[var(--color-text-primary)]">
-              {ad.burst_index !== null && ad.burst_index !== undefined
-                ? ad.burst_index.toFixed(1)
-                : "Chưa đủ dữ liệu"}
-            </strong>
-          </span>
-          <span className="inline-flex items-center gap-1" title={growthNote ?? undefined}>
-            <svg className="h-3.5 w-3.5 text-[var(--color-primary)]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
-              <path d="M20 3v4" /><path d="M22 5h-4" /><path d="M4 17v2" /><path d="M5 18H3" />
-            </svg>
-            Scaling:
-            <strong className="text-[var(--color-text-primary)]">
-              {ad.scaling_score !== null && ad.scaling_score !== undefined
-                ? ad.scaling_score.toFixed(1)
-                : "Chưa đủ dữ liệu"}
-            </strong>
-          </span>
-          {ad.cta_text && (
-            <Badge variant="outline" size="xs">
-              {ad.cta_text}
-            </Badge>
-          )}
-        </div>
-        {(analyticsNote || growthNote) && (
-          <div className="truncate text-[10px] text-[var(--color-text-quaternary)]" title={`${analyticsNote ?? ""} ${growthNote ?? ""}`}>
-            Lý do thiếu: {analyticsNote ?? growthNote}
-          </div>
-        )}
-      </div>
 
       {/* Actions Footer */}
       <div className="mt-auto border-t border-[var(--color-border-hairline)] pt-3 space-y-2">

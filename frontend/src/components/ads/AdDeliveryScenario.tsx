@@ -1,84 +1,87 @@
 "use client";
 
-import { useState } from "react";
-import type { FormEvent } from "react";
-import { customerApi } from "@/lib/api";
-import { formatNumeric } from "@/lib/format";
-import type { DeliveryAssumptions, LocalSearchAd, PredictivePerformance, ScenarioValues } from "@/types/api";
+import { useRef, useState } from "react";
+import { Info, UsersRound, Wallet } from "lucide-react";
+import { Modal } from "@/components/ui/Modal";
+import type { PredictivePerformance } from "@/types/api";
 
-const levels = [["low", "Min"], ["base", "Cơ sở"], ["high", "Max"]] as const;
-const inputs = [["daily_impressions", "Lượt hiển thị/ngày"], ["cpm", "CPM"], ["frequency", "Tần suất cả kỳ"]] as const;
+type Amount = string | number | null;
+const numberFormat = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 20 });
 
-export function AdDeliveryScenario({ ad, initial, compact = false }: {
-  ad: LocalSearchAd; initial: PredictivePerformance; compact?: boolean;
+function displayAmount(value: NonNullable<Amount>) {
+  // Intl preserves decimal-string precision without shortening large amounts.
+  return numberFormat.format(value as number | `${number}`);
+}
+
+function PerformanceMetric({ spend, base, low, high, unit, compact }: {
+  spend?: boolean; base: Amount; low: Amount; high: Amount; unit: string | null; compact: boolean;
 }) {
-  const [custom, setCustom] = useState<PredictivePerformance | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const result = custom ?? initial;
-  const parameters = result.parameters;
-  const runningDays = result.running_days ?? ad.running_days;
+  if (base == null && low == null && high == null) return null;
+  const Icon = spend ? Wallet : UsersRound;
+  const hasRange = low != null && high != null;
+  const span = hasRange ? Number(high) - Number(low) : null;
+  const marker = span != null && span >= 0 && base != null
+    ? span === 0 ? 50 : Math.max(0, Math.min(100, (Number(base) - Number(low)) / span * 100))
+    : null;
 
-  async function recalculate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const form = new FormData(event.currentTarget);
-    function range(key: keyof Omit<DeliveryAssumptions, "currency">): ScenarioValues {
-      return { low: String(form.get(key + "-low")), base: String(form.get(key + "-base")), high: String(form.get(key + "-high")) };
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const updated = await customerApi.calculateDeliveryScenario(ad.library_id, ad.platform, {
-        currency: String(form.get("currency")).toUpperCase(), daily_impressions: range("daily_impressions"),
-        cpm: range("cpm"), frequency: range("frequency"),
-      });
-      if (updated.mode === "INSUFFICIENT_DATA") {
-        setError(updated.assumptions.join(" "));
-        return;
-      }
-      setCustom(updated);
-    } catch {
-      setError("Chưa tính được kịch bản. Kiểm tra Min ≤ Cơ sở ≤ Max, CPM dương và tần suất từ 1.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  return <div className={`@container row-span-4 grid min-w-0 grid-rows-subgrid gap-y-0 rounded-xl border border-slate-200/80 ${compact ? "p-2.5" : "p-3 sm:p-5"} ${spend ? "bg-indigo-50/50" : "bg-teal-50/50"}`}>
+    <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+      <Icon aria-hidden="true" className={`hidden size-3.5 shrink-0 @[9rem]:block ${spend ? "text-indigo-600" : "text-teal-700"}`} />
+      {spend ? "Chi tiêu mô phỏng" : "Tiếp cận mô phỏng"}
+    </dt>
+    <dd className="mt-2 flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
+      <strong className={`min-w-0 break-words font-semibold leading-none tracking-tight text-slate-950 ${compact ? "text-[clamp(1.125rem,15cqw,1.6rem)]" : "text-[clamp(1.35rem,13cqw,2.4rem)]"}`}>
+        {base == null ? "—" : displayAmount(base)}
+      </strong>
+      {unit && <span className="text-[11px] font-medium text-slate-600 sm:text-xs">{unit}</span>}
+    </dd>
+    {hasRange && <dd aria-hidden="true" className={`relative mx-1 mt-3 h-1 rounded-full ${spend ? "bg-indigo-200" : "bg-teal-200"}`}>
+      {marker != null && <span className={`absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-sm ${spend ? "bg-indigo-600" : "bg-teal-700"}`} style={{ left: marker + "%" }} />}
+    </dd>}
+    {(low != null || high != null) && <dd className="mt-2 break-words text-[11px] leading-snug sm:text-xs tabular-nums text-slate-600">
+      <span className="sr-only">Khoảng </span>
+      {hasRange ? `${displayAmount(low)} – ${displayAmount(high)}` : low != null ? `Từ ${displayAmount(low)}` : `Tối đa ${displayAmount(high!)}`}
+    </dd>}
+  </div>;
+}
 
-  if (result.mode !== "SCENARIO" || !parameters) {
-    return <p className="col-span-full text-xs text-zinc-600">Chưa đủ dữ liệu cho kịch bản. {result.assumptions[0]}</p>;
-  }
-  const rows = [
-    [`Chi tiêu (${result.currency})`, result.estimated_spend_min, result.estimated_spend_base, result.estimated_spend_max],
-    ["Tiếp cận (người)", result.estimated_reach_min, result.estimated_reach_base, result.estimated_reach_max],
-  ] as const;
-  return <section aria-label="Kịch bản phân phối" className="col-span-full min-w-0 space-y-2 rounded-lg border border-zinc-200 bg-white p-3 text-xs">
-    <div className="flex flex-wrap items-baseline justify-between gap-1">
-      <strong>Kịch bản giả định</strong><span className="text-zinc-600">Tin cậy thấp · chưa hiệu chỉnh</span>
+function MethodInfo({ result }: { result: PredictivePerformance }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return <>
+    <button ref={trigger} type="button" aria-label="Thông tin về ước tính hiệu suất" aria-haspopup="dialog"
+      onClick={() => setOpen(true)} className="inline-flex size-10 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600">
+      <Info aria-hidden="true" className="size-4" />
+    </button>
+    <Modal open={open} onOpenChange={(next) => { setOpen(next); if (!next) trigger.current?.focus(); }}
+      title="Cách ước tính hiệu suất" description="Mô phỏng phân phối · Độ tin cậy thấp">
+      <div className="max-h-[55dvh] space-y-4 overflow-y-auto pr-2 text-sm leading-relaxed text-slate-700">
+        <section><h3 className="font-semibold text-slate-950">Phương pháp và giả định</h3>
+          <ul className="mt-2 list-disc space-y-1.5 pl-5">{result.assumptions.map(note => <li key={note}>{note}</li>)}</ul>
+        </section>
+        {Object.keys(result.benchmark_source).length > 0 && <section><h3 className="font-semibold text-slate-950">Nguồn tham chiếu</h3>
+          <dl className="mt-2 space-y-2">{Object.entries(result.benchmark_source).map(([name, source]) =>
+            <div key={name}><dt className="font-medium">{name === "cpm" ? "CPM" : "Tần suất"}</dt><dd className="break-words">{source}</dd></div>)}</dl>
+        </section>}
+      </div>
+    </Modal>
+  </>;
+}
+
+export function AdDeliveryScenario({ result, compact = false }: { result: PredictivePerformance; compact?: boolean }) {
+  if (result.mode !== "SCENARIO") return null;
+  if ([result.estimated_spend_base, result.estimated_spend_min, result.estimated_spend_max,
+    result.estimated_reach_base, result.estimated_reach_min, result.estimated_reach_max].every(v => v == null)) return null;
+
+  return <section aria-label="Ước tính hiệu suất" className="col-span-full min-w-0">
+    <div className="mb-2 flex items-center justify-between">
+      <h3 className={`font-semibold tracking-tight text-slate-950 ${compact ? "text-sm" : "text-xl"}`}>Ước tính hiệu suất</h3>
+      {!compact && <MethodInfo result={result} />}
     </div>
-    <table className="w-full text-right tabular-nums">
-      <thead><tr><th scope="col" className="text-left font-normal">Chỉ số</th>{levels.map(([key, label]) => <th key={key} scope="col">{label}</th>)}</tr></thead>
-      <tbody>{rows.map(([label, ...values]) => <tr key={label}>
-        <th scope="row" className="text-left font-medium">{label}</th>
-        {values.map((n, i) => <td key={i} className={i === 1 ? "font-semibold" : undefined}>{formatNumeric(n)}</td>)}
-      </tr>)}</tbody>
-    </table>
-    {!compact && <p className="text-zinc-600">{ad.country_code ?? "Chưa rõ thị trường"} · {ad.category ?? "Chưa rõ ngành"} · {runningDays == null ? "Chưa rõ ngày chạy" : `${formatNumeric(runningDays)} ngày chạy`} · {ad.duplicate_count == null ? "Chưa rõ số bản sao" : `${formatNumeric(ad.duplicate_count)} bản sao`}{result.observed_group_size != null && ` · Nhóm gồm ${formatNumeric(result.observed_group_size)} quảng cáo`} · {ad.ad_variant_count != null || ad.creative_variants != null ? `${formatNumeric(ad.ad_variant_count ?? ad.creative_variants?.length)} biến thể` : "Chưa rõ số biến thể"}</p>}
-      <details><summary className="cursor-pointer font-semibold">Phương pháp, nguồn và giả định</summary>
-        <ul className="my-2 list-disc space-y-1 pl-5">{result.assumptions.map(note => <li key={note}>{note}</li>)}</ul>
-        {Object.entries(result.benchmark_source).map(([name, source]) => <p className="break-words" key={name}>{name === "cpm" ? "CPM" : "Tần suất"} · {source}</p>)}
-        <p className="mt-1 text-zinc-600">Phương pháp {result.estimation_method} · Tính lúc {new Date(result.calculated_at).toLocaleString("vi-VN")}</p>
-      </details>
-      {!compact && <details><summary className="cursor-pointer font-semibold">Điều chỉnh kịch bản</summary>
-        <form key={result.calculated_at} onSubmit={recalculate} className="mt-2 space-y-2">
-          <label>Tiền tệ cho CPM <input className="w-20 rounded border p-1" name="currency" required pattern="[A-Za-z]{3}" maxLength={3} defaultValue={parameters.currency}/></label>
-          <div className="grid grid-cols-3 gap-2">{inputs.map(([key, label]) => <fieldset key={key} className="col-span-3 grid grid-cols-3 gap-2"><legend className="font-medium">{label}</legend>
-            {levels.map(([level, text]) => <label key={level}>{text}<input className="block w-full rounded border p-1 text-base" name={key + "-" + level} aria-label={label + " " + text} type="number" required step="any" min={key === "frequency" ? 1 : key === "cpm" ? 0.000001 : 0} defaultValue={parameters[key][level]}/></label>)}
-          </fieldset>)}</div>
-          <button type="submit" disabled={busy} className="rounded bg-blue-700 px-3 py-2 font-semibold text-white">{busy ? "Đang tính…" : "Tính kịch bản"}</button>
-          {custom && <button type="button" className="ml-2 underline" disabled={busy} onClick={() => { setCustom(null); setError(""); }}>Khôi phục mặc định</button>}
-          {error && <p role="alert">{error}</p>}
-        </form>
-      </details>}
+    <dl className={`grid grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] ${compact ? "gap-2" : "gap-3"}`}>
+      <PerformanceMetric spend base={result.estimated_spend_base} low={result.estimated_spend_min} high={result.estimated_spend_max} unit={result.currency} compact={compact} />
+      <PerformanceMetric base={result.estimated_reach_base} low={result.estimated_reach_min} high={result.estimated_reach_max} unit="người" compact={compact} />
+    </dl>
+    <p className="mt-2 text-[11px] leading-snug text-slate-500">Số mô phỏng có thể khác kết quả thực tế.</p>
   </section>;
 }
