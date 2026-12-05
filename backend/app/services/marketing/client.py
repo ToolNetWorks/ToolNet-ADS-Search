@@ -6,9 +6,9 @@ import asyncio
 import json
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, Self
 from uuid import UUID
 
 import httpx
@@ -17,15 +17,13 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.services.marketing.schemas import (
     AdAccountInsightsRequest,
     AdAccountInsightsResponse,
-    InsightDataPoint,
-    InsightMetric,
-    InsightBreakdown,
-    DatePreset,
-    TimeIncrement,
-    ObservedCampaignPerformance,
-    CampaignPerformanceSummary,
     CalibrationRequest,
     CalibrationResult,
+    CampaignPerformanceSummary,
+    InsightBreakdown,
+    InsightDataPoint,
+    InsightMetric,
+    ObservedCampaignPerformance,
 )
 
 
@@ -100,13 +98,15 @@ class MarketingAPIClient:
         self._client: httpx.AsyncClient | None = None
 
     @classmethod
-    def from_settings(cls, settings: Settings | None = None) -> "MarketingAPIClient":
+    def from_settings(cls, settings: Settings | None = None) -> MarketingAPIClient:
         """Create client from application settings."""
         cfg = settings or get_settings()
         if not cfg.has_facebook_api_token:
             raise MarketingAPIError("Facebook API token not configured")
+        token = cfg.facebook_api_token
+        assert token is not None
         return cls(
-            access_token=cfg.facebook_api_token.get_secret_value(),
+            access_token=token.get_secret_value(),
             api_version=cfg.meta_api_version,
             timeout=cfg.facebook_api_timeout,
         )
@@ -125,7 +125,7 @@ class MarketingAPIClient:
             await self._client.aclose()
             self._client = None
 
-    async def __aenter__(self) -> "MarketingAPIClient":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -223,6 +223,8 @@ class MarketingAPIClient:
         if request.date_preset:
             params["date_preset"] = request.date_preset
         else:
+            assert request.since is not None
+            assert request.until is not None
             params["time_range"] = json.dumps(
                 {"since": request.since.isoformat(), "until": request.until.isoformat()}
             )
@@ -274,7 +276,7 @@ class MarketingAPIClient:
                 return None
             try:
                 return Decimal(str(val))
-            except Exception:
+            except (ValueError, ArithmeticError):
                 return None
 
         def get_int(key: str) -> int | None:
@@ -283,7 +285,7 @@ class MarketingAPIClient:
                 return None
             try:
                 return int(val)
-            except Exception:
+            except ValueError:
                 return None
 
         return InsightDataPoint(
@@ -361,49 +363,49 @@ class MarketingAPIClient:
         request = AdAccountInsightsRequest(
             account_id=account_id,
             metrics=(
-                InsightMetric.SPEND,
-                InsightMetric.IMPRESSIONS,
-                InsightMetric.REACH,
-                InsightMetric.FREQUENCY,
-                InsightMetric.CLICKS,
-                InsightMetric.CTR,
-                InsightMetric.CPC,
-                InsightMetric.CPM,
-                InsightMetric.CONVERSIONS,
-                InsightMetric.CONVERSION_RATE,
-                InsightMetric.COST_PER_CONVERSION,
-                InsightMetric.VIDEO_PLAYS,
-                InsightMetric.VIDEO_P25,
-                InsightMetric.VIDEO_P50,
-                InsightMetric.VIDEO_P75,
-                InsightMetric.VIDEO_P100,
-                InsightMetric.VIDEO_THROUGHPLAY,
-                InsightMetric.VIDEO_AVG_TIME,
-                InsightMetric.ENGAGEMENT,
-                InsightMetric.POST_ENGAGEMENT,
-                InsightMetric.PAGE_ENGAGEMENT,
-                InsightMetric.LINK_CLICKS,
-                InsightMetric.OUTBOUND_CLICKS,
-                InsightMetric.LANDING_PAGE_VIEWS,
-                InsightMetric.PURCHASES,
-                InsightMetric.PURCHASE_VALUE,
-                InsightMetric.ADD_TO_CART,
-                InsightMetric.INITIATE_CHECKOUT,
-                InsightMetric.LEADS,
-                InsightMetric.COMPLETE_REGISTRATION,
-                InsightMetric.CONTACT,
-                InsightMetric.CUSTOMIZE_PRODUCT,
-                InsightMetric.DONATE,
-                InsightMetric.FIND_LOCATION,
-                InsightMetric.SCHEDULE,
-                InsightMetric.START_TRIAL,
-                InsightMetric.SUBMIT_APPLICATION,
-                InsightMetric.SUBSCRIBE,
+                "spend",
+                "impressions",
+                "reach",
+                "frequency",
+                "clicks",
+                "ctr",
+                "cpc",
+                "cpm",
+                "conversions",
+                "conversion_rate",
+                "cost_per_conversion",
+                "video_plays",
+                "video_p25_watched_actions",
+                "video_p50_watched_actions",
+                "video_p75_watched_actions",
+                "video_p100_watched_actions",
+                "video_thruplay_watched_actions",
+                "video_avg_time_watched_actions",
+                "engagement",
+                "post_engagement",
+                "page_engagement",
+                "link_clicks",
+                "outbound_clicks",
+                "landing_page_views",
+                "purchases",
+                "purchase_value",
+                "add_to_cart",
+                "initiate_checkout",
+                "leads",
+                "complete_registration",
+                "contact",
+                "customize_product",
+                "donate",
+                "find_location",
+                "schedule",
+                "start_trial",
+                "submit_application",
+                "subscribe",
             ),
-            breakdowns=(InsightBreakdown.PUBLISHER_PLATFORM, InsightBreakdown.PLATFORM_POSITION),
+            breakdowns=("publisher_platform", "platform_position"),
             since=since,
             until=until,
-            time_increment=TimeIncrement.ALL_DAYS,
+            time_increment="all_days",
             level="campaign",
             filtering=[
                 {"field": "spend", "operator": "GREATER_THAN", "value": str(min_spend)},
@@ -514,7 +516,7 @@ class MarketingCalibrationService:
         Collects campaign performance and produces weighted benchmarks.
         """
         calibration_id = UUID(bytes=bytes.fromhex("0" * 32))  # Will be replaced by DB
-        started_at = datetime.utcnow()
+        started_at = datetime.now(UTC)
 
         client = await self._get_client()
         all_performances: list[ObservedCampaignPerformance] = []
@@ -556,7 +558,7 @@ class MarketingCalibrationService:
         result = CalibrationResult(
             calibration_id=calibration_id,
             requested_at=started_at,
-            completed_at=datetime.utcnow(),
+            completed_at=datetime.now(UTC),
             status="completed",
             account_ids=request.account_ids,
             observations_count=len(all_performances),

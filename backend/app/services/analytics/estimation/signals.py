@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -61,9 +61,9 @@ class ImpressionForecastInput(BaseModel):
     duplicate_count: int | None = Field(default=None, ge=0, le=1000)
 
     # Growth signals (from tracking history)
-    impression_growth_rate: Decimal | None = Field(default=None, ge=Decimal("-1"))
-    reach_growth_rate: Decimal | None = Field(default=None, ge=Decimal("-1"))
-    spend_growth_rate: Decimal | None = Field(default=None, ge=Decimal("-1"))
+    impression_growth_rate: Decimal | None = Field(default=None, ge=Decimal(-1))
+    reach_growth_rate: Decimal | None = Field(default=None, ge=Decimal(-1))
+    spend_growth_rate: Decimal | None = Field(default=None, ge=Decimal(-1))
 
     # Engagement signals (from Marketing API or verified sources)
     video_views: int | None = Field(default=None, ge=0)
@@ -247,7 +247,8 @@ def forecast_impressions(
         used_signals.append("running_days")
         methodology.append(
             f"Running days ({input.running_days}) × daily delivery benchmark ({daily_delivery_benchmark}) "
-            f"[validated: r={signal_val.validation.correlation_coefficient}, R²={signal_val.validation.r_squared}]"
+            f"[validated: r={signal_val.validation.correlation_coefficient if signal_val.validation else 'N/A'}, "
+            f"R²={signal_val.validation.r_squared if signal_val.validation else 'N/A'}]"
         )
 
     # Signal 2: Published reach × frequency (requires validated signal)
@@ -266,7 +267,8 @@ def forecast_impressions(
         used_signals.append("published_reach")
         methodology.append(
             f"Published reach ({input.published_reach:,}) × frequency benchmark ({frequency_benchmark}) "
-            f"[validated: r={signal_val.validation.correlation_coefficient}, R²={signal_val.validation.r_squared}]"
+            f"[validated: r={signal_val.validation.correlation_coefficient if signal_val.validation else 'N/A'}, "
+            f"R²={signal_val.validation.r_squared if signal_val.validation else 'N/A'}]"
         )
 
     # Signal 3: Video thruplay rate (requires validated signal + play_rate benchmark)
@@ -283,7 +285,8 @@ def forecast_impressions(
         signal_val = signals["video_thruplay_rate"]
         methodology.append(
             f"Video thruplay rate signal available but requires play_rate benchmark "
-            f"[validated: r={signal_val.validation.correlation_coefficient}, R²={signal_val.validation.r_squared}]"
+            f"[validated: r={signal_val.validation.correlation_coefficient if signal_val.validation else 'N/A'}, "
+            f"R²={signal_val.validation.r_squared if signal_val.validation else 'N/A'}]"
         )
 
     # Creative count, duplicate count, engagement rate signals require calibration
@@ -298,11 +301,10 @@ def forecast_impressions(
             confidence_level="unavailable",
             signals_used=(),
             methodology=(
-                f"No validated signals with required benchmarks available. "
-                f"Validated signals: {available_validated or 'none'}. "
-                f"Missing: daily_delivery_benchmark={daily_delivery_benchmark is not None}, "
-                f"frequency_benchmark={frequency_benchmark is not None}, "
-                f"calibrated_weights={weights is not None}",
+                f"No validated signals with required benchmarks available. Validated signals: {available_validated or 'none'}. "
+                + f"Missing: daily_delivery_benchmark={daily_delivery_benchmark is not None}, "
+                + f"frequency_benchmark={frequency_benchmark is not None}, "
+                + f"calibrated_weights={weights is not None}",
             ),
             limitations=(
                 "Requires calibrated signal weights from ground-truth studies",
@@ -346,18 +348,26 @@ def forecast_impressions(
             calculated_at=calculated_at,
         )
 
-    lower = max(0, int(weighted_lower.to_integral_value()))
-    base = int(weighted_base.to_integral_value())
-    upper = int(weighted_upper.to_integral_value())
+    final_lower: int = max(0, int(weighted_lower.to_integral_value()))
+    final_base: int = int(weighted_base.to_integral_value())
+    final_upper: int = int(weighted_upper.to_integral_value())
 
     # Confidence based on validated signal count and their R²
-    validated_signals_used = [
-        s for s in used_signals
-        if signals.get(s) and signals[s].validation and signals[s].validation.is_significant
-    ]
-    avg_r_squared = sum(
-        float(signals[s].validation.r_squared) for s in validated_signals_used
-    ) / len(validated_signals_used) if validated_signals_used else 0
+    validated_signals_used: list[str] = []
+    for s in used_signals:
+        sig = signals.get(s)
+        if sig is not None and sig.validation is not None and sig.validation.is_significant:
+            validated_signals_used.append(s)
+
+    if validated_signals_used:
+        r_squared_sum = 0.0
+        for s in validated_signals_used:
+            validation = signals[s].validation
+            if validation is not None and validation.r_squared is not None:
+                r_squared_sum += float(validation.r_squared)
+        avg_r_squared = r_squared_sum / len(validated_signals_used)
+    else:
+        avg_r_squared = 0.0
 
     if len(validated_signals_used) >= 2 and avg_r_squared > 0.5:
         confidence: Literal["high", "medium", "low", "unavailable"] = "medium"
@@ -375,18 +385,22 @@ def forecast_impressions(
         "Signal weights and uncertainty ranges must be calibrated",
     ]
 
+    validation_refs = tuple(
+        f"{s}: r={validation.correlation_coefficient if (validation := signals[s].validation) else 'N/A'}, "
+        f"R²={validation.r_squared if validation else 'N/A'}, "
+        f"p={validation.p_value if validation else 'N/A'}"
+        for s in validated_signals_used
+    )
+
     return ImpressionForecastResult(
-        impressions_min=lower,
-        impressions_base=base,
-        impressions_max=upper,
+        impressions_min=final_lower,
+        impressions_base=final_base,
+        impressions_max=final_upper,
         confidence_level=confidence,
         signals_used=tuple(used_signals),
         methodology=tuple(methodology),
         limitations=tuple(limitations),
-        validation_references=tuple(
-            f"{s}: r={signals[s].validation.correlation_coefficient}, R²={signals[s].validation.r_squared}, p={signals[s].validation.p_value}"
-            for s in validated_signals_used
-        ),
+        validation_references=validation_refs,
         calculated_at=calculated_at,
     )
 
@@ -446,7 +460,6 @@ def validate_signal_against_ground_truth(
     if abs(r) < 1:
         t_stat = abs(r) * ((n - 2) / (1 - r_squared)) ** 0.5
         # Two-tailed p-value approximation
-        import math
         p_value = 2 * (1 - _student_t_cdf(t_stat, n - 2))
     else:
         p_value = 0.0

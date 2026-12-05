@@ -2,33 +2,26 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
-from uuid import uuid4
 
 import pytest
 
 from backend.app.services.analytics.estimation.signals import (
     ImpressionForecastInput,
-    ImpressionForecastResult,
-    SignalValidationResult,
     PredictiveSignal,
+    SignalValidationResult,
     _SignalWeights,
     forecast_impressions,
     validate_signal_against_ground_truth,
 )
 from backend.app.services.marketing.calibration import (
-    build_metric_benchmarks_from_calibration,
     BenchmarkCalibrationInput,
+    build_metric_benchmarks_from_calibration,
 )
 from backend.app.services.marketing.schemas import (
     CalibrationRequest,
     CampaignPerformanceSummary,
-    ObservedCampaignPerformance,
-)
-from backend.app.services.analytics.estimation.schemas import (
-    BenchmarkDataSourceType,
-    BenchmarkConfidenceLevel,
 )
 
 
@@ -93,7 +86,7 @@ class TestImpressionForecasting:
             creative_count=None,
             duplicate_count=None,
         )
-        daily_benchmark = Decimal("1000")
+        daily_benchmark = Decimal(1000)
         validated_signals = {"running_days": _make_validated_signal("running_days")}
         calibrated_weights = _make_test_weights()
         result = forecast_impressions(
@@ -115,7 +108,7 @@ class TestImpressionForecasting:
         input = ImpressionForecastInput(
             running_days=30,
         )
-        daily_benchmark = Decimal("1000")
+        daily_benchmark = Decimal(1000)
         validated_signals = {"running_days": _make_validated_signal("running_days")}
         calibrated_weights = _make_test_weights()
         result = forecast_impressions(
@@ -158,7 +151,7 @@ class TestImpressionForecasting:
             duplicate_count=1,
             published_reach=40000,
         )
-        daily_benchmark = Decimal("1000")
+        daily_benchmark = Decimal(1000)
         frequency_benchmark = Decimal("2.0")
         validated_signals = {
             "running_days": _make_validated_signal("running_days"),
@@ -193,7 +186,7 @@ class TestImpressionForecasting:
         assert result.confidence_level == "unavailable"
         
         # With daily benchmark but no weights, still unavailable
-        daily_benchmark = Decimal("1000")
+        daily_benchmark = Decimal(1000)
         result2 = forecast_impressions(input, daily_delivery_benchmark=daily_benchmark, frequency_benchmark=frequency_benchmark)
         assert "published_reach" not in result2.signals_used
         assert result2.confidence_level == "unavailable"
@@ -267,17 +260,17 @@ class TestBenchmarkCalibration:
             observation_end=date(2024, 1, 31),
             observation_days=31,
             total_campaigns=10,
-            total_spend=Decimal("100000000"),
+            total_spend=Decimal(100000000),
             total_impressions=5000000,
             total_reach=2000000,
             total_clicks=50000,
             total_conversions=5000,
-            weighted_cpm=Decimal("20000"),
+            weighted_cpm=Decimal(20000),
             weighted_frequency=Decimal("2.5"),
             weighted_ctr=Decimal("0.01"),
-            weighted_cpc=Decimal("2000"),
+            weighted_cpc=Decimal(2000),
             weighted_conversion_rate=Decimal("0.0025"),
-            weighted_cost_per_conversion=Decimal("20000"),
+            weighted_cost_per_conversion=Decimal(20000),
             sample_size=10,
             confidence_level="high",
             warnings=(),
@@ -304,9 +297,9 @@ class TestBenchmarkCalibration:
         cpm_benchmarks = [b for b in benchmarks if b.kind == "cpm"]
         assert len(cpm_benchmarks) == 1
         cpm = cpm_benchmarks[0]
-        assert cpm.lower_bound == Decimal("16000")  # 20000 * 0.8
-        assert cpm.upper_bound == Decimal("24000")  # 20000 * 1.2
-        assert cpm.base_value == Decimal("20000")
+        assert cpm.lower_bound == Decimal(16000)  # 20000 * 0.8
+        assert cpm.upper_bound == Decimal(24000)  # 20000 * 1.2
+        assert cpm.base_value == Decimal(20000)
         assert cpm.data_source_type == "OBSERVED"
         assert cpm.confidence_level == "high"
 
@@ -318,7 +311,7 @@ class TestBenchmarkCalibration:
             observation_end=date(2024, 1, 31),
             observation_days=31,
             total_campaigns=10,
-            total_spend=Decimal("100000000"),
+            total_spend=Decimal(100000000),
             total_impressions=5000000,
             total_reach=2000000,
             weighted_frequency=Decimal("2.5"),
@@ -361,7 +354,7 @@ class TestBenchmarkCalibration:
             observation_end=date(2024, 1, 31),
             observation_days=31,
             total_campaigns=10,
-            total_spend=Decimal("100000000"),
+            total_spend=Decimal(100000000),
             total_impressions=5000000,
             total_reach=None,  # No valid reach
             sample_size=10,
@@ -404,9 +397,9 @@ class TestBenchmarkCalibration:
                 observation_end=date(2024, 1, 31),
                 observation_days=31,
                 total_campaigns=10,
-                total_spend=Decimal("100000000"),
+                total_spend=Decimal(100000000),
                 total_impressions=5000000,
-                weighted_cpm=Decimal("20000"),
+                weighted_cpm=Decimal(20000),
                 sample_size=10,
                 confidence_level=conf,
                 warnings=(),
@@ -443,13 +436,13 @@ class TestBudgetDistinction:
         )
 
         result = distinguish_budget_from_daily_spend(
-            configured_daily_budget=Decimal("1000000"),
+            configured_daily_budget=Decimal(1000000),
             observed_total_spend=None,
             running_days=None,
             measurement_days=None,
         )
 
-        assert result["configured_daily_budget"] == Decimal("1000000")
+        assert result["configured_daily_budget"] == Decimal(1000000)
         assert result["average_daily_spend"] is None
         assert result["classification"] == "CONFIGURED_ONLY"
 
@@ -461,13 +454,13 @@ class TestBudgetDistinction:
 
         result = distinguish_budget_from_daily_spend(
             configured_daily_budget=None,
-            observed_total_spend=Decimal("30000000"),
+            observed_total_spend=Decimal(30000000),
             running_days=30,
             measurement_days=None,
         )
 
         assert result["configured_daily_budget"] is None
-        assert result["average_daily_spend"] == Decimal("1000000")
+        assert result["average_daily_spend"] == Decimal(1000000)
         assert result["classification"] == "OBSERVED_ONLY"
 
     def test_both_available_with_utilization(self) -> None:
@@ -477,14 +470,14 @@ class TestBudgetDistinction:
         )
 
         result = distinguish_budget_from_daily_spend(
-            configured_daily_budget=Decimal("1000000"),
-            observed_total_spend=Decimal("30000000"),
+            configured_daily_budget=Decimal(1000000),
+            observed_total_spend=Decimal(30000000),
             running_days=30,
             measurement_days=None,
         )
 
-        assert result["configured_daily_budget"] == Decimal("1000000")
-        assert result["average_daily_spend"] == Decimal("1000000")
+        assert result["configured_daily_budget"] == Decimal(1000000)
+        assert result["average_daily_spend"] == Decimal(1000000)
         assert result["budget_utilization"] == Decimal("1.0")
         assert result["classification"] == "BOTH_AVAILABLE"
 
@@ -495,8 +488,8 @@ class TestBudgetDistinction:
         )
 
         result = distinguish_budget_from_daily_spend(
-            configured_daily_budget=Decimal("1000000"),
-            observed_total_spend=Decimal("40000000"),
+            configured_daily_budget=Decimal(1000000),
+            observed_total_spend=Decimal(40000000),
             running_days=30,
             measurement_days=None,
         )
@@ -514,8 +507,8 @@ class TestBudgetDistinction:
         )
 
         result = distinguish_budget_from_daily_spend(
-            configured_daily_budget=Decimal("1000000"),
-            observed_total_spend=Decimal("10000000"),
+            configured_daily_budget=Decimal(1000000),
+            observed_total_spend=Decimal(10000000),
             running_days=30,
             measurement_days=None,
         )

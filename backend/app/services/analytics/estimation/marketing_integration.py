@@ -7,7 +7,7 @@ Provides calibrated benchmarks and validated impression forecasts for ads.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -15,21 +15,16 @@ from uuid import UUID
 if TYPE_CHECKING:
     from backend.app.repositories.metric_evidence import MetricEvidenceRepository
     from backend.app.schemas.metrics import MetricComparisonContext
-    from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
-    from backend.app.services.analytics.estimation.schemas import MetricBenchmark
-    from backend.app.services.marketing.calibration import (
-        build_metric_benchmarks_from_calibration,
-        BenchmarkCalibrationInput,
-    )
-    from backend.app.services.marketing.client import MarketingCalibrationService
-    from backend.app.services.marketing.schemas import CalibrationRequest, CalibrationResult
 
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
+from backend.app.services.analytics.estimation.schemas import MetricBenchmark
 from backend.app.services.analytics.estimation.signals import (
     ImpressionForecastInput,
     ImpressionForecastResult,
     forecast_impressions,
 )
+from backend.app.services.marketing.client import MarketingCalibrationService
+from backend.app.services.marketing.schemas import CalibrationRequest, CalibrationResult
 
 
 class MarketingIntegrationService:
@@ -55,19 +50,19 @@ class MarketingIntegrationService:
 
     async def calibrate_and_register_benchmarks(
         self,
-        request: "CalibrationRequest",
+        request: CalibrationRequest,
         *,
         benchmark_version: str,
         configuration_version: str,
-    ) -> tuple["CalibrationResult", tuple["MetricBenchmark", ...]]:
+    ) -> tuple[CalibrationResult, tuple[MetricBenchmark, ...]]:
         """
         Calibrate benchmarks from Marketing API and convert to registry format.
 
         Returns calibration result and benchmark records ready for DB persistence.
         """
         from backend.app.services.marketing.calibration import (
-            build_metric_benchmarks_from_calibration,
             BenchmarkCalibrationInput,
+            build_metric_benchmarks_from_calibration,
         )
 
         result = await self.marketing_service.calibrate_from_accounts(request)
@@ -104,8 +99,8 @@ class MarketingIntegrationService:
         Returns INSUFFICIENT_DATA if no validated signals available.
         """
         # Load ad baseline for observable signals
-        from backend.app.repositories.history import HistoryRepository
         from backend.app.db.session import session_transaction
+        from backend.app.repositories.history import HistoryRepository
 
         async with session_transaction() as session:
             history_repo = HistoryRepository(session)
@@ -271,7 +266,7 @@ def distinguish_budget_from_daily_spend(
 
     Returns explicit classification for each metric.
     """
-    result = {
+    result: dict[str, Any] = {
         "configured_daily_budget": None,
         "average_daily_spend": None,
         "budget_utilization": None,

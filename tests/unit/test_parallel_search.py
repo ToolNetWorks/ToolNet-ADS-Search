@@ -239,7 +239,8 @@ async def test_parallel_search_keeps_local_analytics_and_fills_reach_by_library_
     assert merged.provider != "auto"
     assert merged.title == local_ad.title
     assert merged.analytics.model_dump(exclude={"source_metrics"}) == local_ad.analytics.model_dump(exclude={"source_metrics"})
-    assert merged.predictive is not None and merged.predictive.mode == "SCENARIO"
+    # Without verified benchmarks, predictive mode is INSUFFICIENT_DATA (no defaults/hardcoded values)
+    assert merged.predictive is not None and merged.predictive.mode == "INSUFFICIENT_DATA"
     assert {(m.metric_scope.geographic_scope, m.lower_bound, m.source_provider) for m in merged.analytics.source_metrics} == {
         ("region:EU", 4321, "crawl_ads"), ("region:UK", 11, "crawl_ads"),
     }

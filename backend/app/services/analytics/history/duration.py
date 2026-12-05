@@ -126,6 +126,13 @@ def compute_running_duration(
                 report_date=report_date,
                 tz_clean=tz_clean,
             )
+        if status_observed_at is None:
+            return _unverified_active_duration(
+                start_date=start_date,
+                end_date=end_date,
+                report_date=report_date,
+                tz_clean=tz_clean,
+            )
         observed_utc = status_observed_at.astimezone(UTC)
         status_age = utc_as_of - observed_utc
         if status_age < timedelta(0) or status_age > timedelta(seconds=status_freshness_seconds):

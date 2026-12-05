@@ -3,30 +3,24 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, datetime, time
 from decimal import Decimal
-from typing import Any
-from uuid import UUID
+from typing import TYPE_CHECKING, Any
 
-from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.analytics.estimation.schemas import (
-    BenchmarkDataSourceType,
-    BenchmarkKind,
     MetricBenchmark,
-    MONETARY_BENCHMARK_KINDS,
 )
 from backend.app.services.marketing.schemas import (
     CalibrationRequest,
-    CalibrationResult,
     CampaignPerformanceSummary,
     ObservedCampaignPerformance,
 )
-from backend.app.services.campaign.calibration import (
-    calibrate_benchmarks_from_observations,
-    BenchmarkCalibrationRequest,
-    OwnedCampaignObservation,
-)
-from backend.app.schemas.metrics import Currency
+
+if TYPE_CHECKING:
+    from backend.app.services.campaign.calibration import (
+        BenchmarkCalibrationResult,
+        OwnedCampaignObservation,
+    )
 
 
 @dataclass(slots=True)
@@ -55,11 +49,11 @@ def build_metric_benchmarks_from_calibration(
         return ()
 
     # Common fields
-    common = {
+    common: dict[str, Any] = {
         "geographic_scope": f"country:{request.country}" if request.country else "country:VN",
         "platform": "meta",
         "media_type": request.media_type,
-        "currency": summary.currency if summary.currency != "VND" else "VND",
+        "currency": summary.currency if summary.currency else "VND",
         "industry": request.industry,
         "ad_objective": request.objective,
         "publisher_platform": request.publisher_platform,
@@ -204,6 +198,8 @@ def convert_marketing_to_campaign_observations(
     currency: str,
 ) -> tuple[OwnedCampaignObservation, ...]:
     """Convert Marketing API performances to campaign calibration format."""
+    from backend.app.services.campaign.calibration import OwnedCampaignObservation
+
     observations: list[OwnedCampaignObservation] = []
     for perf in performances:
         if perf.impressions == 0 or perf.spend == 0:
@@ -228,13 +224,16 @@ def convert_marketing_to_campaign_observations(
 def calibrate_with_campaign_engine(
     performances: tuple[ObservedCampaignPerformance, ...],
     request: CalibrationRequest,
-) -> "BenchmarkCalibrationResult":
+) -> BenchmarkCalibrationResult:
     """
     Use the existing campaign calibration engine for weighted benchmark calculation.
 
     This leverages the proven spend-weighted calibration logic from TASK 13.
     """
-    from backend.app.services.campaign.calibration import BenchmarkCalibrationResult
+    from backend.app.services.campaign.calibration import (
+        BenchmarkCalibrationRequest,
+        calibrate_benchmarks_from_observations,
+    )
 
     observations = convert_marketing_to_campaign_observations(performances, request.currency)
     if not observations:
@@ -248,7 +247,7 @@ def calibrate_with_campaign_engine(
         country=request.country,
         industry=request.industry,
         publisher_platform=request.publisher_platform,
-        objective=request.objective,
+        objective=request.objective if request.objective in ("reach", "traffic", "messages") else None,  # type: ignore[arg-type]
         ownership_confirmed=True,
     )
 

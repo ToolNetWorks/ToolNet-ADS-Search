@@ -5,7 +5,11 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from backend.app.schemas.analytics import AdAnalytics, DeliveryAssumptions, ScenarioValues
+from backend.app.schemas.analytics import (
+    AdAnalytics,
+    DeliveryAssumptions,
+    ScenarioValues,
+)
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.analytics.estimation.predictive import project_delivery
 from tests.fixtures.estimation import (

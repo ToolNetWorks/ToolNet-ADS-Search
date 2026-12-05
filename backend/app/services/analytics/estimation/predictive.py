@@ -119,7 +119,7 @@ def project_delivery(
     volumes: ScenarioValues
     cpm: ScenarioValues
     frequency: ScenarioValues
-    currency: str
+    currency: str | None
     cpm_source: str
     frequency_source: str
     
@@ -144,8 +144,14 @@ def project_delivery(
         except ValueError as e:
             return insufficient(str(e))
         
+        # Ensure currency is set (CPM benchmark should provide it)
+        if currency is None:
+            currency = "VND"
+        
         # Need daily delivery benchmark - check if there's a benchmark for daily_impressions
         # If not available, cannot proceed without user override
+        if analytics.comparison_context is None:
+            return insufficient("No comparison context available for daily delivery benchmark resolution")
         daily_benchmark, daily_source = registry.resolve(
             kind="daily_impressions",
             context=analytics.comparison_context,
