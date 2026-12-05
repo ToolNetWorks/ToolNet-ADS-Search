@@ -277,6 +277,46 @@ it("renders reported UK zero, preserves missing demographic cells, and labels po
   expect(screen.getByText("Quy mô đối tượng tiềm năng")).toBeInTheDocument();
 });
 
+it("normalizes Meta GB cells to UK and does not relabel EU cells as UK", () => {
+  const gb = makeAd({
+    age_country_gender_reach_breakdown: [
+      { country: "GB", age_range: "25-34", gender: "male", reach: 2 },
+    ],
+  });
+  expect(deliveryRows(gb)).toEqual([
+    { country: "UK", age: "25-34", gender: "male", reach: 2 },
+  ]);
+
+  const ad = makeAd({
+    eu_total_reach: 31,
+    uk_total_reach: 6,
+    age_country_gender_reach_breakdown: {
+      PL: [{ age_range: "25-34", male: 4, female: null, unknown: 0 }],
+    },
+    regional_audience: [
+      {
+        scope: "EU",
+        total_reach: 31,
+        age_country_gender_reach_breakdown: {
+          PL: [{ age_range: "25-34", male: 4, female: null, unknown: 0 }],
+        },
+      },
+      { scope: "UK", total_reach: 6 },
+    ],
+  });
+  render(<AudienceDelivery ad={ad} />);
+  expect(screen.getAllByText("PL").length).toBeGreaterThan(0);
+
+  fireEvent.change(
+    screen.getByLabelText("Phạm vi bảng và biểu đồ nhân khẩu học"),
+    { target: { value: "UK" } },
+  );
+  expect(screen.queryAllByText("PL")).toHaveLength(0);
+  expect(
+    screen.getByText(/Nguồn chưa cung cấp bảng Reach theo tổ hợp quốc gia/i),
+  ).toBeInTheDocument();
+});
+
 it("prefers source EU/UK reach over the estimated reach on the ad card overview", () => {
   const ad = makeAd({ eu_total_reach: 39, uk_total_reach: 6 });
   render(<AdDetailEstimateOverview ad={ad} compact />);

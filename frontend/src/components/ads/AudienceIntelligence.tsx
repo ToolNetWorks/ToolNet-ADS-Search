@@ -29,7 +29,7 @@ export function deliveryRows(ad: LocalSearchAd): DeliveryRow[] {
   for (const country of countries) {
     if (!Array.isArray(country.age_gender_breakdowns)) {
       if (count(country.reach) && text(country.country) && text(country.age_range) && text(country.gender)) {
-        rows.push({ country: text(country.country), age: text(country.age_range), gender: text(country.gender), reach: country.reach });
+        rows.push({ country: regionLabel(text(country.country)), age: text(country.age_range), gender: text(country.gender), reach: country.reach });
       }
       continue;
     }
@@ -38,7 +38,7 @@ export function deliveryRows(ad: LocalSearchAd): DeliveryRow[] {
       for (const gender of ["male", "female", "unknown"] as const) {
         const reach = group[gender];
         if (!count(reach)) continue;
-        rows.push({ country: text(country.country), age: text(group.age_range), gender, reach });
+        rows.push({ country: regionLabel(text(country.country)), age: text(group.age_range), gender, reach });
       }
     }
   }
@@ -147,7 +147,19 @@ export function AudienceDelivery({ ad }: { ad: LocalSearchAd }) {
   const [sort, setSort] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(0);
   const region = ad.regional_audience?.find((item) => item.scope === regionScope);
-  const rows = useMemo(() => deliveryRows(region ? { ...ad, age_country_gender_reach_breakdown: region.age_country_gender_reach_breakdown ?? ad.age_country_gender_reach_breakdown, eu_demographic_breakdown: null } : regionScope === "EU" ? ad : { ...ad, age_country_gender_reach_breakdown: [], eu_demographic_breakdown: [] }), [ad, region, regionScope]);
+  const rows = useMemo(() => {
+    // Never relabel EU cells as another region. Non-EU scopes only use their
+    // own supplied breakdown; EU may fall back to the ad-level EU facts.
+    const breakdown = region?.age_country_gender_reach_breakdown
+      ?? (regionScope === "EU"
+        ? ad.age_country_gender_reach_breakdown ?? ad.eu_demographic_breakdown
+        : null);
+    return deliveryRows({
+      ...ad,
+      age_country_gender_reach_breakdown: breakdown ?? [],
+      eu_demographic_breakdown: null,
+    });
+  }, [ad, region, regionScope]);
   const countries = [...new Set(rows.map((row) => row.country))].sort();
   const ages = [...new Set(rows.map((row) => row.age))].sort();
   const filtered = rows.filter((row) => (!country || row.country === country) && (!gender || row.gender === gender) && (!age || row.age === age)).sort((a, b) => sort === "desc" ? b.reach - a.reach : a.reach - b.reach);
