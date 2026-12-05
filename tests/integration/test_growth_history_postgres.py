@@ -420,8 +420,9 @@ async def test_pg_tracking_dates_reconfirmation_idempotency_cache_and_late_snaps
     assert hist.earliest_verified_observed_at == datetime(2026, 11, 25, 9, 0, tzinfo=UTC)
     assert hist.latest_confirmed_at == t_day2_b
     assert hist.current_status == "active"
-    # Running duration: calendar 2026-11-20..2026-12-02 = 13 days, confirmed active on 2 days only!
-    assert hist.duration.running_days == 13
+    # Calendar span: 2026-11-20..2026-12-02 = 13 days. Status is stale (last confirmed Nov 28, clock Dec 2).
+    # running_days is None because ACTIVE status is not verified fresh; calendar_span_days reflects schedule.
+    assert hist.duration.running_days is None
     assert hist.duration.calendar_span_days == 13
     assert hist.duration.confirmed_active_days == 2
     assert hist.duration.is_continuous_verified is False
