@@ -125,6 +125,7 @@ def compute_running_duration(
                 end_date=end_date,
                 report_date=report_date,
                 tz_clean=tz_clean,
+                active_dates_sorted=active_dates_sorted,
             )
         if status_observed_at is None:
             return _unverified_active_duration(
@@ -132,6 +133,7 @@ def compute_running_duration(
                 end_date=end_date,
                 report_date=report_date,
                 tz_clean=tz_clean,
+                active_dates_sorted=active_dates_sorted,
             )
         observed_utc = status_observed_at.astimezone(UTC)
         status_age = utc_as_of - observed_utc
@@ -141,6 +143,7 @@ def compute_running_duration(
                 end_date=end_date,
                 report_date=report_date,
                 tz_clean=tz_clean,
+                active_dates_sorted=active_dates_sorted,
             )
         return _duration_for_active(
             start_date=start_date,
@@ -229,7 +232,12 @@ def _duration_for_active(
 
 
 def _unverified_active_duration(
-    *, start_date: date, end_date: date | None, report_date: date, tz_clean: str
+    *,
+    start_date: date,
+    end_date: date | None,
+    report_date: date,
+    tz_clean: str,
+    active_dates_sorted: Sequence[date],
 ) -> RunningDurationAssessment:
     # Calendar span is always computable from start_date to report_date (or end_date if earlier)
     # but running_days remains None since status is not verified fresh.
@@ -237,10 +245,11 @@ def _unverified_active_duration(
         span = (end_date - start_date).days + 1
     else:
         span = (report_date - start_date).days + 1
+    confirmed = sum(1 for day in active_dates_sorted if start_date <= day <= report_date)
     return RunningDurationAssessment(
         running_days=None,
         calendar_span_days=span,
-        confirmed_active_days=0,
+        confirmed_active_days=confirmed,
         is_continuous_verified=False,
         continuous_delivery_claimed=False,
         basis=None,
