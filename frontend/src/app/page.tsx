@@ -1,5 +1,5 @@
-import { SearchWorkspace } from "@/components/search/SearchWorkspace";
+import { SearchWorkspaceV2 } from "@/components/search/SearchWorkspaceV2";
 
 export default function HomePage() {
-  return <SearchWorkspace />;
+  return <SearchWorkspaceV2 />;
 }
