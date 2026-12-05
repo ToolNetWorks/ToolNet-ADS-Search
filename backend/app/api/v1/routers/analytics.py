@@ -13,6 +13,7 @@ from backend.app.api.v1.deps import (
     ActorEntitlementBundle,
     get_active_benchmark_registry,
     get_actor_entitlements,
+    get_app_settings,
     get_current_actor,
     get_domain_analyzer_service,
     get_fanpage_analyzer_service,
@@ -21,6 +22,7 @@ from backend.app.api.v1.deps import (
     get_source_policy_registry,
     load_authorized_stored_ad,
 )
+from backend.app.core.config import Settings
 from backend.app.core.exceptions import PermissionDeniedError
 from backend.app.schemas.analytics import (
     AdAnalytics,
@@ -113,10 +115,14 @@ async def calculate_delivery_scenario(
     actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
     policies: Annotated[SourcePolicyRegistry, Depends(get_source_policy_registry)],
     benchmarks: Annotated[BenchmarkRegistry, Depends(get_active_benchmark_registry)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
     platform: str = "meta",
 ) -> PredictivePerformance:
     ad = await load_authorized_stored_ad(platform=platform, library_id=library_id, policies=policies, benchmarks=benchmarks)
-    return project_delivery(ad, ad.analytics, benchmarks, datetime.now(UTC), overrides=payload)
+    return project_delivery(
+        ad, ad.analytics, benchmarks, datetime.now(UTC), overrides=payload,
+        status_freshness_seconds=settings.local_search_freshness_seconds,
+    )
 
 
 @router.get("/ads/{advertisement_id}/history", response_model=AdvertisementHistory)

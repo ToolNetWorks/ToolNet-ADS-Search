@@ -59,4 +59,5 @@ def make_benchmark_registry() -> BenchmarkRegistry:
     return BenchmarkRegistry((
         make_metric_benchmark(),
         make_metric_benchmark(kind="frequency", currency=None, lower_bound=Decimal(2), upper_bound=Decimal(4), benchmark_version="fixture-frequency-v1"),
+        make_metric_benchmark(kind="daily_impressions", currency=None, lower_bound=Decimal(500), upper_bound=Decimal(2000), benchmark_version="fixture-daily-v1"),
     ))

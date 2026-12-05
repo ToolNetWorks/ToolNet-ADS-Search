@@ -6,12 +6,13 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from backend.app.schemas.metrics import MetricComparisonContext, MetricScope
 from backend.app.services.analytics.estimation.benchmarks import BenchmarkRegistry
 from backend.app.services.analytics.estimation.schemas import MONETARY_BENCHMARK_KINDS
+from backend.app.utils.running_duration import compute_verified_running_days
 
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 _PLATFORM_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -256,16 +257,23 @@ def resolve_currency_for_scope(
 
 def compute_running_days(
     *,
+    status: str,
     start_date: date | None,
     end_date: date | None,
-    observed_date: date,
+    evaluated_at: datetime,
+    status_observed_at: datetime | None,
+    status_freshness_seconds: int = 86_400,
 ) -> int | None:
-    if start_date is None:
-        return None
-    effective_end = min(end_date, observed_date) if end_date is not None else observed_date
-    if effective_end < start_date:
-        return None
-    return (effective_end - start_date).days + 1
+    """Use the shared status-aware UTC calendar duration policy."""
+
+    return compute_verified_running_days(
+        status=status,
+        start_date=start_date,
+        end_date=end_date,
+        as_of=evaluated_at,
+        status_observed_at=status_observed_at,
+        status_freshness_seconds=status_freshness_seconds,
+    )
 
 
 def build_ad_analytics_context(
@@ -277,6 +285,9 @@ def build_ad_analytics_context(
     evaluated_at: datetime,
     start_date: date | None = None,
     end_date: date | None = None,
+    status: str = "unknown",
+    status_observed_at: datetime | None = None,
+    status_freshness_seconds: int = 86_400,
     media_type: str | None = None,
     creative_media_types: Sequence[str] = (),
     explicit_currency: str | None = None,
@@ -299,18 +310,28 @@ def build_ad_analytics_context(
     if geo_scope is None:
         return None
 
-    observed_date = evaluated_at.date()
+    if evaluated_at.tzinfo is None or evaluated_at.utcoffset() is None:
+        return None
+    evaluated_at_utc = evaluated_at.astimezone(UTC)
+    observed_date = evaluated_at_utc.date()
     running_days = compute_running_days(
+        status=status,
         start_date=start_date,
         end_date=end_date,
-        observed_date=observed_date,
+        evaluated_at=evaluated_at_utc,
+        status_observed_at=status_observed_at,
+        status_freshness_seconds=status_freshness_seconds,
     )
-    period_start = start_date if start_date is not None and start_date <= observed_date else None
-    period_end = (
-        min(end_date, observed_date)
-        if end_date is not None and (period_start is None or min(end_date, observed_date) >= period_start)
-        else (observed_date if period_start is not None else None)
+    period_start = (
+        start_date
+        if running_days is not None and start_date is not None and start_date <= observed_date
+        else None
     )
+    period_end = None
+    if running_days is not None and period_start is not None:
+        period_end = end_date if status.strip().casefold() == "inactive" else observed_date
+        if period_end is None or period_end < period_start or period_end > observed_date:
+            period_end = None
     normalized_media = _normalize_media_type(media_type, creative_media_types)
     ad_objective, objective_inferred = infer_ad_objective(
         explicit_objective=explicit_objective,

@@ -99,7 +99,7 @@ def make_local_search_ad(
         source_updated_at=source_updated_at,
         running_days=running_days,
         running_days_basis="start_to_end" if end_date else (
-            "start_to_last_seen" if running_days is not None else None
+            "start_to_utc_today" if running_days is not None else None
         ),
         running_days_cutoff=end_date or (seen.date() if running_days is not None else None),
         providers=[provider],

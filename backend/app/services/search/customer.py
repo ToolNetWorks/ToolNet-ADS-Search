@@ -471,6 +471,7 @@ class CustomerSearchService:
         current_ad = await load_authorized_stored_ad(
             platform=platform, library_id=library_id, policies=local.policy_registry,
             benchmarks=local.benchmarks, session_factory=local._session_factory,
+            status_freshness_seconds=local.settings.local_search_freshness_seconds,
         )
         policy = local.policy_registry.get(current_ad.provider)
         if policy.allowed_countries is not None and current_ad.country_code not in policy.allowed_countries and any(
@@ -643,7 +644,8 @@ class CustomerSearchService:
         refreshed = current_ad
         if saved:
             refreshed = await load_authorized_stored_ad(platform=platform, library_id=library_id,
-                policies=policy, benchmarks=local_service.benchmarks, session_factory=local_service._session_factory)
+                policies=policy, benchmarks=local_service.benchmarks, session_factory=local_service._session_factory,
+                status_freshness_seconds=local_service.settings.local_search_freshness_seconds)
         for part, grant in temporary:
             refreshed = overlay_display_detail(refreshed, part, grant)
         return AdDetailEnrichmentResponse(ad=refreshed, enrichment_attempted=True,

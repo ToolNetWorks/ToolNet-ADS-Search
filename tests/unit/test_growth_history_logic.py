@@ -55,6 +55,7 @@ def test_running_duration_active_inactive_paused_unknown_and_missing_dates():
         start_date=date(2026, 11, 28),
         end_date=None,
         as_of=as_of,
+        status_observed_at=as_of,
         verified_active_dates=[date(2026, 11, 28), date(2026, 12, 2)],
     )
     assert active.running_days == 5
@@ -62,7 +63,7 @@ def test_running_duration_active_inactive_paused_unknown_and_missing_dates():
     assert active.confirmed_active_days == 2
     assert active.is_continuous_verified is False
     assert active.continuous_delivery_claimed is False
-    assert active.basis == "start_to_report_cutoff"
+    assert active.basis == "start_to_utc_today"
 
     # Active with every calendar day verified -> continuous_verified is True.
     continuous = compute_running_duration(
@@ -70,6 +71,7 @@ def test_running_duration_active_inactive_paused_unknown_and_missing_dates():
         start_date=date(2026, 11, 30),
         end_date=None,
         as_of=as_of,
+        status_observed_at=as_of,
         verified_active_dates=[
             date(2026, 11, 30),
             date(2026, 12, 1),
@@ -155,6 +157,7 @@ def test_running_duration_timezones_future_dates_and_invalid_ranges():
         end_date=None,
         as_of=utc_dt,
         timezone_name="UTC",
+        status_observed_at=utc_dt,
     )
     dur_vn = compute_running_duration(
         status="active",
@@ -162,9 +165,10 @@ def test_running_duration_timezones_future_dates_and_invalid_ranges():
         end_date=None,
         as_of=utc_dt,
         timezone_name="Asia/Ho_Chi_Minh",
+        status_observed_at=utc_dt,
     )
     assert dur_utc.running_days == 2
-    assert dur_vn.running_days == 3
+    assert dur_vn.running_days == 2
 
     # Future start_date or end_date < start_date or invalid inactive future end_date -> None.
     future_start = compute_running_duration(

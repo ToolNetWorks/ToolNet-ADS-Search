@@ -27,6 +27,7 @@ from backend.app.services.collector.transparency import (
     regional_reach_evidence,
     transparency_for_storage,
 )
+from backend.app.utils.dates import parse_source_calendar_date
 from backend.app.utils.domain_normalization import normalize_product_domain
 from backend.app.utils.url_safety import (
     cdn_media_url_for_storage,
@@ -608,13 +609,8 @@ def _parse_optional_date(raw: str | None) -> tuple[date | None, bool]:
     candidate = raw.strip()
     if not candidate:
         return None, True
-    try:
-        if len(candidate) == 10:
-            return date.fromisoformat(candidate), True
-        parsed_dt = datetime.fromisoformat(candidate)
-        return parsed_dt.date(), True
-    except ValueError:
-        return None, False
+    parsed = parse_source_calendar_date(candidate)
+    return parsed, parsed is not None
 
 
 def _parse_optional_datetime(raw: Any) -> tuple[datetime | None, bool]:

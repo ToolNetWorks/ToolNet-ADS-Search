@@ -402,7 +402,7 @@ class LocalSearchAd(SearchAd):
     last_seen_at: datetime
     source_updated_at: datetime | None = None
     running_days: int | None = None
-    running_days_basis: Literal["start_to_end", "start_to_last_seen"] | None = None
+    running_days_basis: Literal["start_to_end", "start_to_utc_today"] | None = None
     running_days_cutoff: date | None = None
     providers: list[str] = Field(default_factory=list)
     observed_scope: str | None = None

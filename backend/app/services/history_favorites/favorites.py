@@ -926,6 +926,7 @@ class FavoritesService:
                                 analytics_benchmark_fingerprint=self.benchmarks.fingerprint,
                                 scoring_algorithm_version=self.scoring_config.algorithm_version,
                                 scoring_config_version=self.scoring_config.config_version,
+                                running_days_freshness_seconds=self.settings.local_search_freshness_seconds,
                                 query_timeout_ms=self.settings.search_db_query_timeout * 1000,
                             )
                             for row in rows:
@@ -951,6 +952,7 @@ class FavoritesService:
                 policy_registry=self.policy_registry,
                 query=query,
                 benchmarks=self.benchmarks,
+                status_freshness_seconds=self.settings.local_search_freshness_seconds,
             )
             dl_caps = self.media_download_service.inspect_ad_capabilities(
                 local_ad, actor=download_actor, country_code=local_ad.country_code

@@ -6,7 +6,7 @@ import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 from typing import cast as typing_cast
@@ -14,7 +14,6 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
-    Date,
     Integer,
     Numeric,
     Select,
@@ -110,6 +109,7 @@ class LocalAdSearchCriteria:
 
     permitted_providers: frozenset[str]
     evaluated_at: datetime
+    running_days_freshness_seconds: int = 86_400
     keyword: str | None = None
     normalized_keyword: str = ""
     exact_match: bool = False
@@ -223,7 +223,7 @@ class LocalAdSearchRow:
     first_seen_at: datetime
     last_seen_at: datetime
     running_days: int | None
-    running_days_basis: Literal["start_to_end", "start_to_last_seen"] | None
+    running_days_basis: Literal["start_to_end", "start_to_utc_today"] | None
     running_days_cutoff: date | None
     relevance_bp: int | None
     creatives: tuple[LocalAdCreativeRow, ...] = ()
@@ -358,7 +358,10 @@ class AdSearchRepository:
         self, criteria: LocalAdSearchCriteria
     ) -> tuple[Any, list[Any], Any, Any, Any]:
         """Build shared base joins & predicates for policy-enforced feed selection."""
-        running_days_expr, _, _ = _running_days_expressions()
+        running_days_expr, _, _ = _running_days_expressions(
+            evaluated_at=criteria.evaluated_at,
+            freshness_seconds=criteria.running_days_freshness_seconds,
+        )
         statement = (
             select(Advertisement.id)
             .select_from(Advertisement)
@@ -472,7 +475,10 @@ class AdSearchRepository:
 
     def _build_search_statement(self, criteria: LocalAdSearchCriteria) -> Select[Any]:
         running_days_expr, running_basis_expr, running_cutoff_expr = (
-            _running_days_expressions()
+            _running_days_expressions(
+                evaluated_at=criteria.evaluated_at,
+                freshness_seconds=criteria.running_days_freshness_seconds,
+            )
         )
         relevance_expr = _relevance_bp_expression(criteria)
         needs_dup_join = _needs_duplicate_query_join(criteria)
@@ -1039,37 +1045,49 @@ def _fanpage_fts_vector() -> Any:
     )
 
 
-def _running_days_expressions() -> tuple[Any, Any, Any]:
-    last_seen_utc_date = cast(func.timezone("UTC", Advertisement.last_seen_at), Date)
-    end_present = and_(
+def _running_days_expressions(
+    *, evaluated_at: datetime, freshness_seconds: int
+) -> tuple[Any, Any, Any]:
+    if evaluated_at.tzinfo is None or evaluated_at.utcoffset() is None:
+        raise ValueError("Running-day evaluation timestamp must include a timezone.")
+    if freshness_seconds < 1:
+        raise ValueError("Running-day freshness threshold must be positive.")
+    utc_today = evaluated_at.astimezone(UTC).date()
+    active_verified = and_(
+        Advertisement.start_date.is_not(None),
+        Advertisement.status == "active",
+        Advertisement.start_date <= utc_today,
+        or_(Advertisement.end_date.is_(None), Advertisement.end_date >= Advertisement.start_date),
+        Advertisement.last_seen_at <= evaluated_at,
+        Advertisement.last_seen_at >= evaluated_at - timedelta(seconds=freshness_seconds),
+    )
+    inactive_verified = and_(
         Advertisement.start_date.is_not(None),
         Advertisement.end_date.is_not(None),
-    )
-    active_observed = and_(
-        Advertisement.start_date.is_not(None),
-        Advertisement.end_date.is_(None),
-        Advertisement.status == "active",
-        last_seen_utc_date >= Advertisement.start_date,
+        Advertisement.status == "inactive",
+        Advertisement.start_date <= utc_today,
+        Advertisement.end_date >= Advertisement.start_date,
+        Advertisement.end_date <= utc_today,
     )
     running_days = case(
         (
-            end_present,
-            cast(Advertisement.end_date - Advertisement.start_date, Integer) + 1,
+            active_verified,
+            cast(literal(utc_today) - Advertisement.start_date, Integer) + 1,
         ),
         (
-            active_observed,
-            cast(last_seen_utc_date - Advertisement.start_date, Integer) + 1,
+            inactive_verified,
+            cast(Advertisement.end_date - Advertisement.start_date, Integer) + 1,
         ),
         else_=None,
     )
     running_basis = case(
-        (end_present, literal("start_to_end")),
-        (active_observed, literal("start_to_last_seen")),
+        (active_verified, literal("start_to_utc_today")),
+        (inactive_verified, literal("start_to_end")),
         else_=None,
     )
     running_cutoff = case(
-        (end_present, Advertisement.end_date),
-        (active_observed, last_seen_utc_date),
+        (active_verified, literal(utc_today)),
+        (inactive_verified, Advertisement.end_date),
         else_=None,
     )
     return running_days, running_basis, running_cutoff

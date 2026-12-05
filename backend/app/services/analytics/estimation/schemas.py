@@ -17,6 +17,7 @@ BenchmarkDataSourceType = Literal[
 BenchmarkConfidenceLevel = Literal["high", "medium", "low", "unavailable"]
 BenchmarkKind = Literal[
     "daily_budget",
+    "daily_impressions",
     "cpm",
     "frequency",
     "ctr",

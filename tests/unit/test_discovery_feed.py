@@ -77,7 +77,7 @@ def _sample_row(library_id: str, page_id: str | None = "p-1") -> LocalAdSearchRo
         first_seen_at=now,
         last_seen_at=now,
         running_days=1,
-        running_days_basis="start_to_last_seen",
+        running_days_basis="start_to_utc_today",
         running_days_cutoff=now.date(),
         relevance_bp=None,
     )

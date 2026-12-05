@@ -256,6 +256,7 @@ class LocalSearchService:
             permitted_providers=permitted_providers,
             provider_allowed_countries=self.policy_registry.allowed_countries_by_provider(),
             evaluated_at=evaluated_at,
+            running_days_freshness_seconds=self.settings.local_search_freshness_seconds,
             keyword=query.keyword,
             normalized_keyword=normalize_search_text(query.keyword),
             exact_match=query.exact_match,
@@ -360,6 +361,7 @@ class LocalSearchService:
             policy_registry=self.policy_registry,
             query=query,
             benchmarks=self.benchmarks,
+            status_freshness_seconds=self.settings.local_search_freshness_seconds,
         )
 
 
@@ -378,6 +380,7 @@ def row_to_local_search_ad(
     policy_registry: SourcePolicyRegistry,
     query: LocalSearchQuery,
     benchmarks: BenchmarkRegistry | None = None,
+    status_freshness_seconds: int = 86_400,
 ) -> LocalSearchAd:
     providers = sorted({source.provider for source in row.sources})
     primary_provider = providers[0] if providers else "unknown"
@@ -545,16 +548,26 @@ def row_to_local_search_ad(
     )
     if query.filters.estimation_context is not None:
         # Filter/sort projections belong to the exact requested measurement context.
-        return ad.model_copy(update={"predictive": project_delivery(ad, ad.analytics, benchmarks or BenchmarkRegistry(), _utc_now())})
-    return with_observed_analytics(ad, benchmarks or BenchmarkRegistry(), _utc_now())
+        return ad.model_copy(update={"predictive": project_delivery(
+            ad, ad.analytics, benchmarks or BenchmarkRegistry(), _utc_now(),
+            status_freshness_seconds=status_freshness_seconds,
+        )})
+    return with_observed_analytics(
+        ad, benchmarks or BenchmarkRegistry(), _utc_now(),
+        status_freshness_seconds=status_freshness_seconds,
+    )
 
 
 def with_observed_analytics(
     ad: LocalSearchAd, benchmarks: BenchmarkRegistry, now: datetime, *, supplemental: bool = False,
+    status_freshness_seconds: int = 86_400,
 ) -> LocalSearchAd:
     analytics = observed_analytics(ad, benchmarks, now, supplemental=supplemental)
     volume = analytics.estimated_metrics
-    return ad.model_copy(update={"analytics": analytics, "predictive": project_delivery(ad, analytics, benchmarks, now),
+    return ad.model_copy(update={"analytics": analytics, "predictive": project_delivery(
+                                    ad, analytics, benchmarks, now,
+                                    status_freshness_seconds=status_freshness_seconds,
+                                ),
                                 "estimated_spend_min": volume.estimated_total_spend.lower_bound,
                                 "estimated_spend_max": volume.estimated_total_spend.upper_bound,
                                 "estimated_reach_min": volume.estimated_reach.lower_bound,
@@ -620,6 +633,7 @@ async def load_authorized_stored_ad(
     policies: SourcePolicyRegistry,
     benchmarks: BenchmarkRegistry,
     session_factory: SessionFactory = session_transaction,
+    status_freshness_seconds: int = 86_400,
 ) -> LocalSearchAd:
     """Hydrate one display-authorized local ad with unified 15-metric analytics.
 
@@ -641,6 +655,7 @@ async def load_authorized_stored_ad(
             permitted_providers=permitted,
             provider_allowed_countries=policies.allowed_countries_by_provider(),
             evaluated_at=now,
+            running_days_freshness_seconds=status_freshness_seconds,
             analytics_benchmark_fingerprint=benchmarks.fingerprint,
             scoring_algorithm_version=scoring.algorithm_version,
             scoring_config_version=scoring.config_version,
@@ -653,6 +668,7 @@ async def load_authorized_stored_ad(
                 policy_registry=policies,
                 query=LocalSearchQuery(page_size=1),
                 benchmarks=benchmarks,
+                status_freshness_seconds=status_freshness_seconds,
             )
             return ad.model_copy(update={"reach_history": reach_history})
 

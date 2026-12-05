@@ -748,7 +748,13 @@ class ParallelSearchService:
             if item is None:
                 continue
             if base is None or item.field_sources != base.field_sources:
-                item = with_observed_analytics(item, self.benchmarks, now, supplemental=base is not None)
+                item = with_observed_analytics(
+                    item,
+                    self.benchmarks,
+                    now,
+                    supplemental=base is not None,
+                    status_freshness_seconds=self.local_service.settings.local_search_freshness_seconds,
+                )
             scored = score_ad(item, query.keyword or "", "keyword")
             item = item.model_copy(update={"relevance": scored})
             final.append(item)

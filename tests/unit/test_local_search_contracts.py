@@ -257,7 +257,7 @@ def test_local_cursor_roundtrip_and_mismatch_rejection(
         first_seen_at=now,
         last_seen_at=now,
         running_days=None if is_null else 8,
-        running_days_basis=None if is_null else "start_to_last_seen",
+        running_days_basis=None if is_null else "start_to_utc_today",
         running_days_cutoff=None if is_null else date(2026, 12, 2),
         relevance_bp=750_000 if sort_by == "relevance" else None,
         burst_index=None if is_null else 72.5,

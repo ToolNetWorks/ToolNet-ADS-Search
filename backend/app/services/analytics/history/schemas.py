@@ -17,7 +17,7 @@ EntityScopeKind = Literal[
     "warehouse",
 ]
 RunningDurationBasis = Literal[
-    "start_to_report_cutoff",
+    "start_to_utc_today",
     "start_to_verified_end",
     "paused_noncontinuous",
 ]

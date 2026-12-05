@@ -455,6 +455,7 @@ async def load_authorized_stored_ad(
     library_id: str,
     policies: SourcePolicyRegistry,
     benchmarks: BenchmarkRegistry,
+    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> LocalSearchAd:
     return await _load_authorized_stored_ad(
         platform=platform,
@@ -462,6 +463,7 @@ async def load_authorized_stored_ad(
         policies=policies,
         benchmarks=benchmarks,
         session_factory=session_transaction,
+        status_freshness_seconds=settings.local_search_freshness_seconds,
     )
 
 

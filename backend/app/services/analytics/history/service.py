@@ -204,8 +204,9 @@ class AdGrowthHistoryService:
             start_date=baseline.start_date,
             end_date=baseline.end_date,
             as_of=cutoff_utc,
+            status_observed_at=latest_conf,
+            status_freshness_seconds=self.settings.local_search_freshness_seconds,
             verified_active_dates=active_dates,
-            timezone_name=tz_clean,
         )
         observed_dates = sorted({s.snapshot_date for s in snaps})
         coverage = evaluate_data_coverage(

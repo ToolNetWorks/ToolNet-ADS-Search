@@ -267,6 +267,7 @@ class DiscoveryFeedService:
                 policy_registry=self.local_search_service.policy_registry,
                 query=local_query,
                 benchmarks=self.local_search_service.benchmarks,
+                status_freshness_seconds=self.settings.local_search_freshness_seconds,
             )
             for row in page.rows
         ]

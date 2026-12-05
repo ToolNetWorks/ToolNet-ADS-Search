@@ -113,8 +113,9 @@ def evaluate_scoring_eligibility(
         start_date=inputs.start_date,
         end_date=inputs.end_date,
         as_of=inputs.calculated_at,
+        status_observed_at=inputs.ad_latest_confirmed_at or inputs.context_latest_confirmed_at,
+        status_freshness_seconds=config.max_staleness_hours * 3600,
         verified_active_dates=inputs.ad_verified_active_dates,
-        timezone_name=inputs.timezone_name,
     )
 
     # 1. Source permission gate (fail-closed)

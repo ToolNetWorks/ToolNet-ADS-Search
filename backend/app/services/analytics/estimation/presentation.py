@@ -19,18 +19,14 @@ from backend.app.services.analytics.estimation.normalization import (
 )
 from backend.app.services.collector.source_metrics import source_metric_bundles
 from backend.app.services.collector.transparency import regional_reach_evidence
+from backend.app.utils.dates import parse_source_calendar_date
 
 if TYPE_CHECKING:
     from backend.app.services.search.local_schemas import LocalSearchAd
 
 
 def _observation_date(value: str | None) -> date | None:
-    if not value:
-        return None
-    try:
-        return date.fromisoformat(value[:10])
-    except ValueError:
-        return None
+    return parse_source_calendar_date(value)
 
 
 def current_cached_analytics(
@@ -122,9 +118,11 @@ def _calculate_from_observation(
         platform=ad.platform,
         country_code=ad.country_code,
         benchmarks=benchmarks.delivery_benchmarks(),
-        evaluated_at=observed,
-        start_date=start or observed.date(),
+        evaluated_at=now,
+        start_date=start,
         end_date=end,
+        status=ad.status,
+        status_observed_at=ad.last_seen_at,
         has_eu_reach=ad.eu_total_reach is not None,
         explicit_currency=getattr(ad, "currency", None),
         explicit_industry=ad.category,

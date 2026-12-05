@@ -56,6 +56,7 @@ class FavoriteAdHydrationRepository:
         analytics_benchmark_fingerprint: str,
         scoring_algorithm_version: str,
         scoring_config_version: str,
+        running_days_freshness_seconds: int = 86_400,
         query_timeout_ms: int = 30_000,
     ) -> tuple[LocalAdSearchRow, ...]:
         """Hydrate up to 200 authorized stored advertisements in O(1) SQL queries."""
@@ -79,6 +80,7 @@ class FavoriteAdHydrationRepository:
             permitted_providers=permitted_providers,
             provider_allowed_countries=provider_allowed_countries,
             evaluated_at=evaluated_at,
+            running_days_freshness_seconds=running_days_freshness_seconds,
             include_advertisement_ids=unique_ids,
             include_platform_library_pairs=unique_pairs,
             analytics_benchmark_fingerprint=analytics_benchmark_fingerprint,
