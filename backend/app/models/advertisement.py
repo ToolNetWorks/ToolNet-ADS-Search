@@ -16,7 +16,7 @@ from sqlalchemy import (
     event,
     text,
 )
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import NUMERIC, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from backend.app.db.base import Base, TimestampMixin, UTCDateTime, UUIDPrimaryKey
@@ -67,6 +67,70 @@ class Advertisement(UUIDPrimaryKey, TimestampMixin, Base):
         CheckConstraint(
             "impressions_min IS NULL OR impressions_max IS NULL OR impressions_max >= impressions_min",
             name="impressions_range_order",
+        ),
+        CheckConstraint(
+            "budget IS NULL OR budget >= 0",
+            name="budget_nonnegative",
+        ),
+        CheckConstraint(
+            "daily_budget IS NULL OR daily_budget >= 0",
+            name="daily_budget_nonnegative",
+        ),
+        CheckConstraint(
+            "lifetime_budget IS NULL OR lifetime_budget >= 0",
+            name="lifetime_budget_nonnegative",
+        ),
+        CheckConstraint(
+            "current_week_spend IS NULL OR current_week_spend >= 0",
+            name="current_week_spend_nonnegative",
+        ),
+        CheckConstraint(
+            "video_views IS NULL OR video_views >= 0",
+            name="video_views_nonnegative",
+        ),
+        CheckConstraint(
+            "reaction_count IS NULL OR reaction_count >= 0",
+            name="reaction_count_nonnegative",
+        ),
+        CheckConstraint(
+            "clicks IS NULL OR clicks >= 0",
+            name="clicks_nonnegative",
+        ),
+        CheckConstraint(
+            "cpm IS NULL OR cpm >= 0",
+            name="cpm_nonnegative",
+        ),
+        CheckConstraint(
+            "cpc IS NULL OR cpc >= 0",
+            name="cpc_nonnegative",
+        ),
+        CheckConstraint(
+            "ctr IS NULL OR (ctr >= 0 AND ctr <= 1)",
+            name="ctr_range",
+        ),
+        CheckConstraint(
+            "frequency IS NULL OR frequency >= 0",
+            name="frequency_nonnegative",
+        ),
+        CheckConstraint(
+            "paid_impressions IS NULL OR paid_impressions >= 0",
+            name="paid_impressions_nonnegative",
+        ),
+        CheckConstraint(
+            "global_reach IS NULL OR global_reach >= 0",
+            name="global_reach_nonnegative",
+        ),
+        CheckConstraint(
+            "vn_reach IS NULL OR vn_reach >= 0",
+            name="vn_reach_nonnegative",
+        ),
+        CheckConstraint(
+            "budget_currency IS NULL OR (length(budget_currency) = 3 AND budget_currency = upper(budget_currency))",
+            name="budget_currency_format",
+        ),
+        CheckConstraint(
+            "ad_delivery_start_time IS NULL OR ad_delivery_stop_time IS NULL OR ad_delivery_stop_time >= ad_delivery_start_time",
+            name="ad_delivery_time_order",
         ),
         CheckConstraint(
             "country_code IS NULL OR (length(country_code) = 2 AND country_code = upper(country_code))",
@@ -166,6 +230,25 @@ class Advertisement(UUIDPrimaryKey, TimestampMixin, Base):
     category: Mapped[str | None] = mapped_column(String(255))
     impressions_min: Mapped[int | None] = mapped_column(BigInteger)
     impressions_max: Mapped[int | None] = mapped_column(BigInteger)
+    budget: Mapped[int | None] = mapped_column(BigInteger)
+    daily_budget: Mapped[int | None] = mapped_column(BigInteger)
+    lifetime_budget: Mapped[int | None] = mapped_column(BigInteger)
+    budget_currency: Mapped[str | None] = mapped_column(String(3))
+    current_week_spend: Mapped[int | None] = mapped_column(BigInteger)
+    spend_scope: Mapped[str | None] = mapped_column(String(32))
+    measurement_period: Mapped[str | None] = mapped_column(String(64))
+    video_views: Mapped[int | None] = mapped_column(BigInteger)
+    reaction_count: Mapped[int | None] = mapped_column(BigInteger)
+    clicks: Mapped[int | None] = mapped_column(BigInteger)
+    cpm: Mapped[float | None] = mapped_column(NUMERIC(10, 4))
+    cpc: Mapped[float | None] = mapped_column(NUMERIC(10, 4))
+    ctr: Mapped[float | None] = mapped_column(NUMERIC(10, 4))
+    frequency: Mapped[float | None] = mapped_column(NUMERIC(10, 4))
+    ad_delivery_start_time: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    ad_delivery_stop_time: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    paid_impressions: Mapped[int | None] = mapped_column(BigInteger)
+    global_reach: Mapped[int | None] = mapped_column(BigInteger)
+    vn_reach: Mapped[int | None] = mapped_column(BigInteger)
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     duplicate_evidence_status: Mapped[str | None] = mapped_column(String(32))

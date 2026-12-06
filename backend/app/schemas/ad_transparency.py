@@ -166,6 +166,20 @@ class AdTransparency(BaseModel):
     paid_for_by: str | None = None
     observed_at: str | None = None
     field_sources: dict[str, str] = Field(default_factory=dict)
+    impressions_min: int | None = Field(default=None, ge=0)
+    impressions_max: int | None = Field(default=None, ge=0)
+    budget: int | None = Field(default=None, ge=0)
+    daily_budget: int | None = Field(default=None, ge=0)
+    lifetime_budget: int | None = Field(default=None, ge=0)
+    budget_currency: str | None = None
+    current_week_spend: int | None = Field(default=None, ge=0)
+    spend_scope: str | None = None
+    measurement_period: str | None = None
+    reaction_count: int | None = Field(default=None, ge=0)
+    ad_delivery_start_time: str | None = None
+    ad_delivery_stop_time: str | None = None
+    paid_impressions: int | None = Field(default=None, ge=0)
+    vn_reach: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="before")
     @classmethod

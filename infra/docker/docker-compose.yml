@@ -55,6 +55,8 @@ services:
           pids: 256
     networks:
       - auth_proxy
+    volumes:
+      - collector-queue:/var/lib/ads-search/collector
 
   frontend:
     container_name: ads-search-frontend

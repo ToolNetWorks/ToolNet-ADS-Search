@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from pydantic import ValidationError as PydanticValidationError
 
 from backend.app.providers.gateway.schemas import CacheState
+from backend.app.schemas.ad_transparency import MetricRange
 from backend.app.schemas.ads import AdMedia, NormalizedAd
 from backend.app.schemas.metrics import AdMetricEvidence, metric_fingerprint
 from backend.app.services.collector.policy import SourceStoragePolicy
@@ -119,6 +120,25 @@ class PreparedObservation:
     end_date: date | None
     impressions_min: int | None
     impressions_max: int | None
+    budget: int | None
+    daily_budget: int | None
+    lifetime_budget: int | None
+    budget_currency: str | None
+    current_week_spend: int | None
+    spend_scope: str | None
+    measurement_period: str | None
+    video_views: int | None
+    reaction_count: int | None
+    clicks: int | None
+    cpm: float | None
+    cpc: float | None
+    ctr: float | None
+    frequency: float | None
+    ad_delivery_start_time: datetime | None
+    ad_delivery_stop_time: datetime | None
+    paid_impressions: int | None
+    global_reach: int | None
+    vn_reach: int | None
     source_metadata: dict[str, Any]
     observation_fingerprint: str
     is_verified_observation: bool = True
@@ -148,6 +168,25 @@ class PreparedAdRecord:
     category: str | None
     impressions_min: int | None
     impressions_max: int | None
+    budget: int | None
+    daily_budget: int | None
+    lifetime_budget: int | None
+    budget_currency: str | None
+    current_week_spend: int | None
+    spend_scope: str | None
+    measurement_period: str | None
+    video_views: int | None
+    reaction_count: int | None
+    clicks: int | None
+    cpm: float | None
+    cpc: float | None
+    ctr: float | None
+    frequency: float | None
+    ad_delivery_start_time: datetime | None
+    ad_delivery_stop_time: datetime | None
+    paid_impressions: int | None
+    global_reach: int | None
+    vn_reach: int | None
     observed_at: datetime
     allow_last_seen_advance: bool
     domain_hostname: str | None
@@ -396,6 +435,26 @@ def _validate_and_normalize_ad(
     if not imp_ok:
         return "invalid_impressions_range"
 
+    budget = _parse_optional_int(ad.budget)
+    daily_budget = _parse_optional_int(ad.daily_budget)
+    lifetime_budget = _parse_optional_int(ad.lifetime_budget)
+    budget_currency = _parse_optional_currency(ad.budget_currency)
+    current_week_spend = _parse_optional_int(ad.current_week_spend)
+    spend_scope = _parse_optional_str(ad.spend_scope)
+    measurement_period = _parse_optional_str(ad.measurement_period)
+    video_views = _parse_optional_int(ad.video_views)
+    reaction_count = _parse_optional_int(ad.reaction_count)
+    clicks = _parse_optional_int(ad.clicks)
+    cpm = _parse_optional_float(ad.cpm)
+    cpc = _parse_optional_float(ad.cpc)
+    ctr = _parse_optional_float(ad.ctr)
+    frequency = _parse_optional_float(ad.frequency)
+    ad_delivery_start_time = _parse_optional_datetime(ad.ad_delivery_start_time)[0]
+    ad_delivery_stop_time = _parse_optional_datetime(ad.ad_delivery_stop_time)[0]
+    paid_impressions = _parse_optional_int(ad.paid_impressions)
+    global_reach = _parse_optional_int(ad.global_reach)
+    vn_reach = _parse_optional_int(ad.vn_reach)
+
     status, source_status = _resolve_status(ad, extras.get("status"))
     if status is None:
         return "invalid_status"
@@ -474,6 +533,25 @@ def _validate_and_normalize_ad(
         end_date=end_date,
         impressions_min=impressions_min,
         impressions_max=impressions_max,
+        budget=budget,
+        daily_budget=daily_budget,
+        lifetime_budget=lifetime_budget,
+        budget_currency=budget_currency,
+        current_week_spend=current_week_spend,
+        spend_scope=spend_scope,
+        measurement_period=measurement_period,
+        video_views=video_views,
+        reaction_count=reaction_count,
+        clicks=clicks,
+        cpm=cpm,
+        cpc=cpc,
+        ctr=ctr,
+        frequency=frequency,
+        ad_delivery_start_time=ad_delivery_start_time,
+        ad_delivery_stop_time=ad_delivery_stop_time,
+        paid_impressions=paid_impressions,
+        global_reach=global_reach,
+        vn_reach=vn_reach,
         observed_at=observed_at,
         source_updated_at=item_source_updated_at,
         allow_last_seen_advance=allow_last_seen_advance,
@@ -515,6 +593,14 @@ def _validate_and_normalize_ad(
         "publisher_platforms": publisher_platforms, "country_code": country_code,
         "language": language, "category": category,
         "impressions_min": impressions_min, "impressions_max": impressions_max,
+        "budget": budget, "daily_budget": daily_budget, "lifetime_budget": lifetime_budget,
+        "budget_currency": budget_currency, "current_week_spend": current_week_spend,
+        "spend_scope": spend_scope, "measurement_period": measurement_period,
+        "video_views": video_views, "reaction_count": reaction_count,
+        "clicks": clicks, "cpm": cpm, "cpc": cpc, "ctr": ctr, "frequency": frequency,
+        "ad_delivery_start_time": ad_delivery_start_time.isoformat() if ad_delivery_start_time else None,
+        "ad_delivery_stop_time": ad_delivery_stop_time.isoformat() if ad_delivery_stop_time else None,
+        "paid_impressions": paid_impressions, "global_reach": global_reach, "vn_reach": vn_reach,
         "domain_hostname": prepared_domain.hostname if prepared_domain else None,
         "page_name": prepared_fanpage.page_name if prepared_fanpage and prepared_fanpage.has_source_page_name else None,
         "page_url": prepared_fanpage.page_url if prepared_fanpage else None,
@@ -551,6 +637,25 @@ def _validate_and_normalize_ad(
         end_date=end_date,
         impressions_min=impressions_min,
         impressions_max=impressions_max,
+        budget=budget,
+        daily_budget=daily_budget,
+        lifetime_budget=lifetime_budget,
+        budget_currency=budget_currency,
+        current_week_spend=current_week_spend,
+        spend_scope=spend_scope,
+        measurement_period=measurement_period,
+        video_views=video_views,
+        reaction_count=reaction_count,
+        clicks=clicks,
+        cpm=cpm,
+        cpc=cpc,
+        ctr=ctr,
+        frequency=frequency,
+        ad_delivery_start_time=ad_delivery_start_time,
+        ad_delivery_stop_time=ad_delivery_stop_time,
+        paid_impressions=paid_impressions,
+        global_reach=global_reach,
+        vn_reach=vn_reach,
         source_metadata=obs_metadata,
         observation_fingerprint=obs_fp,
         is_verified_observation=is_verified_obs,
@@ -579,6 +684,25 @@ def _validate_and_normalize_ad(
         category=category,
         impressions_min=impressions_min,
         impressions_max=impressions_max,
+        budget=budget,
+        daily_budget=daily_budget,
+        lifetime_budget=lifetime_budget,
+        budget_currency=budget_currency,
+        current_week_spend=current_week_spend,
+        spend_scope=spend_scope,
+        measurement_period=measurement_period,
+        video_views=video_views,
+        reaction_count=reaction_count,
+        clicks=clicks,
+        cpm=cpm,
+        cpc=cpc,
+        ctr=ctr,
+        frequency=frequency,
+        ad_delivery_start_time=ad_delivery_start_time,
+        ad_delivery_stop_time=ad_delivery_stop_time,
+        paid_impressions=paid_impressions,
+        global_reach=global_reach,
+        vn_reach=vn_reach,
         observed_at=observed_at,
         allow_last_seen_advance=allow_last_seen_advance,
         domain_hostname=prepared_domain.hostname if prepared_domain else None,
@@ -632,6 +756,53 @@ def _parse_optional_datetime(raw: Any) -> tuple[datetime | None, bool]:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         return None, False
     return parsed.astimezone(UTC), True
+
+
+def _parse_optional_int(raw: int | MetricRange | None) -> int | None:
+    if raw is None:
+        return None
+    if isinstance(raw, int) and raw >= 0:
+        return raw
+    if isinstance(raw, MetricRange):
+        # Use lower bound as representative value, or upper if lower is None
+        if raw.lower is not None:
+            return raw.lower
+        if raw.upper is not None:
+            return raw.upper
+    return None
+
+
+def _parse_optional_float(raw: float | MetricRange | None) -> float | None:
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)) and raw >= 0:
+        return float(raw)
+    if isinstance(raw, MetricRange):
+        if raw.lower is not None:
+            return float(raw.lower)
+        if raw.upper is not None:
+            return float(raw.upper)
+    return None
+
+
+def _parse_optional_str(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        candidate = raw.strip()
+        if candidate:
+            return candidate
+    return None
+
+
+def _parse_optional_currency(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        candidate = raw.strip().upper()
+        if len(candidate) == 3 and candidate.isalpha():
+            return candidate
+    return None
 
 
 def _parse_impressions(ad: NormalizedAd) -> tuple[int | None, int | None, bool]:
@@ -943,6 +1114,10 @@ def _merge_ad_records(
         if (newer.impressions_min is not None or newer.impressions_max is not None)
         else (older.impressions_min, older.impressions_max)
     )
+
+    def _pick(newer_val, older_val):
+        return newer_val if newer_val is not None else older_val
+
     status = newer.status if newer.status != "unknown" else older.status
     platforms = newer.publisher_platforms or older.publisher_platforms
     return PreparedAdRecord(
@@ -964,6 +1139,25 @@ def _merge_ad_records(
         category=newer.category or older.category,
         impressions_min=imp_min,
         impressions_max=imp_max,
+        budget=_pick(newer.budget, older.budget),
+        daily_budget=_pick(newer.daily_budget, older.daily_budget),
+        lifetime_budget=_pick(newer.lifetime_budget, older.lifetime_budget),
+        budget_currency=_pick(newer.budget_currency, older.budget_currency),
+        current_week_spend=_pick(newer.current_week_spend, older.current_week_spend),
+        spend_scope=_pick(newer.spend_scope, older.spend_scope),
+        measurement_period=_pick(newer.measurement_period, older.measurement_period),
+        video_views=_pick(newer.video_views, older.video_views),
+        reaction_count=_pick(newer.reaction_count, older.reaction_count),
+        clicks=_pick(newer.clicks, older.clicks),
+        cpm=_pick(newer.cpm, older.cpm),
+        cpc=_pick(newer.cpc, older.cpc),
+        ctr=_pick(newer.ctr, older.ctr),
+        frequency=_pick(newer.frequency, older.frequency),
+        ad_delivery_start_time=_pick(newer.ad_delivery_start_time, older.ad_delivery_start_time),
+        ad_delivery_stop_time=_pick(newer.ad_delivery_stop_time, older.ad_delivery_stop_time),
+        paid_impressions=_pick(newer.paid_impressions, older.paid_impressions),
+        global_reach=_pick(newer.global_reach, older.global_reach),
+        vn_reach=_pick(newer.vn_reach, older.vn_reach),
         observed_at=newer.observed_at,
         allow_last_seen_advance=(
             first.allow_last_seen_advance or second.allow_last_seen_advance
