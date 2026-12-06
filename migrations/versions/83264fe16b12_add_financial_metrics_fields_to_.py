@@ -5,8 +5,8 @@ Revises: c3e8f1a4b902
 Create Date: 2026-12-06 08:03:15.787100
 
 """
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects.postgresql import NUMERIC
 
 # revision identifiers, used by Alembic.
